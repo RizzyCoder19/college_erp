@@ -62,10 +62,11 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
   const [profile] = useState<StudentSelfProfileData>(initialProfile);
   const [curriculum, setCurriculum] = useState<StudentSelfCurriculumData | null>(null);
-  const [isLoadingCurriculum, setIsLoadingCurriculum] = useState<boolean>(false);
+  const [isLoadingCurriculum, setIsLoadingCurriculum] = useState<boolean>(true);
+  const [curriculumError, setCurriculumError] = useState<string | null>(null);
 
   const [timetable, setTimetable] = useState<StudentSelfTimetableData | null>(null);
-  const [isLoadingTimetable, setIsLoadingTimetable] = useState<boolean>(false);
+  const [isLoadingTimetable, setIsLoadingTimetable] = useState<boolean>(true);
   const [timetableError, setTimetableError] = useState<string | null>(null);
 
   const [attendance, setAttendance] = useState<StudentSelfAttendanceData | null>(null);
@@ -77,7 +78,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
   const [examResultsError, setExamResultsError] = useState<string | null>(null);
 
   const [feeLedger, setFeeLedger] = useState<StudentSelfFeeLedgerData | null>(null);
-  const [isLoadingFeeLedger, setIsLoadingFeeLedger] = useState<boolean>(false);
+  const [isLoadingFeeLedger, setIsLoadingFeeLedger] = useState<boolean>(true);
   const [feeLedgerError, setFeeLedgerError] = useState<string | null>(null);
 
   const [selectedReceipt, setSelectedReceipt] = useState<ReceiptModalData | null>(null);
@@ -97,12 +98,16 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
 
     if (tab === "academics" && !curriculum && !isLoadingCurriculum) {
       setIsLoadingCurriculum(true);
+      setCurriculumError(null);
       getStudentSelfCurriculum()
         .then((res) => {
           if (res.success && res.data) {
             setCurriculum(res.data);
+          } else {
+            setCurriculumError(res.error || "Failed to load semester curriculum.");
           }
         })
+        .catch(() => setCurriculumError("Unable to load semester curriculum."))
         .finally(() => {
           setIsLoadingCurriculum(false);
         });
@@ -177,19 +182,31 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
   useEffect(() => {
     let active = true;
     getStudentSelfCurriculum().then((res) => {
-      if (active && res.success && res.data) {
-        setCurriculum(res.data);
-      }
+      if (!active) return;
+      if (res.success && res.data) setCurriculum(res.data);
+      else setCurriculumError(res.error || "Failed to load semester curriculum.");
+    }).catch(() => {
+      if (active) setCurriculumError("Unable to load semester curriculum.");
+    }).finally(() => {
+      if (active) setIsLoadingCurriculum(false);
     });
     getStudentSelfTimetable().then((res) => {
-      if (active && res.success && res.data) {
-        setTimetable(res.data);
-      }
+      if (!active) return;
+      if (res.success && res.data) setTimetable(res.data);
+      else setTimetableError(res.error || "Failed to load timetable.");
+    }).catch(() => {
+      if (active) setTimetableError("Unable to load timetable.");
+    }).finally(() => {
+      if (active) setIsLoadingTimetable(false);
     });
     getStudentSelfFeeLedger().then((res) => {
-      if (active && res.success && res.data) {
-        setFeeLedger(res.data);
-      }
+      if (!active) return;
+      if (res.success && res.data) setFeeLedger(res.data);
+      else setFeeLedgerError(res.error || "Failed to load fee ledger.");
+    }).catch(() => {
+      if (active) setFeeLedgerError("Unable to load fee ledger.");
+    }).finally(() => {
+      if (active) setIsLoadingFeeLedger(false);
     });
     if (initialTab === "attendance") {
       setIsLoadingAttendance(true);
@@ -284,11 +301,11 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                       ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/30"
                       : "bg-slate-500/20 text-slate-300 border-slate-400/30"
                   }`}
-                >
-                  ACTIVE ENROLLED
+                  >
+                  {activePlacement?.status || student.status}
                 </span>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-400/30 font-mono">
-                  SY 2026–27
+                  {activePlacement?.academicYearCode || "Academic year unavailable"}
                 </span>
               </div>
 
@@ -319,9 +336,13 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                 Curricular Load
               </span>
               <p className="text-sm font-extrabold text-white mt-1">
-                {curriculum?.activeSubjects ? `${curriculum.activeSubjects.length} Courses` : "5 Courses"}
+                {curriculum
+                  ? `${curriculum.activeSubjects.length} subjects`
+                  : isLoadingCurriculum
+                    ? "Loading..."
+                    : "Unavailable"}
               </p>
-              <span className="text-[10px] text-blue-400 font-medium">20 Active Credits</span>
+              <span className="text-[10px] text-blue-400 font-medium">Semester curriculum, not registrations</span>
             </div>
 
             <div className="bg-[#0B1528]/80 backdrop-blur-xs rounded-xl p-3 border border-slate-800/90 min-w-[120px]">
@@ -329,10 +350,20 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                 Fee Clearance
               </span>
               <p className="text-sm font-extrabold text-emerald-400 mt-1 flex items-center space-x-1">
-                <span>₹0 Due</span>
-                <Icon name="check-circle" className="h-3.5 w-3.5 text-emerald-400" />
+                <span>
+                  {feeLedger
+                    ? `₹${feeLedger.summary.outstandingBalance.toLocaleString("en-IN")} Due`
+                    : isLoadingFeeLedger
+                      ? "Loading..."
+                      : "Unavailable"}
+                </span>
+                {feeLedger?.summary.feeClearanceStatus === "CLEARED" && (
+                  <Icon name="check-circle" className="h-3.5 w-3.5 text-emerald-400" />
+                )}
               </p>
-              <span className="text-[10px] text-slate-400 font-medium">Fully Paid</span>
+              <span className="text-[10px] text-slate-400 font-medium">
+                {feeLedger?.summary.feeClearanceStatus.replaceAll("_", " ") || feeLedgerError || "Fee ledger status"}
+              </span>
             </div>
 
             <div className="bg-[#0B1528]/80 backdrop-blur-xs rounded-xl p-3 border border-slate-800/90 min-w-[120px]">
@@ -349,10 +380,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
                 Academic Mentor
               </span>
-              <p className="text-xs font-bold text-slate-200 mt-1 truncate" title={student.mentorFaculty || "Prof. Snehal Kulkarni"}>
-                {student.mentorFaculty || "Prof. Snehal Kulkarni"}
+              <p className="text-xs font-bold text-slate-200 mt-1 truncate" title={student.mentorFaculty || "Not assigned"}>
+                {student.mentorFaculty || "Not assigned"}
               </p>
-              <span className="text-[10px] text-slate-400 font-medium">Counselor</span>
+              <span className="text-[10px] text-slate-400 font-medium">Recorded mentor</span>
             </div>
           </div>
         </div>
@@ -365,11 +396,11 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
         <nav className="flex space-x-1 sm:space-x-2 overflow-x-auto" aria-label="Student Portal Tabs">
           {[
             { id: "overview", label: "Academic Command Centre", icon: "dashboard" },
-            { id: "academics", label: "Academics & Curriculum", icon: "academic-cap", count: curriculum?.activeSubjects?.length || 5 },
+            { id: "academics", label: "Academics & Curriculum", icon: "academic-cap", count: curriculum ? curriculum.activeSubjects.length : undefined },
             { id: "timetable", label: "Class Schedule", icon: "calendar" },
             { id: "attendance", label: "Attendance Ledger", icon: "clipboard-check" },
             { id: "examinations", label: "Examinations", icon: "award" },
-            { id: "fees", label: "Fee Ledger", icon: "currency-rupee", badge: "PAID" },
+            { id: "fees", label: "Fee Ledger", icon: "currency-rupee" },
             { id: "documents", label: "Compliance Vault", icon: "document-duplicate", count: documentsSummary.totalCount },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
@@ -399,7 +430,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                     {tab.count}
                   </span>
                 )}
-                {tab.badge && (
+                {"badge" in tab && typeof tab.badge === "string" && tab.badge.length > 0 && (
                   <span
                     className={`ml-1 py-0.2 px-1.5 rounded-full text-[9px] font-bold ${
                       isActive ? "bg-emerald-400 text-slate-900" : "bg-emerald-100 text-emerald-800"
@@ -455,24 +486,13 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                     </div>
                   </div>
 
-                  {/* Division Room Banner */}
-                  <div className="p-3.5 bg-blue-50/70 border border-blue-200/60 rounded-xl mb-4 flex items-center justify-between text-xs text-blue-900">
-                    <div className="flex items-center space-x-2.5">
-                      <div className="h-7 w-7 rounded-lg bg-[#1657D9] text-white flex items-center justify-center font-bold text-xs">
-                        304
-                      </div>
-                      <div>
-                        <span className="font-bold text-blue-950">Room 304, Technology Block</span>
-                        <p className="text-[11px] text-blue-700">Official Home Classroom for Division A</p>
-                      </div>
+                  {isLoadingTimetable ? (
+                    <div className="p-8 text-center text-sm text-slate-500">Loading timetable...</div>
+                  ) : timetableError ? (
+                    <div className="p-8 text-center border border-amber-200 bg-amber-50 rounded-xl text-sm text-amber-900">
+                      {timetableError}
                     </div>
-                    <span className="hidden sm:inline-block font-mono text-[11px] bg-blue-100 px-2.5 py-1 rounded-md text-blue-900 font-semibold">
-                      09:00 AM – 05:00 PM
-                    </span>
-                  </div>
-
-                  {/* Timetable Slot Render: Either Live Slots or High-Fidelity Informative State */}
-                  {timetable && timetable.entries && timetable.entries.filter((e) => e.dayOfWeek === selectedDay).length > 0 ? (
+                  ) : timetable && timetable.entries.filter((e) => e.dayOfWeek === selectedDay).length > 0 ? (
                     <div className="space-y-3">
                       {timetable.entries
                         .filter((e) => e.dayOfWeek === selectedDay)
@@ -491,7 +511,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                                   <span className="font-mono font-bold text-xs text-[#1657D9]">{slot.subject.code}</span>
                                   <h4 className="font-bold text-sm text-slate-900">{slot.subject.title}</h4>
                                 </div>
-                                <p className="text-xs text-slate-500 mt-0.5">Instructor: {slot.staffName} • Room {slot.room || "304"}</p>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                  Instructor: {slot.staffName}
+                                  {slot.room && <> • Room {slot.room}</>}
+                                </p>
                               </div>
                             </div>
                             <span className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
@@ -506,30 +529,27 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                         <Icon name="calendar" className="h-6 w-6" />
                       </div>
                       <h3 className="text-sm font-bold text-slate-900">
-                        Semester 3 Timetable Under Central Allocation
+                        {timetable && timetable.entries.length > 0
+                          ? `No classes scheduled for ${selectedDay.toLowerCase()}.`
+                          : "No timetable has been published for your current semester and division yet."}
                       </h3>
                       <p className="text-xs text-slate-500 max-w-lg mx-auto mt-1.5 leading-relaxed">
-                        The Academic Council and Department of Technology &amp; Computing are finalizing lecture and laboratory room assignments for Division A. 
-                        Assigned courses (including <strong className="text-slate-700">USDS301, USDS302, USDS303, USDS304, USDS305</strong>) will automatically stream into this daily schedule upon publication.
+                        Scheduled times and rooms will appear here when they are recorded in the timetable.
                       </p>
-                      <div className="mt-4 inline-flex items-center space-x-2 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-[11px] text-slate-600 font-medium">
-                        <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse"></span>
-                        <span>Official Timetable Release Scheduled for Current Term</span>
-                      </div>
                     </div>
                   )}
                 </div>
 
-                {/* Registered Curriculum Table (5 Core Courses) */}
+                {/* Semester curriculum summary. Individual subject registrations are not represented by this source. */}
                 <div className="bg-card-comfort rounded-xl border border-comfort p-6 shadow-2xs">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                     <div>
                       <h2 className="text-base font-bold text-slate-900 flex items-center space-x-2">
                         <Icon name="book-open" className="h-5 w-5 text-[#1657D9]" />
-                        <span>Registered Academic Curriculum (Semester 3)</span>
+                        <span>Semester Curriculum</span>
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        University of Mumbai prescribed syllabus allocations for B.Sc. Data Science with AI.
+                        Prescribed subjects for your active programme semester; individual subject selections are not recorded here.
                       </p>
                     </div>
                     <button
@@ -548,77 +568,54 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                         <tr>
                           <th className="py-3 px-4">Course Code</th>
                           <th className="py-3 px-4">Subject Title</th>
-                          <th className="py-3 px-4">Faculty Instructor</th>
                           <th className="py-3 px-4 text-center">Type</th>
                           <th className="py-3 px-4 text-center">Credits</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-medium">
-                        {curriculum?.activeSubjects && curriculum.activeSubjects.length > 0 ? (
+                        {isLoadingCurriculum ? (
+                          <tr><td colSpan={4} className="py-8 px-4 text-center text-slate-500">Loading semester curriculum...</td></tr>
+                        ) : curriculumError ? (
+                          <tr><td colSpan={4} className="py-8 px-4 text-center text-rose-700">{curriculumError}</td></tr>
+                        ) : curriculum?.activeSubjects && curriculum.activeSubjects.length > 0 ? (
                           curriculum.activeSubjects.map((sub) => (
                             <tr key={sub.id} className="hover:bg-slate-50/70 transition-colors">
                               <td className="py-3 px-4 font-mono font-bold text-[#1657D9]">{sub.code}</td>
                               <td className="py-3 px-4 font-semibold text-slate-900">{sub.title}</td>
-                              <td className="py-3 px-4 text-slate-600">
-                                {sub.code === "USDS301" ? "Prof. Jeicy Sahaya" : sub.code === "USDS303" ? "Prof. Snehal Kulkarni" : "Faculty Staff"}
-                              </td>
                               <td className="py-3 px-4 text-center">
                                 <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-[#1657D9] border border-blue-200">
-                                  Core Theory + Lab
+                                  {sub.subjectType === "PRACTICAL_KITCHEN"
+                                    ? "Kitchen Practical"
+                                    : sub.subjectType === "PRACTICAL"
+                                      ? "Practical"
+                                      : sub.subjectType === "THEORY"
+                                        ? "Theory"
+                                        : sub.subjectType}
                                 </span>
                               </td>
-                              <td className="py-3 px-4 text-center font-bold text-slate-900">{sub.credits}.0</td>
+                              <td className="py-3 px-4 text-center font-bold text-slate-900">{sub.credits.toFixed(1)}</td>
                             </tr>
                           ))
                         ) : (
-                          [
-                            { code: "USDS301", title: "Design & Analysis of Algorithms", faculty: "Prof. Jeicy Sahaya", credits: "4.0" },
-                            { code: "USDS302", title: "Advanced Database Management Systems", faculty: "Faculty Staff", credits: "4.0" },
-                            { code: "USDS303", title: "Machine Learning Fundamentals", faculty: "Prof. Snehal Kulkarni", credits: "4.0" },
-                            { code: "USDS304", title: "Artificial Intelligence Principles", faculty: "Faculty Staff", credits: "4.0" },
-                            { code: "USDS305", title: "Data Visualization & Analytics", faculty: "Faculty Staff", credits: "4.0" },
-                          ].map((sub) => (
-                            <tr key={sub.code} className="hover:bg-slate-50/70 transition-colors">
-                              <td className="py-3 px-4 font-mono font-bold text-[#1657D9]">{sub.code}</td>
-                              <td className="py-3 px-4 font-semibold text-slate-900">{sub.title}</td>
-                              <td className="py-3 px-4 text-slate-600">{sub.faculty}</td>
-                              <td className="py-3 px-4 text-center">
-                                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-[#1657D9] border border-blue-200">
-                                  Core Theory + Lab
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 text-center font-bold text-slate-900">{sub.credits}</td>
-                            </tr>
-                          ))
+                          <tr><td colSpan={4} className="py-8 px-4 text-center text-slate-500">No curriculum subjects are recorded for this semester.</td></tr>
                         )}
                       </tbody>
                     </table>
                   </div>
 
                   <div className="mt-4 p-3 bg-slate-50 border border-slate-200/80 rounded-lg flex items-center justify-between text-xs text-slate-600">
-                    <span className="font-semibold text-slate-800">Total Enrolled Term Load: 5 Courses</span>
+                    <span className="font-semibold text-slate-800">Semester curriculum subjects</span>
                     <span className="font-mono font-bold text-slate-900 bg-white px-2.5 py-1 rounded border border-slate-200">
-                      20.0 Academic Credits
+                      {curriculum ? curriculum.activeSubjects.length : "Unavailable"}
                     </span>
                   </div>
                 </div>
 
-                {/* University Statutory Attendance Ordinance Card */}
-                <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-4 sm:p-5 flex items-start space-x-3.5 text-amber-900 shadow-2xs">
-                  <Icon name="shield-alert" className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-                  <div className="text-xs leading-relaxed space-y-1">
-                    <p className="font-bold text-amber-950 text-sm">University of Mumbai Attendance Ordinance 6086</p>
-                    <p className="text-amber-900">
-                      Minimum 75% aggregate attendance across lectures and laboratory practicals is required to maintain semester examination clearance. 
-                      Roll-call logging will commence automatically once active timetable sessions begin.
-                    </p>
-                  </div>
-                </div>
               </div>
 
               {/* RIGHT 1/3: Financial Voucher, Compliance Vault & Personal Dossier */}
               <div className="space-y-6">
-                {/* Official Bursar Fee Voucher Card */}
+                {/* Live fee-ledger summary */}
                 <div className="bg-card-comfort rounded-xl border border-emerald-200/80 p-5 shadow-2xs relative overflow-hidden bg-gradient-to-b from-white to-emerald-50/30">
                   <div className="flex items-center justify-between mb-4">
                     <div className="flex items-center space-x-2">
@@ -626,36 +623,49 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                         <Icon name="currency-rupee" className="h-4 w-4" />
                       </div>
                       <div>
-                        <h3 className="text-sm font-bold text-slate-900">Bursar Fee Standing</h3>
-                        <p className="text-[10px] text-slate-500">Semester 3 Tuition Clearance</p>
+                        <h3 className="text-sm font-bold text-slate-900">Fee Ledger Summary</h3>
+                        <p className="text-[10px] text-slate-500">Recorded invoices and payments</p>
                       </div>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500 text-white shadow-2xs">
-                      CLEARED
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 shadow-2xs">
+                      {feeLedger
+                        ? feeLedger.summary.feeClearanceStatus.replaceAll("_", " ")
+                        : isLoadingFeeLedger
+                          ? "LOADING"
+                          : "UNAVAILABLE"}
                     </span>
                   </div>
 
                   <div className="p-3 bg-white rounded-lg border border-emerald-100 space-y-2 text-xs">
                     <div className="flex justify-between items-center text-slate-600">
-                      <span>Official Invoice:</span>
-                      <strong className="font-mono text-slate-900">INV-2026-7759</strong>
+                      <span>Invoices recorded:</span>
+                      <strong className="font-mono text-slate-900">{feeLedger?.invoices.length ?? "—"}</strong>
                     </div>
                     <div className="flex justify-between items-center text-slate-600">
-                      <span>Billed Demand:</span>
-                      <strong className="text-slate-900">₹50,000</strong>
+                      <span>Total demand:</span>
+                      <strong className="text-slate-900">{feeLedger ? `₹${feeLedger.summary.totalDemand.toLocaleString("en-IN")}` : "—"}</strong>
                     </div>
                     <div className="flex justify-between items-center text-slate-600">
                       <span>Total Paid:</span>
-                      <strong className="text-emerald-700">₹50,000</strong>
+                      <strong className="text-emerald-700">{feeLedger ? `₹${feeLedger.summary.totalPaid.toLocaleString("en-IN")}` : "—"}</strong>
                     </div>
                     <div className="border-t border-slate-100 pt-2 flex justify-between items-center text-slate-800">
                       <span className="font-bold">Outstanding Balance:</span>
-                      <span className="font-mono font-black text-emerald-700 text-sm">₹0.00</span>
+                      <span className="font-mono font-black text-emerald-700 text-sm">
+                        {feeLedger ? `₹${feeLedger.summary.outstandingBalance.toLocaleString("en-IN")}` : "—"}
+                      </span>
                     </div>
+                    {!feeLedger && !isLoadingFeeLedger && feeLedgerError && (
+                      <p className="pt-1 text-rose-700">{feeLedgerError}</p>
+                    )}
                   </div>
 
                   <div className="mt-4 pt-3 border-t border-emerald-100 flex items-center justify-between">
-                    <span className="text-[11px] text-slate-500 font-mono">Receipt: REC-2026-121403</span>
+                    <span className="text-[11px] text-slate-500 font-mono">
+                      {feeLedger
+                        ? `${feeLedger.invoices.reduce((count, invoice) => count + invoice.receipts.length, 0)} receipts recorded`
+                        : isLoadingFeeLedger ? "Loading receipts..." : "Receipt data unavailable"}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -668,7 +678,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                       }}
                       className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#1657D9] text-white hover:bg-blue-700 transition-colors cursor-pointer"
                     >
-                      View Receipt
+                      {feeLedger?.invoices.some((invoice) => invoice.receipts.length > 0) ? "View Receipt" : "View Fee Ledger"}
                     </button>
                   </div>
                 </div>
@@ -682,7 +692,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                       </div>
                       <div>
                         <h3 className="text-sm font-bold text-slate-900">Compliance Vault</h3>
-                        <p className="text-[10px] text-slate-500">Statutory Documents</p>
+                        <p className="text-[10px] text-slate-500">Student-submitted documents</p>
                       </div>
                     </div>
                     <button
@@ -695,30 +705,11 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                   </div>
 
                   <div className="space-y-2 text-xs">
-                    <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-100 flex items-center justify-between">
-                      <div className="flex items-center space-x-2">
-                        <Icon name="identification" className="h-4 w-4 text-slate-500" />
-                        <span className="text-slate-800 font-medium">Aadhaar / ID Card</span>
-                      </div>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                        VERIFIED
-                      </span>
-                    </div>
-
-                    <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-100 flex items-center justify-between">
-                      <div className="flex items-center space-x-2">
-                        <Icon name="document-text" className="h-4 w-4 text-slate-500" />
-                        <span className="text-slate-800 font-medium">HSC / 12th Marksheet</span>
-                      </div>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-700">
-                        SUPERSEDED
-                      </span>
-                    </div>
+                    <p className="text-slate-700">{documentsSummary.totalCount} documents on file</p>
+                    <p className="text-emerald-700">{documentsSummary.verifiedCount} verified</p>
+                    <p className="text-amber-700">{documentsSummary.pendingCount} pending review</p>
+                    <p className="text-rose-700">{documentsSummary.rejectedCount} rejected</p>
                   </div>
-
-                  <p className="text-[11px] text-slate-400 mt-3 italic">
-                    Note: Institutional documents are audited directly by the Registrar Office.
-                  </p>
                 </div>
 
                 {/* Examination Standing */}
@@ -729,14 +720,13 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                     </div>
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">Examination Standing</h3>
-                      <p className="text-[10px] text-slate-500">Semester 3 Evaluation Cycle</p>
+                      <p className="text-[10px] text-slate-500">Published results</p>
                     </div>
                   </div>
 
                   <div className="p-3 bg-purple-50/50 border border-purple-100 rounded-lg text-xs text-purple-900 space-y-1">
-                    <p className="font-bold">Winter Session 2026</p>
                     <p className="text-[11px] text-purple-800">
-                      Semester 3 examination results are currently pending final assessment and Board of Examinations approval. Only verified published scorecards will be released here.
+                      Published examination results for your account appear in the Examinations section.
                     </p>
                   </div>
                 </div>
@@ -757,17 +747,13 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                     </div>
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span className="text-slate-500">Blood Group:</span>
-                      <strong className="text-slate-900">{student.bloodGroup || "B+"}</strong>
+                      <strong className="text-slate-900">{student.bloodGroup || "Not recorded"}</strong>
                     </div>
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span className="text-slate-500">Institutional Email:</span>
                       <span className="font-mono text-slate-800 text-[11px] truncate max-w-[170px]" title={student.email}>
                         {student.email}
                       </span>
-                    </div>
-                    <div className="flex justify-between py-1">
-                      <span className="text-slate-500">Emergency Contact:</span>
-                      <strong className="text-slate-900">Guardian record on file</strong>
                     </div>
                   </div>
                 </div>
@@ -1079,9 +1065,9 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
             <div className="bg-amber-50/90 border border-amber-200/90 rounded-xl p-4 sm:p-5 flex items-start space-x-3.5 text-amber-900 shadow-2xs">
               <Icon name="shield-alert" className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
               <div className="text-xs leading-relaxed space-y-1">
-                <p className="font-bold text-amber-950 text-sm">Attendance Advisory Reference</p>
+                <p className="font-bold text-amber-950 text-sm">Recorded attendance data</p>
                 <p className="text-amber-900">
-                  The 75% figure is shown solely as an unverified advisory reference. It is not an approved institutional policy or an examination eligibility determination.
+                  This view reports recorded sessions and attendance counts. It does not apply an attendance threshold or determine examination eligibility.
                 </p>
               </div>
             </div>

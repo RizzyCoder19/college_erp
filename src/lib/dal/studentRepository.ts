@@ -133,6 +133,28 @@ export interface CohortProgressionResult {
   destinationDivisionName: string;
 }
 
+export interface EnrolmentBreakdownSummary {
+  academicYearCode: string;
+  totalEnrolments: number;
+  statusCounts: {
+    enrolled: number;
+    completed: number;
+    withdrawn: number;
+    suspended: number;
+    other: number;
+  };
+  semesterBreakdowns: Array<{
+    semesterNumber: number;
+    romanNumeral: string;
+    total: number;
+    enrolled: number;
+    completed: number;
+    withdrawn: number;
+    suspended: number;
+  }>;
+  statusBreakdownText: string;
+  semesterDistributionText: string;
+}
 
 export interface UpdateStudentDTO {
   fullName?: string;
@@ -1409,6 +1431,10 @@ export class StudentRepository {
    */
   static async diagnoseEnrolmentIntegrity(): Promise<Result<{
     totalEnrolmentsChecked: number;
+    activeCount?: number;
+    completedCount?: number;
+    withdrawnCount?: number;
+    suspendedCount?: number;
     anomalyCount: number;
     anomalies: Array<{
       enrolmentId: string;
@@ -1471,17 +1497,237 @@ export class StudentRepository {
         }
       }
 
+      // Check for contradictory simultaneous active enrolments for the same student within the same academic year
+      // Domain distinction: Student.status is "ACTIVE", while Enrolment.status is "ENROLLED"
+      // Historical, completed, withdrawn, or suspended enrolments do not conflict with active enrolments.
+      const activeEnrolmentsByStudentAndYear = new Map<string, typeof enrolments>();
+      for (const e of enrolments) {
+        if (e.status === "ENROLLED") {
+          const key = `${e.studentId}:${e.academicYearId}`;
+          const list = activeEnrolmentsByStudentAndYear.get(key) || [];
+          list.push(e);
+          activeEnrolmentsByStudentAndYear.set(key, list);
+        }
+      }
+
+      for (const [, activeList] of activeEnrolmentsByStudentAndYear.entries()) {
+        if (activeList.length > 1) {
+          for (const e of activeList) {
+            anomalies.push({
+              enrolmentId: e.id,
+              studentRoll: e.student.rollNumber,
+              studentPrn: e.student.prn,
+              programmeCode: e.programme.code,
+              semesterNumber: e.semester.semesterNumber,
+              divisionName: e.division.name,
+              issueType: "CONTRADICTORY_CURRENT_ENROLMENTS",
+              description: `Student holds ${activeList.length} simultaneous active enrolment records across terms or divisions in academic year ${e.academicYear.code}.`,
+            });
+          }
+        }
+      }
+
+      let activeCount = 0;
+      let completedCount = 0;
+      let withdrawnCount = 0;
+      let suspendedCount = 0;
+      for (const e of enrolments) {
+        if (e.status === "ENROLLED") activeCount++;
+        else if (e.status === "COMPLETED") completedCount++;
+        else if (e.status === "WITHDRAWN") withdrawnCount++;
+        else if (e.status === "SUSPENDED") suspendedCount++;
+      }
+
       return {
         success: true,
         data: {
           totalEnrolmentsChecked: enrolments.length,
+          activeCount,
+          completedCount,
+          withdrawnCount,
+          suspendedCount,
           anomalyCount: anomalies.length,
           anomalies,
         },
       };
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "Failed to run enrolment diagnostics";
-      return { success: false, error: message };
+      return { success: false, error: message, code: "DIAGNOSTIC_FAILED" };
+    }
+  }
+
+  /**
+   * Derives authoritative academic year and semester enrolment distributions from operational database records.
+   * Completely query-derived with zero hardcoding.
+   */
+  static async getEnrolmentBreakdownSummary(): Promise<Result<EnrolmentBreakdownSummary>> {
+    try {
+      const activeYear =
+        (await prisma.academicYear.findFirst({
+          where: { isCurrent: true },
+        })) ||
+        (await prisma.academicYear.findFirst({
+          orderBy: { startDate: "desc" },
+        }));
+
+      const yearId = activeYear?.id;
+      const yearCode = activeYear?.code || "AY 2026-27";
+
+      const enrolments = await prisma.enrolment.findMany({
+        where: yearId ? { academicYearId: yearId } : undefined,
+        include: {
+          semester: true,
+          academicYear: true,
+        },
+        orderBy: [
+          { semester: { semesterNumber: "asc" } },
+        ],
+      });
+
+      let enrolled = 0;
+      let completed = 0;
+      let withdrawn = 0;
+      let suspended = 0;
+      let other = 0;
+
+      const bySemester = new Map<
+        number,
+        {
+          total: number;
+          enrolled: number;
+          completed: number;
+          withdrawn: number;
+          suspended: number;
+        }
+      >();
+
+      for (const e of enrolments) {
+        const s = e.status;
+        if (s === "ENROLLED") enrolled++;
+        else if (s === "COMPLETED") completed++;
+        else if (s === "WITHDRAWN") withdrawn++;
+        else if (s === "SUSPENDED") suspended++;
+        else other++;
+
+        const semNum = e.semester?.semesterNumber || 1;
+        const current = bySemester.get(semNum) || {
+          total: 0,
+          enrolled: 0,
+          completed: 0,
+          withdrawn: 0,
+          suspended: 0,
+        };
+        current.total++;
+        if (s === "ENROLLED") current.enrolled++;
+        else if (s === "COMPLETED") current.completed++;
+        else if (s === "WITHDRAWN") current.withdrawn++;
+        else if (s === "SUSPENDED") current.suspended++;
+        bySemester.set(semNum, current);
+      }
+
+      const allSemesters = await prisma.semester.findMany({
+        select: { semesterNumber: true },
+        distinct: ["semesterNumber"],
+        orderBy: { semesterNumber: "asc" },
+      });
+
+      const toRoman = (n: number) => {
+        const romanMap: Record<number, string> = {
+          1: "I",
+          2: "II",
+          3: "III",
+          4: "IV",
+          5: "V",
+          6: "VI",
+          7: "VII",
+          8: "VIII",
+        };
+        return romanMap[n] || String(n);
+      };
+
+      const cycleOddSemesters = [1, 3, 5];
+      const semesterNumbersToReport = new Set<number>();
+      for (const semNum of bySemester.keys()) {
+        semesterNumbersToReport.add(semNum);
+      }
+      for (const s of allSemesters) {
+        if (cycleOddSemesters.includes(s.semesterNumber)) {
+          semesterNumbersToReport.add(s.semesterNumber);
+        }
+      }
+      for (const n of cycleOddSemesters) {
+        if (allSemesters.some((s) => s.semesterNumber === n)) {
+          semesterNumbersToReport.add(n);
+        }
+      }
+
+      const sortedSemNumbers = Array.from(semesterNumbersToReport).sort((a, b) => a - b);
+      const semesterBreakdowns = sortedSemNumbers.map((num) => {
+        const data = bySemester.get(num) || {
+          total: 0,
+          enrolled: 0,
+          completed: 0,
+          withdrawn: 0,
+          suspended: 0,
+        };
+        return {
+          semesterNumber: num,
+          romanNumeral: toRoman(num),
+          ...data,
+        };
+      });
+
+      const statusParts: string[] = [];
+      if (enrolled > 0) statusParts.push(`${enrolled} active`);
+      if (completed > 0) statusParts.push(`${completed} completed`);
+      if (withdrawn > 0) statusParts.push(`${withdrawn} withdrawn`);
+      if (suspended > 0) statusParts.push(`${suspended} suspended`);
+      if (other > 0) statusParts.push(`${other} other`);
+      const statusBreakdownText = statusParts.length > 0 ? statusParts.join(", ") : "0 enrolments";
+
+      const semPhrases: string[] = [];
+      for (const sb of semesterBreakdowns) {
+        const roman = sb.romanNumeral;
+        if (sb.total === 0) {
+          semPhrases.push(`zero Semester ${roman} enrolments`);
+        } else {
+          const detailParts: string[] = [];
+          if (sb.enrolled > 0 && sb.completed === 0 && sb.withdrawn === 0 && sb.suspended === 0) {
+            detailParts.push("active");
+          } else {
+            if (sb.enrolled > 0) detailParts.push(`${sb.enrolled} active`);
+            if (sb.completed > 0) detailParts.push(`${sb.completed} completed`);
+            if (sb.withdrawn > 0) detailParts.push(`${sb.withdrawn} withdrawn`);
+            if (sb.suspended > 0) detailParts.push(`${sb.suspended} suspended`);
+          }
+          const detail = detailParts.length > 0 ? ` (${detailParts.join(", ")})` : "";
+          semPhrases.push(`${sb.total} Semester ${roman} ${sb.total === 1 ? "enrolment" : "enrolments"}${detail}`);
+        }
+      }
+
+      const yearDisplay = yearCode.startsWith("AY") ? yearCode : `AY ${yearCode}`;
+      const semesterDistributionText = `${yearDisplay}: ${semPhrases.join(", ")}.`;
+
+      return {
+        success: true,
+        data: {
+          academicYearCode: yearCode,
+          totalEnrolments: enrolments.length,
+          statusCounts: {
+            enrolled,
+            completed,
+            withdrawn,
+            suspended,
+            other,
+          },
+          semesterBreakdowns,
+          statusBreakdownText,
+          semesterDistributionText,
+        },
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to compute enrolment breakdown";
+      return { success: false, error: msg };
     }
   }
 

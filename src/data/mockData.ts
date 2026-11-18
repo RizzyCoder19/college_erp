@@ -433,35 +433,7 @@ export const MODULES_LIST: ModuleData[] = [
       ],
     },
   },
-  {
-    slug: "library",
-    title: "Library & Resources",
-    department: "Central Library & Digital Knowledge Centre",
-    description: "Book circulation, international hospitality journals, IEEE digital libraries, e-textbooks, and reading room capacity.",
-    icon: "book-open",
-    category: "main",
-    status: "Active Preview",
-    stats: [
-      { label: "Total Volumes", value: "14,800" },
-      { label: "Digital Journals", value: "3,200" },
-      { label: "Active Loans", value: "412" },
-    ],
-    plannedFeatures: [
-      "OPAC search with live shelf location and RFID book drop integration",
-      "Remote access to IEEE Xplore, ProQuest, and EBSCO Hospitality & Tourism Complete",
-      "Automated overdue notices and student library clearance certificate generation",
-      "Digital repository of past University of Mumbai examination question papers",
-    ],
-    mockRecords: {
-      columns: ["Accession No", "Title", "Author", "Subject Category", "Borrower", "Due Date"],
-      rows: [
-        ["LIB-CS-4011", "Deep Learning with Python (2nd Ed.)", "François Chollet", "Computer Science", "Aarav Sharma (DS)", "24 Oct 2026"],
-        ["LIB-HS-1082", "Theory of Cookery", "Krishna Arora", "Culinary Arts", "Nandini S. (HS)", "26 Oct 2026"],
-        ["LIB-IT-3310", "Computer Networks: A Systems Approach", "Peterson & Davie", "Information Technology", "Rohan Verma (IT)", "28 Oct 2026"],
-        ["LIB-HS-2190", "Food & Beverage Service (9th Ed.)", "Dennis Lillicrap", "Food & Beverage", "Faculty Reserve", "In Library"],
-      ],
-    },
-  },
+
   {
     slug: "placements",
     title: "Placements & Industry",

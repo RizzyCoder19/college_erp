@@ -828,4 +828,21 @@ Capture and preserve the following visual states:
 
 
 
+### 15.10 Regression Test Runner Restoration — 3 November 2026
+
+The four portal regression suites now run through the exact-pinned npm development dependency `tsx@4.23.15`. The `test:*` npm scripts use `scripts/run_isolated_regression_suite.mjs`, which sets and reports the isolated database URL, test environment, local private storage provider, and isolated document root before starting the test process. On this Windows Node 24.19.0 environment, a test-only preload handles `os.userInfo()` returning `ENOMEM` for tsx temporary-directory naming.
+
+The prior Jiti failures were caused by separate module instances for relative and `@/` imports of `src/lib/auth/guards.ts`; the test helper's module-local session token was not visible to portal server actions. Under tsx, session-based role checks and the existing assertions execute against the shared module instance. The Faculty Workstream 2 and Student boundary harnesses also now stop dependent data checks with an explicit diagnostic when a prerequisite roster or upload does not produce the required object/ID; assertion expectations were not changed.
+
+Verified commands and results, using `prisma/isolated_test.db` for every suite and `storage/isolated_test_documents` with `LOCAL_PRIVATE` for Student Portal documents:
+
+| Command | Result |
+| --- | --- |
+| `npm run test:portal-quality` | 43/43 passed |
+| `npm run test:faculty-workstream-1` | 80/80 passed |
+| `npm run test:faculty-workstream-2` | 82/82 passed |
+| `npm run test:student-portal-boundaries` | 43/43 passed |
+
+The operational database remained 749,568 bytes with SHA-256 `b40a1f89fef7b0fa0977503bd150fa40c4a6b34e961fc3a780481e3c93e07e07` before and after the regression runs. `npx tsc --noEmit` completed without errors; `npm run lint` completed with 0 errors and 56 warnings; `npm run build` succeeded. The build reported the existing middleware-to-proxy deprecation warning.
+
 

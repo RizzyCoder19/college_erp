@@ -6,7 +6,12 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:portal-quality": "node scripts/run_isolated_regression_suite.mjs test_portal_quality_and_authorization",
+    "test:faculty-workstream-1": "node scripts/run_isolated_regression_suite.mjs test_m2a4_s3_workstream_1",
+    "test:faculty-workstream-2": "node scripts/run_isolated_regression_suite.mjs test_m2a4_s3_workstream_2",
+    "test:student-portal-boundaries": "node scripts/run_isolated_regression_suite.mjs test_student_portal_boundaries",
+    "test:targeted-correction": "node scripts/run_isolated_regression_suite.mjs test_targeted_correction_pass"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
@@ -24,6 +29,7 @@
     "eslint-config-next": "16.4.2",
     "prisma": "^5.22.0",
     "tailwindcss": "^4",
+    "tsx": "4.23.15",
     "typescript": "^5"
   },
   "allowScripts": {

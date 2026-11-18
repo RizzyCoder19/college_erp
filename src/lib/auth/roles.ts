@@ -122,18 +122,73 @@ export const MODULE_REQUIRED_PERMISSIONS: Record<string, Permission[]> = {
   notices: ["READ_STUDENTS", "READ_FACULTY", "MANAGE_ACADEMICS"],
 };
 
+export const EXCLUDED_MODULE_SLUGS = ["library", "hostel", "transport"] as const;
+export type ExcludedModuleSlug = (typeof EXCLUDED_MODULE_SLUGS)[number];
+
+export function isExcludedModule(moduleSlug: string): boolean {
+  return (EXCLUDED_MODULE_SLUGS as readonly string[]).includes(moduleSlug);
+}
+
+export const SUPPORTED_MODULE_SLUGS = [
+  "students",
+  "academics",
+  "faculty",
+  "attendance",
+  "timetable",
+  "examinations",
+  "finance",
+  "placements",
+  "facilities",
+  "calendar",
+  "notices",
+  "reports",
+  "settings",
+] as const;
+export type SupportedModuleSlug = (typeof SUPPORTED_MODULE_SLUGS)[number];
+
+export function isSupportedModule(moduleSlug: string): moduleSlug is SupportedModuleSlug {
+  return (SUPPORTED_MODULE_SLUGS as readonly string[]).includes(moduleSlug);
+}
+
 /**
  * Checks whether a role holds authorization to access a given module.
  * Strictly partitions self-service portal roles (STUDENT_VIEWER, FACULTY_MEMBER)
  * away from administrative back-office modules (/modules/*).
+ *
+ * Hardened rules:
+ * - Excluded modules (library, hostel, transport) are denied to ALL roles, including SYSTEM_ADMIN.
+ * - Unknown module slugs are denied to ALL roles, including SYSTEM_ADMIN.
+ * - System Administrator holds full access to all 13 supported administrative modules.
+ * - Academic Admin (HOD) holds full access to all 12 academic/institutional administrative modules;
+ *   system-level settings remains strictly protected to SYSTEM_ADMIN via ADMIN_ALL permission.
+ * - Portal roles (STUDENT_VIEWER, FACULTY_MEMBER) are concealed away from administrative modules.
  */
 export function hasModuleAccess(role: string, moduleSlug: string): boolean {
-  if (role === "SYSTEM_ADMIN") return true;
-  // Portal accounts are strictly restricted to /portal/student and /portal/faculty
+  // 1. Excluded modules are denied to ALL roles, including SYSTEM_ADMIN
+  if (isExcludedModule(moduleSlug)) {
+    return false;
+  }
+
+  // 2. Unknown module slugs must never default to permitted access
+  if (!isSupportedModule(moduleSlug)) {
+    return false;
+  }
+
+  // 3. Portal accounts are strictly restricted away from administrative back-office modules
   if (role === "STUDENT_VIEWER" || role === "FACULTY_MEMBER") {
     return false;
   }
+
+  // 4. System Administrator retains legitimate access to supported, recognized modules
+  if (role === "SYSTEM_ADMIN") {
+    return true;
+  }
+
+  // 5. Academic Admin (HOD) holds legitimate access to academic and institutional modules
   const required = MODULE_REQUIRED_PERMISSIONS[moduleSlug];
-  if (!required || required.length === 0) return true;
+  if (!required || required.length === 0) {
+    return false;
+  }
+
   return required.some((perm) => hasPermission(role, perm));
 }

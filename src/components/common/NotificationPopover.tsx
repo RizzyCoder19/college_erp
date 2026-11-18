@@ -3,20 +3,27 @@
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { NOTICES_AND_CIRCULARS } from "@/data/mockData";
+export interface CampusNotification {
+  id: string;
+  title: string;
+  excerpt: string;
+  date: string;
+  priority: "Normal" | "High" | "Urgent";
+  read: boolean;
+}
 
 interface NotificationPopoverProps {
   isOpen: boolean;
   onClose: () => void;
+  initialNotices?: CampusNotification[];
 }
 
 export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
   isOpen,
   onClose,
+  initialNotices = [],
 }) => {
-  const [notices, setNotices] = useState(
-    NOTICES_AND_CIRCULARS.map((n) => ({ ...n, read: false }))
-  );
+  const [notices, setNotices] = useState<CampusNotification[]>(initialNotices);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const unreadCount = notices.filter((n) => !n.read).length;
@@ -94,42 +101,56 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
           )}
         </div>
 
-        <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-          {notices.map((n) => (
-            <div
-              key={n.id}
-              onClick={() => toggleNotice(n.id)}
-              className={`p-3.5 transition-colors cursor-pointer hover:bg-slate-50 ${
-                !n.read ? "bg-blue-50/30" : ""
-              }`}
-            >
-              <div className="flex items-center justify-between text-[11px] mb-1">
-                <span
-                  className={`font-semibold px-2 py-0.5 rounded text-[10px] ${
-                    n.priority === "Urgent"
-                      ? "bg-red-100 text-[#D92534]"
-                      : n.priority === "High"
-                      ? "bg-amber-100 text-amber-800"
-                      : "bg-slate-100 text-slate-600"
-                  }`}
-                >
-                  {n.priority}
-                </span>
-                <span className="text-slate-400">{n.date}</span>
-              </div>
-              <h4
-                className={`text-xs font-bold leading-snug mt-1 ${
-                  !n.read ? "text-slate-900" : "text-slate-600"
+        {notices.length === 0 ? (
+          <div className="p-8 text-center space-y-2">
+            <div className="inline-flex p-3 rounded-full bg-slate-100 text-slate-400">
+              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+              </svg>
+            </div>
+            <div className="font-semibold text-slate-700 text-xs">No Unread Broadcasts</div>
+            <p className="text-[11px] text-slate-500 max-w-[240px] mx-auto leading-relaxed">
+              Official university notices, exam announcements, and administrative circulars will appear here when issued.
+            </p>
+          </div>
+        ) : (
+          <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+            {notices.map((n) => (
+              <div
+                key={n.id}
+                onClick={() => toggleNotice(n.id)}
+                className={`p-3.5 transition-colors cursor-pointer hover:bg-slate-50 ${
+                  !n.read ? "bg-blue-50/30" : ""
                 }`}
               >
-                {n.title}
-              </h4>
-              <p className="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                {n.excerpt}
-              </p>
-            </div>
-          ))}
-        </div>
+                <div className="flex items-center justify-between text-[11px] mb-1">
+                  <span
+                    className={`font-semibold px-2 py-0.5 rounded text-[10px] ${
+                      n.priority === "Urgent"
+                        ? "bg-red-100 text-[#D92534]"
+                        : n.priority === "High"
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {n.priority}
+                  </span>
+                  <span className="text-slate-400">{n.date}</span>
+                </div>
+                <h4
+                  className={`text-xs font-bold leading-snug mt-1 ${
+                    !n.read ? "text-slate-900" : "text-slate-600"
+                  }`}
+                >
+                  {n.title}
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-relaxed">
+                  {n.excerpt}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="p-3 bg-slate-50 text-center border-t border-slate-100">
           <Link

@@ -12,8 +12,11 @@ import crypto from "crypto";
 const DEV_DB = path.resolve(process.cwd(), "prisma/dev.db");
 const ISOLATED_DB = path.resolve(process.cwd(), "prisma/isolated_test.db");
 
-// Force isolated test database before any modules are loaded
-process.env.DATABASE_URL = `file:${ISOLATED_DB}`;
+// Verify isolation before importing application modules.
+const isolatedDatabaseUrl = `file:${ISOLATED_DB.replaceAll("\\", "/")}`;
+if (process.env.DATABASE_URL !== isolatedDatabaseUrl) {
+  throw new Error(`Refusing to run outside the isolated database: ${process.env.DATABASE_URL}`);
+}
 process.env.APP_ENV = "test";
 
 let totalAssertions = 0;
@@ -64,7 +67,9 @@ async function main() {
 
   const facultyPageContent = fs.readFileSync(facultyPagePath, "utf-8");
   assert(facultyPageContent.includes("FACULTY_MEMBER"), "Faculty page enforces role FACULTY_MEMBER");
-  assert(facultyPageContent.includes("Workspace Access Denied"), "Faculty page renders Workspace Access Denied on unauthorized role");
+  assert(facultyPageContent.includes("forbidden()"), "Faculty page invokes Next.js forbidden handling for unauthorized roles");
+  const forbiddenPageContent = fs.readFileSync(path.resolve(process.cwd(), "src/app/forbidden.tsx"), "utf-8");
+  assert(forbiddenPageContent.includes("AccessDeniedView"), "Forbidden route renders the shared Yeti access denied view");
   assert(facultyPageContent.includes("Staff Profile Not Linked"), "Faculty page handles unlinked staff profiles safely");
   assert(facultyPageContent.includes("Staff Account Inactive"), "Faculty page handles inactive staff profiles safely");
   assert(facultyPageContent.includes("getFacultySelfProfile"), "Faculty page calls getFacultySelfProfile server action");
@@ -91,6 +96,22 @@ async function main() {
   assert(facultyViewContent.includes("getFacultyClassRoster"), "FacultyPortalView imports getFacultyClassRoster");
   assert(facultyViewContent.includes("getFacultyAttendanceSessions"), "FacultyPortalView imports getFacultyAttendanceSessions");
   assert(facultyViewContent.includes("Read-Only Mode"), "FacultyPortalView enforces Read-Only Mode for attendance");
+  assert(facultyViewContent.includes("assignment.weeklyHours.toFixed(1)"), "Faculty workload display derives prescribed hours from assignments");
+  assert(facultyViewContent.includes("workloadSummary.scheduledTimetableHours.toFixed(1)"), "Faculty overview displays scheduled hours separately");
+  assert(facultyViewContent.includes("No timetable entries recorded"), "Faculty timetable has a neutral empty state");
+  assert(!facultyViewContent.includes("Room 304"), "Faculty view does not invent a classroom");
+  assert(!facultyViewContent.includes("16.0 Hrs") && !facultyViewContent.includes("25%"), "Faculty view omits unsupported workload allocations");
+  assert(!facultyViewContent.includes("Ordinance 6086") && !facultyViewContent.includes("75%"), "Faculty view makes no unverified attendance policy claim");
+  assert(!facultyViewContent.includes("Khan Umar") && !facultyViewContent.includes("2026DS041"), "Faculty overview does not show a fabricated student preview");
+
+  const studentViewContent = fs.readFileSync(path.resolve(process.cwd(), "src/components/modules/portal/StudentPortalView.tsx"), "utf-8");
+  assert(studentViewContent.includes("individual subject selections are not recorded here"), "Student curriculum is distinguished from individual registrations");
+  assert(studentViewContent.includes("No timetable has been published"), "Student timetable empty state reflects missing timetable records");
+  assert(!studentViewContent.includes("Room 304") && !studentViewContent.includes("09:00 AM"), "Student view does not invent timetable rooms or times");
+  assert(!studentViewContent.includes("INV-2026-7759") && !studentViewContent.includes("Ordinance 6086"), "Student view does not hardcode fee identifiers or unverified policy claims");
+
+  const modulePageContent = fs.readFileSync(path.resolve(process.cwd(), "src/app/modules/[slug]/page.tsx"), "utf-8");
+  assert(modulePageContent.includes("notFound()") && modulePageContent.includes("forbidden()"), "Missing module and authenticated role denial use distinct 404 and 403 handling");
 
   // =========================================================================
   // SUITE 2: Isolated Test Database Initialization
@@ -349,23 +370,33 @@ async function main() {
   assert(rosterRes.success, "Class roster retrieves successfully");
   assert((rosterRes.data?.totalCount ?? 0) >= 1, "Roster contains enrolled student");
 
-  const foundStudent = rosterRes.data?.students.find(s => s.rollNumber === "WS2-2026DS041");
-  assert(!!foundStudent, "Roster student is found by rollNumber");
-  assert(foundStudent?.fullName === "Khan Umar Test", "Roster student name matches");
-  assert(foundStudent?.prn === "WS2-PRN-041", "Roster student PRN matches");
-  assert(foundStudent?.status === "ENROLLED", "Roster student status is ENROLLED");
+  if (!rosterRes.success || !rosterRes.data) {
+    console.error(
+      `BLOCKED: roster identity and privacy assertions were not evaluated because roster retrieval failed (${rosterRes.code}: ${rosterRes.error}).`
+    );
+  } else {
+    const foundStudent = rosterRes.data.students.find(s => s.rollNumber === "WS2-2026DS041");
+    assert(!!foundStudent, "Roster student is found by rollNumber");
+    if (!foundStudent) {
+      console.error("BLOCKED: roster identity and privacy assertions were not evaluated because the expected roster student was absent.");
+    } else {
+      assert(foundStudent.fullName === "Khan Umar Test", "Roster student name matches");
+      assert(foundStudent.prn === "WS2-PRN-041", "Roster student PRN matches");
+      assert(foundStudent.status === "ENROLLED", "Roster student status is ENROLLED");
 
-  // STRICT PRIVACY ASSERTIONS: Verify ZERO PII leakage
-  const studentItem = foundStudent as unknown as Record<string, unknown>;
-  assert(studentItem.gender === undefined, "Gender is strictly EXCLUDED from roster");
-  assert(studentItem.phone === undefined, "Personal phone is strictly EXCLUDED from roster");
-  assert(studentItem.email === undefined, "Personal email is strictly EXCLUDED from roster");
-  assert(studentItem.dateOfBirth === undefined, "Date of birth is strictly EXCLUDED from roster");
-  assert(studentItem.bloodGroup === undefined, "Blood group is strictly EXCLUDED from roster");
-  assert(studentItem.guardianName === undefined, "Guardian name is strictly EXCLUDED from roster");
-  assert(studentItem.guardianPhone === undefined, "Guardian phone is strictly EXCLUDED from roster");
-  assert(studentItem.guardianRelationship === undefined, "Guardian relationship is strictly EXCLUDED from roster");
-  assert(studentItem.address === undefined, "Personal address is strictly EXCLUDED from roster");
+      // STRICT PRIVACY ASSERTIONS: Verify ZERO PII leakage
+      const studentItem = foundStudent as unknown as Record<string, unknown>;
+      assert(studentItem.gender === undefined, "Gender is strictly EXCLUDED from roster");
+      assert(studentItem.phone === undefined, "Personal phone is strictly EXCLUDED from roster");
+      assert(studentItem.email === undefined, "Personal email is strictly EXCLUDED from roster");
+      assert(studentItem.dateOfBirth === undefined, "Date of birth is strictly EXCLUDED from roster");
+      assert(studentItem.bloodGroup === undefined, "Blood group is strictly EXCLUDED from roster");
+      assert(studentItem.guardianName === undefined, "Guardian name is strictly EXCLUDED from roster");
+      assert(studentItem.guardianPhone === undefined, "Guardian phone is strictly EXCLUDED from roster");
+      assert(studentItem.guardianRelationship === undefined, "Guardian relationship is strictly EXCLUDED from roster");
+      assert(studentItem.address === undefined, "Personal address is strictly EXCLUDED from roster");
+    }
+  }
 
   const sessionsRes = await getFacultyAttendanceSessions();
   assert(sessionsRes.success, "Attendance sessions retrieve successfully");

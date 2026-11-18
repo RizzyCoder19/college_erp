@@ -214,7 +214,7 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                 <span className="text-slate-600">•</span>
                 <span className="flex items-center space-x-1">
                   <Icon name="briefcase" className="h-3.5 w-3.5 text-slate-400" />
-                  <span>{staff.officeLocation || "Faculty Chambers, Main Block"}</span>
+                  <span>{staff.officeLocation || "Office location not recorded"}</span>
                 </span>
                 <span className="text-slate-600">•</span>
                 <span className="flex items-center space-x-1">
@@ -352,12 +352,16 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                     <h2 className="text-base font-bold text-slate-900">Current Teaching Course Allocation</h2>
                   </div>
                   <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-[#1657D9] border border-blue-200">
-                    Academic Term 2026-27 • Semester 3
+                    Current academic assignments
                   </span>
                 </div>
 
                 {/* Course Card */}
-                {assignments && assignments.length > 0 ? (
+                {isLoadingAssignments ? (
+                  <p className="p-5 text-sm text-slate-500">Loading teaching assignments…</p>
+                ) : assignmentsError ? (
+                  <p className="p-5 text-sm text-rose-700">{assignmentsError}</p>
+                ) : assignments && assignments.length > 0 ? (
                   assignments.map((assignment) => (
                     <div
                       key={assignment.id}
@@ -373,10 +377,10 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                               {assignment.subjectType}
                             </span>
                             <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                              {assignment.subjectCredits}.0 Credits
+                              {assignment.subjectCredits.toFixed(1)} Credits
                             </span>
                             <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                              {assignment.weeklyHours}.0 Contact Hrs/Wk
+                              {assignment.weeklyHours.toFixed(1)} Prescribed Hrs/Wk
                             </span>
                           </div>
                           <h3 className="text-lg font-bold text-slate-900">
@@ -388,10 +392,8 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                         </div>
 
                         <div className="flex flex-col items-end shrink-0">
-                          <span className="text-xs text-slate-400 font-medium">Home Classroom</span>
-                          <span className="font-bold text-sm text-slate-800">Room 304, Tech Block</span>
                           <span className="text-[11px] text-emerald-700 font-semibold mt-0.5">
-                            ● {assignment.enrolledStudentsCount} Enrolled Student
+                            ● {assignment.enrolledStudentsCount} Enrolled {assignment.enrolledStudentsCount === 1 ? "Student" : "Students"}
                           </span>
                         </div>
                       </div>
@@ -399,7 +401,7 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                       <div className="pt-3 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center space-x-2 text-xs text-slate-600">
                           <Icon name="clock" className="h-4 w-4 text-[#1657D9]" />
-                          <span>Prescribed: 4.0 Hours Lecture &amp; Laboratory Instruction per week</span>
+                          <span>Prescribed assignment workload: {assignment.weeklyHours.toFixed(1)} hours per week. Timetable hours are shown separately.</span>
                         </div>
 
                         <div className="flex items-center space-x-2">
@@ -413,7 +415,7 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                             className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-[#1657D9] text-white text-xs font-semibold hover:bg-blue-700 transition-colors cursor-pointer"
                           >
                             <Icon name="user-group" className="h-3.5 w-3.5" />
-                            <span>Open Class Roster (1)</span>
+                            <span>Open Class Roster ({assignment.enrolledStudentsCount})</span>
                           </button>
                           <button
                             type="button"
@@ -427,55 +429,9 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                     </div>
                   ))
                 ) : (
-                  <div className="p-5 rounded-xl border border-blue-100 bg-gradient-to-br from-blue-50/40 via-white to-slate-50/60 space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                          <span className="font-mono font-bold text-xs px-2.5 py-1 rounded bg-[#1657D9] text-white shadow-2xs">
-                            USDS301
-                          </span>
-                          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-blue-100 text-blue-900">
-                            Core Theory + Lab
-                          </span>
-                          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                            4.0 Credits
-                          </span>
-                          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                            4.0 Contact Hrs/Wk
-                          </span>
-                        </div>
-                        <h3 className="text-lg font-bold text-slate-900">
-                          Design &amp; Analysis of Algorithms
-                        </h3>
-                        <p className="text-xs text-slate-600 mt-1">
-                          B.Sc. Data Science with AI (BSCDS-AI) • Semester 3 • Division A
-                        </p>
-                      </div>
-
-                      <div className="flex flex-col items-end shrink-0">
-                        <span className="text-xs text-slate-400 font-medium">Home Classroom</span>
-                        <span className="font-bold text-sm text-slate-800">Room 304, Tech Block</span>
-                        <span className="text-[11px] text-emerald-700 font-semibold mt-0.5">
-                          ● 1 Enrolled Student
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="pt-3 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center space-x-2 text-xs text-slate-600">
-                        <Icon name="clock" className="h-4 w-4 text-[#1657D9]" />
-                        <span>Prescribed: 4.0 Hours Lecture &amp; Laboratory Instruction per week</span>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => handleTabChange("roster")}
-                        className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-[#1657D9] text-white text-xs font-semibold hover:bg-blue-700 transition-colors cursor-pointer"
-                      >
-                        <Icon name="user-group" className="h-3.5 w-3.5" />
-                        <span>Open Class Roster (1)</span>
-                      </button>
-                    </div>
+                  <div className="p-8 text-center border border-dashed border-slate-200 bg-slate-50/50 rounded-xl">
+                    <h3 className="text-sm font-bold text-slate-900">No active teaching assignments</h3>
+                    <p className="text-xs text-slate-500 mt-1.5">Assignments will appear here when they are recorded for this faculty profile.</p>
                   </div>
                 )}
               </div>
@@ -518,7 +474,11 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                   ))}
                 </div>
 
-                {timetable && timetable.length > 0 ? (
+                {isLoadingTimetable ? (
+                  <p className="p-5 text-sm text-slate-500">Loading timetable…</p>
+                ) : timetableError ? (
+                  <p className="p-5 text-sm text-rose-700">{timetableError}</p>
+                ) : timetable && timetable.length > 0 ? (
                   <div className="space-y-3">
                     {timetable.map((slot) => (
                       <div
@@ -535,12 +495,12 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                               <h4 className="font-bold text-sm text-slate-900">{slot.subjectTitle}</h4>
                             </div>
                             <p className="text-xs text-slate-500 mt-0.5">
-                              {slot.programmeCode} Sem {slot.semesterNumber} • {slot.divisionName} • {slot.room || "Room 304"}
+                              {slot.programmeCode} Sem {slot.semesterNumber} • {slot.divisionName}{slot.room ? ` • ${slot.room}` : ""}
                             </p>
                           </div>
                         </div>
                         <span className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
-                          Active Lecture
+                          Scheduled
                         </span>
                       </div>
                     ))}
@@ -551,15 +511,13 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                       <Icon name="calendar" className="h-6 w-6" />
                     </div>
                     <h3 className="text-sm font-bold text-slate-900">
-                      Weekly Teaching Timetable In Review
+                      No timetable entries recorded
                     </h3>
                     <p className="text-xs text-slate-500 max-w-lg mx-auto mt-1.5 leading-relaxed">
-                      Department of Technology &amp; Computing timetable coordinators are compiling the central room assignments for Semester 3 Division A. 
-                      Your 4.0 contact hours for <strong className="text-slate-700">USDS301 (Design &amp; Analysis of Algorithms)</strong> will stream directly into this console upon coordinator publication.
+                      There are no published timetable entries for this faculty profile. Prescribed assignment hours do not confirm scheduled class times or rooms.
                     </p>
                     <div className="mt-4 inline-flex items-center space-x-2 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-[11px] text-slate-600 font-medium">
-                      <span className="h-2 w-2 rounded-full bg-blue-500 animate-pulse"></span>
-                      <span>Verified Teaching Profile • 0 Published Slots Pending Release</span>
+                      <span>No timetable slots recorded</span>
                     </div>
                   </div>
                 )}
@@ -574,11 +532,11 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                       <span>Active Class Cohorts &amp; Enrolments</span>
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Verified student scholars assigned to your teaching divisions.
+                      Enrolment totals associated with your recorded teaching assignments.
                     </p>
                   </div>
                   <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    FERPA Privacy Protected
+                    Aggregate View
                   </span>
                 </div>
 
@@ -586,32 +544,32 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                   <table className="w-full text-left text-xs text-slate-700">
                     <thead className="bg-slate-50 border-b border-slate-200 font-semibold uppercase tracking-wider text-slate-500">
                       <tr>
-                        <th className="py-3 px-4">Roll Number</th>
-                        <th className="py-3 px-4">PRN</th>
-                        <th className="py-3 px-4">Scholar Full Name</th>
-                        <th className="py-3 px-4">Division Cohort</th>
-                        <th className="py-3 px-4 text-right">Academic Status</th>
+                        <th className="py-3 px-4">Subject</th>
+                        <th className="py-3 px-4">Programme / Division</th>
+                        <th className="py-3 px-4 text-right">Enrolled Students</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-medium">
-                      <tr className="hover:bg-slate-50/70 transition-colors">
-                        <td className="py-3 px-4 font-mono font-bold text-slate-900">RPIHM-2026DS041</td>
-                        <td className="py-3 px-4 font-mono text-slate-600">2026DS041</td>
-                        <td className="py-3 px-4 font-bold text-slate-900">Khan Umar</td>
-                        <td className="py-3 px-4 text-slate-600">BSCDS-AI Sem 3 • Division A</td>
-                        <td className="py-3 px-4 text-right">
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 mr-1.5" />
-                            ENROLLED
-                          </span>
-                        </td>
-                      </tr>
+                      {isLoadingAssignments ? (
+                        <tr><td colSpan={3} className="py-6 px-4 text-center text-slate-500">Loading assignment enrolments…</td></tr>
+                      ) : assignmentsError ? (
+                        <tr><td colSpan={3} className="py-6 px-4 text-center text-rose-700">{assignmentsError}</td></tr>
+                      ) : assignments?.map((assignment) => (
+                        <tr key={assignment.id} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="py-3 px-4"><span className="font-mono font-bold">{assignment.subjectCode}</span> · {assignment.subjectTitle}</td>
+                          <td className="py-3 px-4 text-slate-600">{assignment.programmeCode} · {assignment.divisionName}</td>
+                          <td className="py-3 px-4 text-right">{assignment.enrolledStudentsCount}</td>
+                        </tr>
+                      ))}
+                      {!isLoadingAssignments && !assignmentsError && (!assignments || assignments.length === 0) && (
+                        <tr><td colSpan={3} className="py-6 px-4 text-center text-slate-500">No assignment enrolments to summarize.</td></tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
 
                 <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
-                  <span>Authorized student cohort size: 1 Scholar</span>
+                  <span>{assignments?.reduce((total, assignment) => total + assignment.enrolledStudentsCount, 0) ?? "—"} enrolments across listed assignments</span>
                   <button
                     type="button"
                     onClick={() => handleTabChange("roster")}
@@ -632,41 +590,15 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                   <span>Workload Allocation Breakdown</span>
                 </h3>
 
-                <div className="space-y-4">
-                  <div>
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-slate-600 font-medium">Classroom Lecture Delivery</span>
-                      <strong className="text-slate-900 font-mono">4.0 / 16.0 Hrs (25%)</strong>
-                    </div>
-                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                      <div className="h-full bg-[#1657D9] rounded-full w-1/4" />
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-slate-600 font-medium">Laboratory &amp; Mentorship</span>
-                      <strong className="text-slate-900 font-mono">4.0 / 16.0 Hrs (25%)</strong>
-                    </div>
-                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                      <div className="h-full bg-indigo-500 rounded-full w-1/4" />
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-slate-600 font-medium">Curricular Research &amp; Office</span>
-                      <strong className="text-slate-900 font-mono">8.0 / 16.0 Hrs (50%)</strong>
-                    </div>
-                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                      <div className="h-full bg-slate-400 rounded-full w-1/2" />
-                    </div>
-                  </div>
+                <p className="text-xs text-slate-500">Workload categories and a maximum weekly ceiling are not available from the current faculty data source.</p>
+                <div className="mt-3 space-y-2 text-xs">
+                  <div className="flex justify-between"><span>Prescribed assignment hours</span><strong>{workloadSummary.prescribedWeeklyHours.toFixed(1)} hours/week</strong></div>
+                  <div className="flex justify-between"><span>Scheduled timetable hours</span><strong>{workloadSummary.scheduledTimetableHours.toFixed(1)} hours/week</strong></div>
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                  <span>Prescribed Teaching Ceiling:</span>
-                  <span className="font-mono font-bold text-slate-900">16.0 Contact Hrs/Wk</span>
+                  <span>Assignment count</span>
+                  <span className="font-mono font-bold text-slate-900">{workloadSummary.activeAssignmentsCount}</span>
                 </div>
               </div>
 
@@ -683,21 +615,21 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                 </div>
 
                 <p className="text-xs text-slate-500 leading-relaxed mb-4">
-                  Attendance records are maintained in compliance with University of Mumbai Ordinance 6086 (75% statutory requirement).
+                  Counts below reflect recorded sessions. This view does not determine attendance eligibility or apply an institutional threshold.
                 </p>
 
                 <div className="space-y-2.5 text-xs">
                   <div className="flex justify-between py-1 border-b border-slate-100">
                     <span className="text-slate-500">Recorded Sessions:</span>
-                    <strong className="text-slate-900 font-mono">0 Sessions Logged</strong>
+                    <strong className="text-slate-900 font-mono">{workloadSummary.totalRecordedSessionsCount} Sessions Logged</strong>
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-100">
                     <span className="text-slate-500">Unfinalized Drafts:</span>
-                    <strong className="text-slate-900 font-mono">0 Drafts</strong>
+                    <strong className="text-slate-900 font-mono">{attendanceSessions?.filter((session) => session.status === "DRAFT").length ?? (isLoadingAttendance ? "Loading" : "Unavailable")}</strong>
                   </div>
                   <div className="flex justify-between py-1">
-                    <span className="text-slate-500">Roll-Call Authority:</span>
-                    <span className="text-emerald-700 font-semibold">Authorized Faculty Instructor</span>
+                    <span className="text-slate-500">Session records:</span>
+                    <span className="text-slate-700 font-semibold">{isLoadingAttendance ? "Loading" : attendanceSessions ? "Available to this faculty profile" : "Unavailable"}</span>
                   </div>
                 </div>
 
@@ -725,12 +657,12 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                   <div className="flex justify-between py-1 border-b border-slate-100">
                     <span className="text-slate-500">Department:</span>
                     <strong className="text-slate-900">
-                      {staff.department ? staff.department.code : "TECH"}
+                      {staff.department ? staff.department.code : "Not recorded"}
                     </strong>
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-100">
                     <span className="text-slate-500">Office Location:</span>
-                    <strong className="text-slate-900">{staff.officeLocation || "Faculty Room, Tech Block"}</strong>
+                    <strong className="text-slate-900">{staff.officeLocation || "Not recorded"}</strong>
                   </div>
                   <div className="flex justify-between py-1">
                     <span className="text-slate-500">Institutional Email:</span>
@@ -1007,11 +939,10 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
           <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200/80 text-xs text-blue-900 flex items-start space-x-3">
             <Icon name="shield-alert" className="h-5 w-5 text-[#1657D9] shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <p className="font-bold">FERPA & Student Privacy Compliance Guarantee</p>
+              <p className="font-bold">Student information</p>
               <p className="text-blue-800/90 leading-relaxed">
                 This roster discloses strictly academic identifiers (Roll Number, PRN, Full Name, Enrolment Status).
-                Under CampusOS privacy architecture, personal contact numbers, personal emails, date of birth,
-                gender, guardian records, financial invoices, and compliance dossiers are strictly excluded from faculty interfaces.
+                Personal contact details, date of birth, guardian records, financial invoices, and compliance dossiers are not included in this roster view.
               </p>
             </div>
           </div>
@@ -1281,7 +1212,7 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                     <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-100 space-y-1">
                       <span className="text-slate-400 font-medium">Curricular Type</span>
                       <p className="font-bold text-slate-800">{assignment.subjectType}</p>
-                      <p className="text-[11px] text-slate-500">Classroom lecture & seminar delivery</p>
+                      <p className="text-[11px] text-slate-500">Recorded subject classification</p>
                     </div>
 
                     <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-100 space-y-1">
@@ -1292,15 +1223,15 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
 
                     <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-100 space-y-1">
                       <span className="text-slate-400 font-medium">Academic Assignment</span>
-                      <p className="font-bold text-slate-800">Faculty Appointment</p>
-                      <p className="text-[11px] text-slate-500">Assigned to {staff.fullName}</p>
+                      <p className="font-bold text-slate-800">{assignment.weeklyHours.toFixed(1)} hours/week</p>
+                      <p className="text-[11px] text-slate-500">Prescribed assignment workload</p>
                     </div>
                   </div>
 
                   <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
                     <span className="flex items-center space-x-2">
                       <Icon name="check-circle" className="h-4 w-4 text-emerald-600" />
-                      <span>Syllabus approved under University of Mumbai / RPIHM academic framework</span>
+                      <span>Assignment and subject details from current academic records.</span>
                     </span>
                     <button
                       onClick={() => {

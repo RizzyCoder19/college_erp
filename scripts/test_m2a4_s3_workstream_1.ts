@@ -50,8 +50,11 @@ import crypto from "crypto";
 const DEV_DB = path.resolve(process.cwd(), "prisma/dev.db");
 const ISOLATED_DB = path.resolve(process.cwd(), "prisma/isolated_test.db");
 
-// Force isolated test database
-process.env.DATABASE_URL = `file:${ISOLATED_DB}`;
+// Verify isolation before importing application modules.
+const isolatedDatabaseUrl = `file:${ISOLATED_DB.replaceAll("\\", "/")}`;
+if (process.env.DATABASE_URL !== isolatedDatabaseUrl) {
+  throw new Error(`Refusing to run outside the isolated database: ${process.env.DATABASE_URL}`);
+}
 process.env.APP_ENV = "test";
 
 let totalAssertions = 0;

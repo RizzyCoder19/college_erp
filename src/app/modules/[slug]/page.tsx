@@ -1,16 +1,14 @@
 import { Suspense } from "react";
-import { notFound, redirect } from "next/navigation";
-import { connection } from "next/server";
+import { forbidden, notFound, redirect } from "next/navigation";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth/guards";
-import { hasModuleAccess } from "@/lib/auth/roles";
+import { hasModuleAccess, isExcludedModule } from "@/lib/auth/roles";
 import { AppShell } from "@/components/layout/AppShell";
 import { ModulePlaceholder } from "@/components/modules/ModulePlaceholder";
 import { MODULES_LIST } from "@/data/mockData";
-import { Icon } from "@/components/common/Icon";
 
-import { AccessDeniedView } from "@/components/auth/AccessDeniedView";
+// This protected route must complete authentication and role checks before response streaming.
+export const instant = false;
 
 interface PageProps {
   params: Promise<{
@@ -20,6 +18,11 @@ interface PageProps {
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
+  if (isExcludedModule(slug)) {
+    return {
+      title: "Module Not Found | RPIHM CampusOS",
+    };
+  }
   const moduleData = MODULES_LIST.find((m) => m.slug === slug);
 
   if (!moduleData) {
@@ -34,36 +37,9 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   };
 }
 
-async function AuthenticatedModule({ params }: PageProps) {
-  await connection();
-  const { slug } = await params;
+type ModuleData = (typeof MODULES_LIST)[number];
 
-  // 1. Establish authentication first
-  const user = await getCurrentUser();
-  if (!user) {
-    redirect("/login");
-  }
-
-  // 2. Establish authorization BEFORE protected module data is retrieved or rendered
-  const isAuthorized = hasModuleAccess(user.role, slug);
-  if (!isAuthorized) {
-    return (
-      <AccessDeniedView
-        userRole={user.role}
-        workspaceName={`Administrative Module: ${slug.toUpperCase()}`}
-        title="ACCESS RESTRICTED"
-        subtitle={`The ${slug} administrative module is restricted.`}
-        description={`Your current institutional role (${user.role}) does not have administrative permissions for this operational module.`}
-      />
-    );
-  }
-
-  // 3. Only after authorization is confirmed, retrieve module record
-  const moduleData = MODULES_LIST.find((m) => m.slug === slug);
-  if (!moduleData) {
-    notFound();
-  }
-
+function ModuleContent({ moduleData }: { moduleData: ModuleData }) {
   return (
     <AppShell>
       <ModulePlaceholder module={moduleData} />
@@ -71,7 +47,31 @@ async function AuthenticatedModule({ params }: PageProps) {
   );
 }
 
-export default function ModulePage(props: PageProps) {
+export default async function ModulePage({ params }: PageProps) {
+  const { slug } = await params;
+
+  // Enforce institutional exclusion of library, hostel, and transport before authentication
+  if (isExcludedModule(slug)) {
+    notFound();
+  }
+
+  // Resolve missing module routes before authentication so they retain 404 semantics.
+  const moduleData = MODULES_LIST.find((module) => module.slug === slug);
+  if (!moduleData) {
+    notFound();
+  }
+
+  const user = await getCurrentUser();
+  if (!user) {
+    redirect("/login");
+  }
+  if (!hasModuleAccess(user.role, slug)) {
+    if (user.role === "STUDENT_VIEWER" || user.role === "FACULTY_MEMBER") {
+      notFound();
+    }
+    forbidden();
+  }
+
   return (
     <Suspense
       fallback={
@@ -83,7 +83,7 @@ export default function ModulePage(props: PageProps) {
         </div>
       }
     >
-      <AuthenticatedModule {...props} />
+      <ModuleContent moduleData={moduleData} />
     </Suspense>
   );
 }

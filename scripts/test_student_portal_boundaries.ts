@@ -30,9 +30,17 @@ const DEV_DB = path.resolve(process.cwd(), "prisma/dev.db");
 const ISOLATED_DB = path.resolve(process.cwd(), "prisma/isolated_test.db");
 const TEST_STORAGE_ROOT = path.resolve(process.cwd(), "storage/isolated_test_documents");
 
-// Point environment strictly to isolated test database and isolated storage
-process.env.DATABASE_URL = `file:${ISOLATED_DB}`;
-process.env.STORAGE_ROOT = TEST_STORAGE_ROOT;
+// Verify isolation before importing application modules.
+const isolatedDatabaseUrl = `file:${ISOLATED_DB.replaceAll("\\", "/")}`;
+if (process.env.DATABASE_URL !== isolatedDatabaseUrl) {
+  throw new Error(`Refusing to run outside the isolated database: ${process.env.DATABASE_URL}`);
+}
+if (path.resolve(process.env.STORAGE_ROOT || "") !== TEST_STORAGE_ROOT) {
+  throw new Error(`Refusing to use non-isolated document storage: ${process.env.STORAGE_ROOT}`);
+}
+if (process.env.STORAGE_PROVIDER !== "LOCAL_PRIVATE") {
+  throw new Error(`Refusing to use a non-isolated document storage provider: ${process.env.STORAGE_PROVIDER}`);
+}
 process.env.APP_ENV = "test";
 
 let totalAssertions = 0;
@@ -542,10 +550,15 @@ async function main() {
 
   const docIdA = uploadRes.data?.id;
 
-  // =========================================================================
-  // SCENARIO 8: Own Document Replacement & Version Preservation
-  // =========================================================================
-  setSuite("SCENARIO 8: Own Document Replacement & Versioning");
+  if (!uploadRes.success || !docIdA) {
+    console.error(
+      `BLOCKED: document scenarios 8–12 were not run because the prerequisite upload did not produce a document ID (${uploadRes.code}: ${uploadRes.error || "missing document ID"}).`
+    );
+  } else {
+    // =========================================================================
+    // SCENARIO 8: Own Document Replacement & Version Preservation
+    // =========================================================================
+    setSuite("SCENARIO 8: Own Document Replacement & Versioning");
 
   const replacePdfBuffer = Buffer.from("%PDF-1.4 updated v2 replacement buffer\n%%EOF");
   const replaceFormData = new FormData();
@@ -668,22 +681,23 @@ async function main() {
     { status: authDlRes.status, contentType: authDlRes.headers.get("Content-Type") }
   );
 
-  // =========================================================================
-  // SCENARIO 12: Restrictive Deletion & Version History Preservation
-  // =========================================================================
-  setSuite("SCENARIO 12: Restrictive Deletion & History Preservation");
+    // =========================================================================
+    // SCENARIO 12: Restrictive Deletion & Version History Preservation
+    // =========================================================================
+    setSuite("SCENARIO 12: Restrictive Deletion & History Preservation");
 
-  // Attempting to delete student record with existing documents must be blocked by Prisma / SQLite foreign keys
-  try {
-    await prisma.student.delete({ where: { id: studentA.id } });
-    assert(false, "Destructive student deletion with document history unexpectedly succeeded!");
-  } catch (err: unknown) {
-    const isRestrict = String(err).includes("Foreign key constraint") || String(err).includes("P2003");
-    assert(
-      isRestrict,
-      "Student record deletion with document history is rejected by restrictive foreign keys (onDelete: Restrict)",
-      { errorSnippet: String(err).slice(0, 100) }
-    );
+    // Attempting to delete student record with existing documents must be blocked by Prisma / SQLite foreign keys
+    try {
+      await prisma.student.delete({ where: { id: studentA.id } });
+      assert(false, "Destructive student deletion with document history unexpectedly succeeded!");
+    } catch (err: unknown) {
+      const isRestrict = String(err).includes("Foreign key constraint") || String(err).includes("P2003");
+      assert(
+        isRestrict,
+        "Student record deletion with document history is rejected by restrictive foreign keys (onDelete: Restrict)",
+        { errorSnippet: String(err).slice(0, 100) }
+      );
+    }
   }
 
   // =========================================================================

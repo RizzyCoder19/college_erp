@@ -345,3 +345,9 @@ This blueprint defines a complete, hardened, and visually comfortable Faculty Se
 - Adheres to CampusOS visual comfort standards.
 
 **Engineering awaits explicit authorization before writing implementation code.**
+
+## 11. Data Integrity and Error Handling Addendum — 3 November 2026
+
+This blueprint's original implementation-status statements remain historical. A subsequent focused correction pass removed unsupported Faculty Portal overview values and separated prescribed assignment workload from scheduled timetable hours. The current source records 4 prescribed weekly hours for Prof. Jeicy Sahaya and no timetable entries. The overview now uses assignment aggregates rather than a synthetic named-student row, and it does not claim a workload ceiling or workload-category percentages. The timetable empty state states that no entries are recorded.
+
+The existing Yeti presentation is shared with Next.js `forbidden.tsx` for authenticated role-denied routes. Existing module lookups use `notFound()` for unknown module slugs, preserving 404 behavior. This change adds no workflow or navigation control.

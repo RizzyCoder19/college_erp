@@ -127,11 +127,6 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
                       5
                     </span>
                   )}
-                  {item.id === "fees" && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-emerald-500/20 text-emerald-300">
-                      PAID
-                    </span>
-                  )}
                 </Link>
               );
             })}
@@ -174,11 +169,6 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
                   {item.id === "classes" && (
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-semibold ${isActive ? "bg-white/20 text-white" : "bg-slate-800 text-slate-400"}`}>
                       1
-                    </span>
-                  )}
-                  {item.id === "roster" && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-emerald-500/20 text-emerald-300">
-                      FERPA
                     </span>
                   )}
                 </Link>

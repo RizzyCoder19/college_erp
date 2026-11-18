@@ -473,3 +473,65 @@ Before closing any engineering milestone or sub-task:
 - Confirm that completed and pending checklist statuses reflect reality.
 - Ensure the roadmap reflects the actual next milestone.
 - Include documentation files in the same logical commit as the implementation work whenever appropriate.
+
+### 7.4 Institutional Correction Pass Verification Addendum (November 2026)
+
+In November 2026, an authorized correction pass resolved critical technical defects without modifying operational database records:
+1. **Genuine Pre-Stream HTTP 403 / 404 Semantics via Next.js Proxy/Middleware:** Replaced unreliable Server Component auth interrupts with pre-stream Next.js Proxy/Middleware interception:
+   - Unknown or excluded module slugs (`library`, `hostel`, `transport`) rewrite to `/_not-found` returning actual **HTTP 404** with the Yeti error presentation.
+   - Cross-portal unauthorized role access (students requesting `/portal/faculty`, or faculty requesting `/portal/student`) returns actual **HTTP 403** with the Yeti AccessDeniedView presentation.
+   - Unauthenticated requests continue returning actual **HTTP 307** redirect to `/login`.
+   - Permitted administrative and portal access continues returning **HTTP 200**.
+   - Verified via real HTTP client requests against a running production build.
+2. **Dashboard Authenticity & Metric Alignment:** Metric labels reflect exact underlying queries ("Registered Students" instead of "Enrolled Students"). Term status accurately documents student enrolments recorded only in Semester I and Semester III cohorts. Replaced unsupported "All Clear" notice claim with "Notice Integration Pending".
+3. **Corrected Enrolment Diagnostic:** Fixed status enum mismatch in `StudentRepository.diagnoseEnrolmentIntegrity()` (`e.status === "ENROLLED"` vs `"ACTIVE"`), ensuring contradictory simultaneous active enrolments are accurately detected, and reporting `code: "DIAGNOSTIC_FAILED"` on database query failure.
+4. **Navigation Indicator Cleanliness:** Removed misleading static `PAID` (fee ledger) and `FERPA` (class rosters) badges from `Sidebar.tsx`.
+5. **Centralized Excluded-Module Enforcement:** Centralized `EXCLUDED_MODULE_SLUGS` in `src/lib/auth/roles.ts`, ensuring `library`, `hostel`, `transport`, and unknown slugs return `false` for every role (including `SYSTEM_ADMIN`).
+6. **Regression Invariance & Clean Build:** Verified all 297 assertions across 5 regression suites passing (100%), 0 TypeScript errors (`npx tsc --noEmit`), 0 ESLint errors (`npm run lint`), successful production build (`npm run build`), and `dev.db` hash invariant at `bf742390c0cbee3ea46ef79e94d9559adcdf0bdfa544ff8b72ae9f80f8465f22` (749,568 bytes).
+
+### 7.5 Consolidated Post-Codex Correction Pass & Final Role Access Model (November 2026 Audit Response)
+
+Following the rigorous independent Codex audit evaluation, an authoritative consolidated correction pass resolved all confirmed defects, enforced role-specific access semantics, achieved authentic pre-stream wire HTTP status codes, and verified provenance for all dashboard and enrolment diagnostics:
+
+1. **Authoritative Role-Specific Access Model:**
+   - `SYSTEM_ADMIN`: Full access to all 13 supported modules (`students`, `academics`, `faculty`, `attendance`, `timetable`, `examinations`, `finance`, `placements`, `facilities`, `calendar`, `notices`, `reports`, `settings`) returning genuine **HTTP 200**. Navigating to `/portal/student` or `/portal/faculty` redirects (**HTTP 307**) to legitimate administrative workspaces (`/modules/students`, `/modules/faculty`). Unknown routes and excluded modules (`library`, `hostel`, `transport`) return genuine **HTTP 404**.
+   - `ACADEMIC_ADMIN` (HOD): Full access to 12 academic/institutional administrative modules returning genuine **HTTP 200**. System-only `settings` returns pre-stream genuine **HTTP 403** (Forbidden) with the branded Yeti access-denied view. Navigating to self-service portals redirects (**HTTP 307**) to `/modules/students` and `/modules/faculty`.
+   - `FACULTY_MEMBER`: Authorized access to `/portal/faculty` returning **HTTP 200**. Administrative `/modules/*` routes (direct and nested) and cross-portal `/portal/student` (direct and nested) return pre-stream genuine **HTTP 404** (concealed unauthorized resource) rendering the branded Yeti 404 view.
+   - `STUDENT_VIEWER`: Authorized access to `/portal/student` returning **HTTP 200**. Administrative `/modules/*` routes (direct and nested) and cross-portal `/portal/faculty` (direct and nested) return pre-stream genuine **HTTP 404** (concealed unauthorized resource) rendering the branded Yeti 404 view.
+   - Unauthenticated / Expired / Revoked / Tampered: Immediate redirect to `/login` with **HTTP 307**.
+
+2. **Cross-Portal Concealment & Administrator Redirection Semantics:**
+   - Addressed Next.js 16.4.2 streaming behavior (`cacheComponents: true`, `partialPrefetching: true`) where Server Component `notFound()` flushed 200 OK headers. Middleware pre-stream interception rewrites unauthorized cross-portal requests (`FACULTY_MEMBER` accessing `/portal/student`, `STUDENT_VIEWER` accessing `/portal/faculty`) to `/_not-found` with `{ status: 404 }`, delivering authentic wire HTTP 404 with the branded Yeti view.
+   - Eliminated artificial access-denial errors for administrators visiting `/portal/student` or `/portal/faculty`; middleware cleanly redirects (**HTTP 307**) administrators to their corresponding administrative roster and faculty workspaces.
+
+3. **Query-Derived Dashboard Enrolment Breakdown & Diagnostic Scope:**
+   - Replaced static breakdown copy in `ExecutiveOverview.tsx` with dynamic calculations from `StudentRepository.getEnrolmentBreakdownSummary()`. Authoritative database queries distinguish `ENROLLED`, `COMPLETED`, `WITHDRAWN`, and `SUSPENDED` statuses, and dynamically format odd-cycle term distributions (`AY 2026-27: Sem I: 11 active, 1 completed | Sem III: 2 active`).
+   - Enrolment integrity diagnostic clarifies scope as *"Academic Placement Consistency & Active Enrolment Diagnostic"*, verifying student programme/division/batch hierarchy placement and detecting contradictory simultaneous active enrolments without false-positive interference from prior-term completed records.
+   - Institutional framework statements qualified: *"University of Mumbai baseline guidelines & CBCS credit schemes (Configured in system curriculum; formal university circular verification pending)"*.
+
+4. **Internal Auth Endpoint Security & Offline Fonts:**
+   - `/api/auth/verify-role`: Hardened to omit internal identifiers (`userId`, `staffId`, `studentId`), returning strictly `{ success: true, role: verified.user.role }` with `Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate`, `Pragma: no-cache`, `Expires: 0` headers.
+   - Next.js Fonts: Eliminated external Google Fonts network fetch failures during production build by self-hosting bundled Geist and Geist Mono fonts in `src/app/fonts/` via `next/font/local`.
+
+5. **Verification & Operational Database Invariance:**
+   - All 5 automated regression test suites pass 100% (**373 total assertions**, including 125 assertions in `scripts/test_targeted_correction_pass.ts`).
+   - Real HTTP client test suite (`scripts/test_real_http.cjs` against built production server on port 3008) passes 100% (**60 / 60 HTTP assertions** across all authentication states, roles, and endpoints).
+   - `npx tsc --noEmit` passed with 0 errors; `npm run lint` passed with 0 errors; `npm run build` compiled cleanly in 19.3s.
+   - Operational Database Hash: `prisma/dev.db` verified 100% invariant at SHA-256 `fedff9a4a5e075a580594bf51faab3c7723100a0e7902e61994b4bf9e63554d6` (749,568 bytes).
+
+### 7.6 Formal Closure of Milestone 2A.4 (18 November 2026)
+
+On 18 November 2026, Milestone 2A.4 (Student & Faculty Self-Service Portals) was formally verified, reconciled, and closed:
+- **Baseline Test Verification:** Full execution of all test suites verified **433 / 433 assertions passing (100%)**:
+  - `test_targeted_correction_pass.ts`: 125/125 PASSED
+  - `test_m2a4_s3_workstream_1.ts`: 80/80 PASSED
+  - `test_m2a4_s3_workstream_2.ts`: 82/82 PASSED
+  - `test_portal_quality_and_authorization.ts`: 43/43 PASSED
+  - `test_student_portal_boundaries.ts`: 43/43 PASSED
+  - `test_real_http.cjs` (wire HTTP against production build): 60/60 PASSED
+- **Static & Build Quality:** `npx tsc --noEmit` 0 errors; `npm run lint` 0 errors; `npm run build` 13/13 routes compiled in 15.5s.
+- **Database Engine State:** `prisma/dev.db` verified with SQLite engine checks (`PRAGMA integrity_check` = ok, `PRAGMA foreign_key_check` = 0 violations; 4 user accounts, 13 students, 14 staff, 6 teaching assignments).
+- **Milestone Status:** **MILESTONE 2A.4 OFFICIALLY CLOSED.** Development transitions directly to Workstream 1: Interactive Faculty Attendance Recording & Finalization Workflow.
+
+
+

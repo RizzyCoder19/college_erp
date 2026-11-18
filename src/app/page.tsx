@@ -24,15 +24,41 @@ async function AuthenticatedDashboard() {
     redirect("/portal/faculty");
   }
 
-  const [studentCount, staffCount, programmeCount, divisionCount, anomaliesRes] = await Promise.all([
+  const [
+    studentCount,
+    staffCount,
+    programmeCount,
+    divisionCount,
+    anomaliesRes,
+    breakdownRes,
+  ] = await Promise.all([
     prisma.student.count(),
     prisma.staff.count(),
     prisma.programme.count(),
     prisma.division.count(),
     StudentRepository.diagnoseEnrolmentIntegrity(),
+    StudentRepository.getEnrolmentBreakdownSummary(),
   ]);
 
-  const anomalies = anomaliesRes.success && anomaliesRes.data?.anomalies ? anomaliesRes.data.anomalies : [];
+  const diagnosticReport =
+    anomaliesRes.success && anomaliesRes.data
+      ? {
+          status:
+            anomaliesRes.data.anomalies.length > 0
+              ? ("ANOMALIES_DETECTED" as const)
+              : ("VERIFIED_CLEAN" as const),
+          totalEnrolmentsChecked: anomaliesRes.data.totalEnrolmentsChecked,
+          activeCount: anomaliesRes.data.activeCount,
+          completedCount: anomaliesRes.data.completedCount,
+          withdrawnCount: anomaliesRes.data.withdrawnCount,
+          suspendedCount: anomaliesRes.data.suspendedCount,
+          anomalies: anomaliesRes.data.anomalies,
+        }
+      : {
+          status: "DIAGNOSTIC_FAILED" as const,
+          error: anomaliesRes.error || "Enrolment integrity diagnostic check could not be completed.",
+          anomalies: [],
+        };
 
   return (
     <AppShell>
@@ -44,7 +70,9 @@ async function AuthenticatedDashboard() {
             programmeCount,
             divisionCount,
           }}
-          integrityAnomalies={anomalies}
+          integrityAnomalies={diagnosticReport.anomalies}
+          diagnosticReport={diagnosticReport}
+          enrolmentBreakdown={breakdownRes.success ? breakdownRes.data : undefined}
           currentUser={{
             fullName: user.fullName,
             email: user.email,

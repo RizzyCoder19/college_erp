@@ -5,12 +5,48 @@ import Link from "next/link";
 import Image from "next/image";
 import { Icon } from "@/components/common/Icon";
 import { AnimatedReveal } from "@/components/common/AnimatedReveal";
-import {
-  EXECUTIVE_METRICS,
-  RECENT_ACADEMIC_ACTIVITY,
-  TODAY_ON_CAMPUS,
-  NOTICES_AND_CIRCULARS,
-} from "@/data/mockData";
+export interface EnrolmentBreakdownSummary {
+  academicYearCode: string;
+  totalEnrolments: number;
+  statusCounts: {
+    enrolled: number;
+    completed: number;
+    withdrawn: number;
+    suspended: number;
+    other: number;
+  };
+  semesterBreakdowns: Array<{
+    semesterNumber: number;
+    romanNumeral: string;
+    total: number;
+    enrolled: number;
+    completed: number;
+    withdrawn: number;
+    suspended: number;
+  }>;
+  statusBreakdownText: string;
+  semesterDistributionText: string;
+}
+
+export interface DiagnosticReport {
+  status: "VERIFIED_CLEAN" | "ANOMALIES_DETECTED" | "DIAGNOSTIC_FAILED";
+  totalEnrolmentsChecked?: number;
+  activeCount?: number;
+  completedCount?: number;
+  withdrawnCount?: number;
+  suspendedCount?: number;
+  error?: string;
+  anomalies: Array<{
+    enrolmentId: string;
+    studentRoll: string;
+    studentPrn: string;
+    programmeCode: string;
+    semesterNumber: number;
+    divisionName: string;
+    issueType: string;
+    description: string;
+  }>;
+}
 
 export interface ExecutiveOverviewProps {
   initialMetrics?: {
@@ -29,6 +65,8 @@ export interface ExecutiveOverviewProps {
     issueType: string;
     description: string;
   }>;
+  diagnosticReport?: DiagnosticReport;
+  enrolmentBreakdown?: EnrolmentBreakdownSummary;
   currentUser?: {
     fullName: string;
     email: string;
@@ -40,37 +78,39 @@ export interface ExecutiveOverviewProps {
 export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
   initialMetrics,
   integrityAnomalies,
+  diagnosticReport,
+  enrolmentBreakdown,
   currentUser,
 }) => {
   const summaryMetrics = [
     {
       id: "students-enrolled",
-      label: "Enrolled Students",
-      value: initialMetrics?.studentCount !== undefined ? initialMetrics.studentCount.toLocaleString() : "11",
-      caption: "Verified SQLite student records",
+      label: "Registered Students",
+      value: initialMetrics?.studentCount !== undefined ? initialMetrics.studentCount.toLocaleString() : "—",
+      caption: "Student master records in database",
       icon: "users",
       category: "academic",
     },
     {
       id: "active-programmes",
-      label: "Active Programmes",
-      value: initialMetrics?.programmeCount !== undefined ? initialMetrics.programmeCount.toLocaleString() : "7",
-      caption: "Hospitality & Computing disciplines",
+      label: "Academic Programmes",
+      value: initialMetrics?.programmeCount !== undefined ? initialMetrics.programmeCount.toLocaleString() : "—",
+      caption: "Curricular degree & diploma programmes",
       icon: "document-text",
       category: "academic",
     },
     {
       id: "faculty-members",
       label: "Faculty & Staff",
-      value: initialMetrics?.staffCount !== undefined ? initialMetrics.staffCount.toLocaleString() : "12",
+      value: initialMetrics?.staffCount !== undefined ? initialMetrics.staffCount.toLocaleString() : "—",
       caption: "Culinary chefs, professors & staff",
       icon: "users",
       category: "operations",
     },
     {
       id: "classes-today",
-      label: "Active Class Cohorts",
-      value: initialMetrics?.divisionCount !== undefined ? initialMetrics.divisionCount.toLocaleString() : "14",
+      label: "Configured Divisions",
+      value: initialMetrics?.divisionCount !== undefined ? initialMetrics.divisionCount.toLocaleString() : "—",
       caption: "Configured class divisions across terms",
       icon: "academic-cap",
       category: "operations",
@@ -276,11 +316,25 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
             {/* Left: Integrity Exceptions / Status */}
             <div className="lg:col-span-7 space-y-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                Academic Placement Consistency Audit
+                Academic Placement Consistency & Active Enrolment Diagnostic
               </span>
 
-              {integrityAnomalies && integrityAnomalies.length > 0 ? (
-                integrityAnomalies.map((anom, idx) => (
+              {diagnosticReport?.status === "DIAGNOSTIC_FAILED" ? (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-start space-x-2.5">
+                  <Icon name="alert-triangle" className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
+                  <div>
+                    <span className="font-semibold block">Placement Diagnostic Incomplete</span>
+                    <span className="text-[11px] text-amber-700">
+                      {diagnosticReport.error || "Unable to complete automated enrolment hierarchy verification at this time."}
+                    </span>
+                  </div>
+                </div>
+              ) : (diagnosticReport?.anomalies && diagnosticReport.anomalies.length > 0) ||
+                (integrityAnomalies && integrityAnomalies.length > 0) ? (
+                ((diagnosticReport?.anomalies && diagnosticReport.anomalies.length > 0)
+                  ? diagnosticReport.anomalies
+                  : integrityAnomalies || []
+                ).map((anom, idx) => (
                   <div
                     key={idx}
                     className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
@@ -309,10 +363,17 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                     </Link>
                   </div>
                 ))
-              ) : (
+              ) : diagnosticReport?.status === "VERIFIED_CLEAN" ? (
                 <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 text-xs text-emerald-800 flex items-center space-x-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  <span>All active student enrolments conform to configured institutional placement hierarchies.</span>
+                  <span>
+                    Verified clean: All {diagnosticReport.totalEnrolmentsChecked !== undefined ? `${diagnosticReport.totalEnrolmentsChecked} ` : ""}checked student enrolment records {enrolmentBreakdown?.statusBreakdownText ? `(${enrolmentBreakdown.statusBreakdownText}) ` : ""}conform to configured institutional placement hierarchies.
+                  </span>
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center space-x-2">
+                  <span className="w-2 h-2 rounded-full bg-slate-400"></span>
+                  <span>Enrolment placement check pending verification.</span>
                 </div>
               )}
             </div>
@@ -364,7 +425,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                     <span className="text-xs font-bold text-slate-800 group-hover:text-[#1657D9] block">
                       Academic Programmes Console
                     </span>
-                    <span className="text-[10px] text-slate-400 block">7 programmes, semesters, cohorts & curriculum</span>
+                    <span className="text-[10px] text-slate-400 block">Active programmes, terms, cohorts & curriculum</span>
                   </div>
                 </Link>
               </div>
@@ -373,155 +434,115 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
         </div>
       </AnimatedReveal>
 
-      {/* 3. Middle 3-Column Section: Academic Activity, Today on Campus, Notices & Circulars */}
+      {/* 3. Middle 3-Column Section: Academic Standing, System Architecture, Institutional Notices */}
       <AnimatedReveal delay={200}>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Column 1: Recent Academic Activity */}
+          {/* Column 1: Academic Standing & Term Calendar */}
           <div className="relative overflow-hidden rounded-2xl bg-white p-5 border border-slate-200/90 shadow-xs flex flex-col justify-between group hover:border-[#1657D9]/40 hover:shadow-md transition-all">
-            {/* Subtle campus camouflage backdrop with hover zoom */}
-            <div className="absolute inset-0 z-0 opacity-0 group-hover:opacity-[0.06] transition-opacity duration-500 overflow-hidden pointer-events-none">
-              <Image
-                src="/images/campus-illuminated-sign.png"
-                alt=""
-                fill
-                sizes="400px"
-                className="object-cover transition-transform duration-700 ease-out group-hover:scale-110"
-              />
-            </div>
-
             <div className="relative z-10">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <div className="flex items-center space-x-2">
                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-[#1657D9] border border-blue-100">
-                    16 Oct 2026
+                    AY 2026 – 2027
                   </span>
                   <h3 className="text-[15px] font-bold text-slate-900">
-                    Academic Activity
+                    Academic Standing
                   </h3>
                 </div>
                 <Link
                   href="/modules/academics"
                   className="text-xs font-semibold text-[#1657D9] hover:underline flex items-center space-x-1"
                 >
-                  <span>View All</span>
+                  <span>View Details</span>
                   <Icon name="arrow-right" className="h-3 w-3" />
                 </Link>
               </div>
 
-              <div className="mt-4 space-y-4">
-                {RECENT_ACADEMIC_ACTIVITY.map((act) => (
-                  <div key={act.id} className="flex items-start space-x-3 text-xs">
-                    <div className="mt-1 w-2.5 h-2.5 rounded-full bg-[#1657D9] shrink-0"></div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-bold text-slate-800 truncate">
-                          {act.title}
-                        </span>
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
-                            act.status === "Ongoing"
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : "bg-slate-100 text-slate-600 border border-slate-200"
-                          }`}
-                        >
-                          {act.status}
-                        </span>
-                      </div>
-                      <p className="text-slate-500 mt-0.5 truncate">{act.details}</p>
-                      <span className="text-[11px] text-slate-400 mt-1 block">
-                        {act.time} • {act.category}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+              <div className="mt-4 space-y-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Institutional Framework
+                  </span>
+                  <p className="font-semibold text-slate-800">
+                    Curricular Guidelines & Schemes
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    University of Mumbai baseline guidelines & CBCS credit schemes (Configured in system curriculum; formal university circular verification pending).
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Term Status
+                  </span>
+                  <p className="font-semibold text-slate-800">
+                    Term I (Odd Semesters) in Session
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {enrolmentBreakdown?.semesterDistributionText || "AY 2026-27: Enrolment distribution derived from database query."}
+                  </p>
+                </div>
               </div>
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
+              <span>R. P. Institute of Hospitality & Management</span>
+              <span className="text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded">Active Term</span>
             </div>
           </div>
 
-          {/* Column 2: Today on Campus */}
+          {/* Column 2: Infrastructure & Database Engine */}
           <div className="relative overflow-hidden rounded-2xl bg-white p-5 border border-slate-200/90 shadow-xs flex flex-col justify-between group hover:border-[#1657D9]/40 hover:shadow-md transition-all">
-            {/* Subtle campus camouflage backdrop with hover zoom */}
-            <div className="absolute inset-0 z-0 opacity-0 group-hover:opacity-[0.06] transition-opacity duration-500 overflow-hidden pointer-events-none">
-              <Image
-                src="/images/campus-illuminated-sign.png"
-                alt=""
-                fill
-                sizes="400px"
-                className="object-cover transition-transform duration-700 ease-out group-hover:scale-110"
-              />
-            </div>
-
             <div className="relative z-10">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <div className="flex items-center space-x-2">
-                  <Icon name="calendar" className="h-5 w-5 text-[#D92534]" />
+                  <Icon name="shield-check" className="h-5 w-5 text-[#1657D9]" />
                   <h3 className="text-[15px] font-bold text-slate-900">
-                    Today on Campus
+                    System Architecture
                   </h3>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
-                    Schedule Sync Pending
-                  </span>
                 </div>
                 <Link
-                  href="/modules/calendar"
+                  href="/modules/settings"
                   className="text-xs font-semibold text-[#1657D9] hover:underline flex items-center space-x-1"
                 >
-                  <span>View Calendar</span>
+                  <span>Diagnostics</span>
                   <Icon name="arrow-right" className="h-3 w-3" />
                 </Link>
               </div>
 
-              <div className="mt-4 space-y-3.5">
-                {TODAY_ON_CAMPUS.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs"
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-semibold text-slate-500 text-[11px]">
-                        {item.timeRange}
-                      </span>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          item.type === "Lab Session"
-                            ? "bg-blue-100 text-[#1657D9]"
-                            : item.type === "Class"
-                            ? "bg-indigo-100 text-indigo-800"
-                            : item.type === "Examination"
-                            ? "bg-amber-100 text-amber-800"
-                            : item.type === "Event"
-                            ? "bg-rose-100 text-rose-800"
-                            : "bg-slate-200 text-slate-700"
-                        }`}
-                      >
-                        {item.type}
-                      </span>
-                    </div>
-                    <h4 className="font-bold text-slate-900 text-[13px]">
-                      {item.title}
-                    </h4>
-                    <p className="text-slate-600 mt-0.5 text-[11px]">
-                      {item.cohort} • <span className="text-slate-400">{item.location}</span>
-                    </p>
-                  </div>
-                ))}
+              <div className="mt-4 space-y-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Core Database
+                  </span>
+                  <p className="font-semibold text-slate-800">
+                    SQLite Transactional Core
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Restrictive foreign key validation enforced (`onDelete: Restrict`).
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Role Boundaries & Isolation
+                  </span>
+                  <p className="font-semibold text-slate-800">
+                    Strict Portal Partitioning
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Student & Faculty self-service portals partitioned from administrative routes.
+                  </p>
+                </div>
               </div>
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
+              <span>Campus Facility</span>
+              <span className="text-slate-600 font-semibold">Vasai (West), Palghar</span>
             </div>
           </div>
 
-          {/* Column 3: Notices & Circulars */}
+          {/* Column 3: Institutional Notices & Circulars */}
           <div className="relative overflow-hidden rounded-2xl bg-white p-5 border border-slate-200/90 shadow-xs flex flex-col justify-between group hover:border-[#1657D9]/40 hover:shadow-md transition-all">
-            {/* Subtle campus camouflage backdrop with hover zoom */}
-            <div className="absolute inset-0 z-0 opacity-0 group-hover:opacity-[0.06] transition-opacity duration-500 overflow-hidden pointer-events-none">
-              <Image
-                src="/images/campus-illuminated-sign.png"
-                alt=""
-                fill
-                sizes="400px"
-                className="object-cover transition-transform duration-700 ease-out group-hover:scale-110"
-              />
-            </div>
-
             <div className="relative z-10">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <div className="flex items-center space-x-2">
@@ -539,31 +560,20 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 </Link>
               </div>
 
-              <div className="mt-4 divide-y divide-slate-100">
-                {NOTICES_AND_CIRCULARS.map((notice) => (
-                  <Link
-                    key={notice.id}
-                    href="/modules/notices"
-                    className="py-3 first:pt-0 last:pb-0 flex items-start justify-between group block"
-                  >
-                    <div className="text-xs min-w-0 pr-2">
-                      <span className="text-[10px] font-bold text-slate-400 block mb-0.5">
-                        {notice.date}
-                      </span>
-                      <h4 className="font-bold text-slate-800 group-hover:text-[#1657D9] transition-colors leading-snug">
-                        {notice.title}
-                      </h4>
-                      <p className="text-slate-500 text-[11px] mt-0.5 truncate">
-                        {notice.excerpt}
-                      </p>
-                    </div>
-                    <Icon
-                      name="chevron-right"
-                      className="h-4 w-4 text-slate-400 group-hover:text-[#1657D9] shrink-0 mt-2 transition-transform group-hover:translate-x-0.5"
-                    />
-                  </Link>
-                ))}
+              <div className="mt-4 p-6 rounded-xl bg-slate-50/80 border border-slate-100 text-center space-y-2">
+                <div className="inline-flex p-2.5 rounded-full bg-slate-100 text-slate-400">
+                  <Icon name="bell" className="h-5 w-5" />
+                </div>
+                <div className="text-xs font-bold text-slate-700">Notice Integration Pending</div>
+                <p className="text-[11px] text-slate-500 leading-relaxed max-w-xs mx-auto">
+                  Campus broadcast feed is not connected to an external circular source. Official notifications will display when configured.
+                </p>
               </div>
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
+              <span>Registrar / Examination Cell</span>
+              <span className="text-amber-700 font-semibold bg-amber-50 px-2 py-0.5 rounded">Feed Unavailable</span>
             </div>
           </div>
         </div>

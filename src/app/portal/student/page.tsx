@@ -1,33 +1,18 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/guards";
 import { AppShell } from "@/components/layout/AppShell";
 import { StudentPortalView } from "@/components/modules/portal/StudentPortalView";
 import { getStudentSelfProfile } from "@/lib/actions/portalStudent";
-import { AccessDeniedView } from "@/components/auth/AccessDeniedView";
 import { Icon } from "@/components/common/Icon";
 
-async function StudentPortalContent() {
-  const user = await getCurrentUser();
+// Resolve authentication and role denial before any response stream begins.
+export const instant = false;
 
-  // 1. Unauthenticated redirect (HTTP 307)
-  if (!user) {
-    redirect("/login?redirect=/portal/student");
-  }
+type AuthenticatedUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
 
-  // 2. Role enforcement: Strictly STUDENT_VIEWER
-  if (user.role !== "STUDENT_VIEWER") {
-    return (
-      <AccessDeniedView
-        userRole={user.role}
-        workspaceName="Student Self-Service Portal"
-        title="ACCESS RESTRICTED"
-        subtitle="This workspace is reserved for student accounts."
-        description={`Your current institutional role (${user.role}) does not authorize access to the Student Self-Service Workspace.`}
-      />
-    );
-  }
+async function StudentPortalContent({ user }: { user: AuthenticatedUser }) {
 
   // 3. Unlinked student profile check
   if (!user.studentId) {
@@ -86,7 +71,18 @@ async function StudentPortalContent() {
   );
 }
 
-export default function StudentPortalPage() {
+export default async function StudentPortalPage() {
+  const user = await getCurrentUser();
+  if (!user) {
+    redirect("/login?redirect=/portal/student");
+  }
+  if (user.role === "SYSTEM_ADMIN" || user.role === "ACADEMIC_ADMIN") {
+    redirect("/modules/students");
+  }
+  if (user.role !== "STUDENT_VIEWER") {
+    notFound();
+  }
+
   return (
     <Suspense
       fallback={
@@ -98,7 +94,7 @@ export default function StudentPortalPage() {
         </div>
       }
     >
-      <StudentPortalContent />
+      <StudentPortalContent user={user} />
     </Suspense>
   );
 }

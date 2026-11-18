@@ -7,6 +7,13 @@ import assert from "assert";
 const DEV_DB = path.resolve(process.cwd(), "prisma/dev.db");
 const ISOLATED_DB = path.resolve(process.cwd(), "prisma/isolated_test.db");
 
+// This check runs before any application module is loaded or test data is copied.
+const isolatedDatabaseUrl = `file:${ISOLATED_DB.replaceAll("\\", "/")}`;
+if (process.env.DATABASE_URL !== isolatedDatabaseUrl) {
+  throw new Error(`Refusing to run outside the isolated database: ${process.env.DATABASE_URL}`);
+}
+process.env.APP_ENV = "test";
+
 // Record baseline dev.db hash
 const initialDevBytes = fs.readFileSync(DEV_DB);
 const initialDevHash = crypto.createHash("sha256").update(initialDevBytes).digest("hex");
@@ -15,33 +22,37 @@ const initialDevSize = initialDevBytes.length;
 // Snapshot dev.db to isolated_test.db for isolated test execution
 fs.copyFileSync(DEV_DB, ISOLATED_DB);
 
-// Point DATABASE_URL strictly to isolated test database
-process.env.DATABASE_URL = `file:${ISOLATED_DB}`;
-
-import prisma from "../src/lib/db";
-import { getStudentSelfProfile, getStudentSelfCurriculum, getStudentSelfTimetable, getStudentSelfAttendance, getStudentSelfExamResults, getStudentSelfFeeLedger } from "../src/lib/actions/portalStudent";
-import { getFacultySelfProfile, getFacultySelfTeachingAssignments, getFacultySelfTimetable, getFacultyClassRoster, getFacultyAttendanceSessions } from "../src/lib/actions/portalFaculty";
-import { hasModuleAccess } from "../src/lib/auth/roles";
-import { createSession } from "../src/lib/auth/session";
-import { cookies } from "next/headers";
-
-// Mock next/headers cookies for isolated server action execution
-let mockCookieStore: Record<string, string> = {};
-jestMockCookies();
-
-function jestMockCookies() {
-  (cookies as unknown as () => { get: (name: string) => { value: string } | undefined }).toString = () => "mock";
-}
-
-// We will test using session tokens set in mockCookieStore
-const originalCookies = cookies;
-
 async function runTests() {
   console.log("=================================================================");
   console.log("CAMPUSOS PORTAL QUALITY & AUTHORIZATION VERIFICATION SUITE");
   console.log("Database target: prisma/isolated_test.db");
   console.log("dev.db baseline SHA-256:", initialDevHash);
   console.log("=================================================================\n");
+
+  const [{ default: prisma }, studentActions, facultyActions, { hasModuleAccess }, { createSession }, { setTestSessionToken }] =
+    await Promise.all([
+      import("../src/lib/db"),
+      import("../src/lib/actions/portalStudent"),
+      import("../src/lib/actions/portalFaculty"),
+      import("../src/lib/auth/roles"),
+      import("../src/lib/auth/session"),
+      import("../src/lib/auth/guards"),
+    ]);
+  const {
+    getStudentSelfProfile,
+    getStudentSelfCurriculum,
+    getStudentSelfTimetable,
+    getStudentSelfAttendance,
+    getStudentSelfExamResults,
+    getStudentSelfFeeLedger,
+  } = studentActions;
+  const {
+    getFacultySelfProfile,
+    getFacultySelfTeachingAssignments,
+    getFacultySelfTimetable,
+    getFacultyClassRoster,
+    getFacultyAttendanceSessions,
+  } = facultyActions;
 
   let passed = 0;
   let total = 0;
@@ -108,8 +119,6 @@ async function runTests() {
 
   // --- SUITE 3: CROSS-PORTAL AUTHORIZATION & ACCESS RESTRICTION ---
   console.log("\n[SUITE 3: Server Action Cross-Portal Denial]");
-
-  const { setTestSessionToken } = await import("../src/lib/auth/guards");
 
   // Create real sessions in isolated_test.db for testing
   const studentUser = student!.userAccount!;

@@ -1,34 +1,19 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound, forbidden, redirect } from "next/navigation";
 import prisma from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/guards";
 import { AppShell } from "@/components/layout/AppShell";
 import { FacultyPortalView } from "@/components/modules/portal/FacultyPortalView";
 import { getFacultySelfProfile } from "@/lib/actions/portalFaculty";
-import { AccessDeniedView } from "@/components/auth/AccessDeniedView";
 import { Icon } from "@/components/common/Icon";
 
-async function FacultyPortalContent() {
-  const user = await getCurrentUser();
+// Resolve authentication and role denial before any response stream begins.
+export const instant = false;
 
-  // 1. Unauthenticated redirect (HTTP 307)
-  if (!user) {
-    redirect("/login?redirect=/portal/faculty");
-  }
+type AuthenticatedUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
 
-  // 2. Role enforcement: Strictly FACULTY_MEMBER
-  if (user.role !== "FACULTY_MEMBER") {
-    return (
-      <AccessDeniedView
-        userRole={user.role}
-        workspaceName="Faculty Self-Service Workspace"
-        title="ACCESS RESTRICTED — Workspace Access Denied"
-        subtitle="This workspace is reserved for faculty members."
-        description={`Your current institutional role (${user.role}) does not authorize access to the Faculty Self-Service Workspace.`}
-      />
-    );
-  }
+async function FacultyPortalContent({ user }: { user: AuthenticatedUser }) {
 
   // 3. Unlinked staff profile check
   if (!user.staffId) {
@@ -130,7 +115,19 @@ async function FacultyPortalContent() {
   );
 }
 
-export default function FacultyPortalPage() {
+export default async function FacultyPortalPage() {
+  const user = await getCurrentUser();
+  if (!user) {
+    redirect("/login?redirect=/portal/faculty");
+  }
+  if (user.role === "SYSTEM_ADMIN" || user.role === "ACADEMIC_ADMIN") {
+    redirect("/modules/faculty");
+  }
+  if (user.role !== "FACULTY_MEMBER") {
+    notFound();
+    forbidden();
+  }
+
   return (
     <Suspense
       fallback={
@@ -148,7 +145,7 @@ export default function FacultyPortalPage() {
         </AppShell>
       }
     >
-      <FacultyPortalContent />
+      <FacultyPortalContent user={user} />
     </Suspense>
   );
 }
