@@ -1,7 +1,17 @@
 "use client";
 
-import React, { useState, useEffect, useTransition } from "react";
+import React, { useState, useEffect, useMemo, useTransition } from "react";
 import { Icon } from "@/components/common/Icon";
+import {
+  TimetableViewToggle,
+  TimetableViewMode,
+} from "./TimetableViewToggle";
+import { TimetableMatrixGrid } from "./TimetableMatrixGrid";
+import { FacultyWorkloadPanel } from "./FacultyWorkloadPanel";
+import {
+  TimetableCardItem,
+  extractGroundedRoomSuggestions,
+} from "./timetableLayout";
 import {
   getProgrammesAction,
   getProgrammeDetailsAction,
@@ -10,6 +20,7 @@ import {
 import {
   getTimetableAction,
   createTimetableEntryAction,
+  updateTimetableEntryAction,
   cancelTimetableEntryAction,
 } from "@/lib/actions/timetable";
 import {
@@ -98,18 +109,7 @@ interface AttendanceSessionItem {
   };
 }
 
-interface TimetableCardItem {
-  id: string;
-  dayOfWeek: string;
-  startTime: string;
-  endTime: string;
-  room: string | null;
-  sessionType: string;
-  subjectId: string;
-  subject: { id: string; code: string; title: string };
-  teachingAssignment?: { staff?: { fullName: string } };
-  division?: { name: string };
-}
+
 
 interface SubjectAttendanceBreakdown {
   subjectId: string;
@@ -196,13 +196,35 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
 
   // Tab 3: Timetable State
   const [timetableEntries, setTimetableEntries] = useState<TimetableCardItem[]>([]);
+  const [timetableViewMode, setTimetableViewMode] = useState<TimetableViewMode>("grid");
+  const [showFacultyWorkloadPanel, setShowFacultyWorkloadPanel] = useState<boolean>(false);
   const [showAddTimetableModal, setShowAddTimetableModal] = useState(false);
   const [newEntryDay, setNewEntryDay] = useState<string>("MONDAY");
   const [newEntryStart, setNewEntryStart] = useState<string>("09:00");
   const [newEntryEnd, setNewEntryEnd] = useState<string>("10:00");
-  const [newEntryRoom, setNewEntryRoom] = useState<string>("Basic Training Kitchen 1");
+  const [newEntryRoom, setNewEntryRoom] = useState<string>("");
   const [newEntryAssignmentId, setNewEntryAssignmentId] = useState<string>("");
   const [newEntryError, setNewEntryError] = useState<string | null>(null);
+
+  // Tab 3: Grounded Room Suggestions (Strictly derived from loaded entries)
+  const groundedRoomSuggestions = useMemo(() => {
+    return extractGroundedRoomSuggestions(timetableEntries);
+  }, [timetableEntries]);
+
+  // Tab 3: Edit Timetable State
+  const [showEditTimetableModal, setShowEditTimetableModal] = useState(false);
+  const [editingEntryId, setEditingEntryId] = useState<string>("");
+  const [editDay, setEditDay] = useState<string>("MONDAY");
+  const [editStart, setEditStart] = useState<string>("09:00");
+  const [editEnd, setEditEnd] = useState<string>("10:00");
+  const [editRoom, setEditRoom] = useState<string>("");
+  const [editSessionType, setEditSessionType] = useState<string>("THEORY");
+  const [editAssignmentId, setEditAssignmentId] = useState<string>("");
+  const [editEntryError, setEditEntryError] = useState<string | null>(null);
+
+  // Tab 3: Schedule Filters
+  const [timetableDayFilter, setTimetableDayFilter] = useState<string>("ALL");
+  const [timetableFacultyFilter, setTimetableFacultyFilter] = useState<string>("ALL");
 
   // Tab 4: Analytics State
   const [summaryData, setSummaryData] = useState<AttendanceSummaryItem | null>(null);
@@ -444,6 +466,45 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
     } else {
       alert(res.error || "Failed to cancel timetable slot.");
     }
+  }
+
+  // Open Edit Timetable Slot Modal
+  function handleOpenEditModal(ent: TimetableCardItem) {
+    setEditingEntryId(ent.id);
+    setEditDay(ent.dayOfWeek);
+    setEditStart(ent.startTime);
+    setEditEnd(ent.endTime);
+    setEditRoom(ent.room || "");
+    setEditSessionType(ent.sessionType || "THEORY");
+    setEditAssignmentId(ent.teachingAssignmentId);
+    setEditEntryError(null);
+    setShowEditTimetableModal(true);
+  }
+
+  // Update Timetable Entry Handler
+  async function handleUpdateTimetableEntry() {
+    setEditEntryError(null);
+    startTransition(async () => {
+      try {
+        const res = await updateTimetableEntryAction(editingEntryId, {
+          dayOfWeek: editDay,
+          startTime: editStart,
+          endTime: editEnd,
+          room: editRoom ? editRoom.trim() : null,
+          sessionType: editSessionType,
+          teachingAssignmentId: editAssignmentId,
+        });
+
+        if (res.success) {
+          setShowEditTimetableModal(false);
+          loadTimetable(selectedSemesterId, selectedDivisionId);
+        } else {
+          setEditEntryError(res.error || "Failed to update timetable slot.");
+        }
+      } catch (err) {
+        setEditEntryError(err instanceof Error ? err.message : "Network error");
+      }
+    });
   }
 
   // Audit Sheet Inspector
@@ -1104,105 +1165,205 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setNewEntryError(null);
-                  setShowAddTimetableModal(true);
-                }}
-                className="flex items-center space-x-1.5 px-4 py-2 text-xs font-bold rounded-xl bg-[#1657D9] text-white hover:bg-[#1246B0] shadow-xs cursor-pointer"
-              >
-                <Icon name="calendar" className="h-4 w-4" />
-                <span>Add Timetable Slot</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewEntryError(null);
+                    setShowAddTimetableModal(true);
+                  }}
+                  className="flex items-center space-x-1.5 px-4 py-2 text-xs font-bold rounded-xl bg-[#1657D9] text-white hover:bg-[#1246B0] shadow-xs cursor-pointer"
+                >
+                  <Icon name="calendar" className="h-4 w-4" />
+                  <span>Add Timetable Slot</span>
+                </button>
+              </div>
             </div>
 
-            {/* Weekly Schedule Days Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
-              {["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"].map((day) => {
-                const dayEntries = timetableEntries.filter((t) => t.dayOfWeek === day);
-                return (
-                  <div key={day} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                      <span className="text-xs font-bold text-slate-800 tracking-wide">{day}</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-slate-600 border border-slate-200">
-                        {dayEntries.length} Classes
-                      </span>
-                    </div>
+            {/* Timetable View Toggle & Workload Engine Button */}
+            <TimetableViewToggle
+              viewMode={timetableViewMode}
+              onViewModeChange={setTimetableViewMode}
+              filteredCount={
+                timetableEntries.filter((t) => {
+                  if (timetableDayFilter !== "ALL" && t.dayOfWeek !== timetableDayFilter) return false;
+                  if (timetableFacultyFilter !== "ALL" && t.teachingAssignment?.staffId !== timetableFacultyFilter) return false;
+                  return true;
+                }).length
+              }
+              totalCount={timetableEntries.length}
+              showWorkloadPanel={showFacultyWorkloadPanel}
+              onToggleWorkloadPanel={() => setShowFacultyWorkloadPanel((prev) => !prev)}
+            />
 
-                    {dayEntries.length === 0 ? (
-                      <div className="py-6 text-center text-slate-400 text-[11px]">
-                        No scheduled sessions
+            {/* Collapsible Faculty Workload Panel */}
+            {showFacultyWorkloadPanel && (
+              <FacultyWorkloadPanel semesterId={selectedSemesterId} />
+            )}
+
+            {/* Timetable Sub-filters: Day & Faculty */}
+            <div className="flex flex-wrap items-center gap-3 pt-1 pb-2 border-b border-slate-100 text-xs">
+              <div className="flex items-center space-x-1.5">
+                <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Day Filter:</span>
+                <select
+                  value={timetableDayFilter}
+                  onChange={(e) => setTimetableDayFilter(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-slate-800 font-medium text-xs focus:ring-1 focus:ring-[#1657D9]"
+                >
+                  <option value="ALL">All Academic Days (Mon-Sat)</option>
+                  {["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"].map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center space-x-1.5">
+                <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Faculty Filter:</span>
+                <select
+                  value={timetableFacultyFilter}
+                  onChange={(e) => setTimetableFacultyFilter(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-slate-800 font-medium text-xs focus:ring-1 focus:ring-[#1657D9]"
+                >
+                  <option value="ALL">All Instructors ({timetableEntries.length} slots)</option>
+                  {Array.from(
+                    new Map(
+                      timetableEntries
+                        .filter((e) => e.teachingAssignment?.staffId && e.teachingAssignment?.staff?.fullName)
+                        .map((e) => [e.teachingAssignment!.staffId!, e.teachingAssignment!.staff!.fullName])
+                    ).entries()
+                  ).map(([staffId, fullName]) => (
+                    <option key={staffId} value={staffId}>{fullName}</option>
+                  ))}
+                </select>
+              </div>
+
+              {(timetableDayFilter !== "ALL" || timetableFacultyFilter !== "ALL") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTimetableDayFilter("ALL");
+                    setTimetableFacultyFilter("ALL");
+                  }}
+                  className="text-xs text-[#1657D9] font-medium hover:underline"
+                >
+                  Reset filters
+                </button>
+              )}
+            </div>
+
+            {/* Timetable Presentation: Matrix Grid vs Card List */}
+            {timetableViewMode === "grid" ? (
+              <TimetableMatrixGrid
+                entries={timetableEntries}
+                onSelectEntry={handleOpenEditModal}
+                onCancelEntry={handleCancelTimetableEntry}
+                dayFilter={timetableDayFilter}
+                facultyFilter={timetableFacultyFilter}
+              />
+            ) : (
+              /* Weekly Schedule Days Cards (List View) */
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
+              {["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+                .filter((day) => timetableDayFilter === "ALL" || timetableDayFilter === day)
+                .map((day) => {
+                  const dayEntries = timetableEntries.filter((t) => {
+                    if (t.dayOfWeek !== day) return false;
+                    if (timetableFacultyFilter !== "ALL" && t.teachingAssignment?.staffId !== timetableFacultyFilter) return false;
+                    return true;
+                  });
+                  return (
+                    <div key={day} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                        <span className="text-xs font-bold text-slate-800 tracking-wide">{day}</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-slate-600 border border-slate-200">
+                          {dayEntries.length} Classes
+                        </span>
                       </div>
-                    ) : (
-                      <div className="space-y-2">
-                        {dayEntries.map((ent) => (
-                          <div
-                            key={ent.id}
-                            className="rounded-lg border border-slate-200 bg-white p-3 shadow-2xs hover:border-[#1657D9]/40 transition-all space-y-2"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
-                                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-blue-50 text-[#1657D9]">
-                                  {ent.startTime} - {ent.endTime}
-                                </span>
-                                <h4 className="text-xs font-bold text-slate-900 mt-1">
-                                  {ent.subject.title}
-                                </h4>
-                                <div className="text-[10px] text-slate-500 font-mono">
-                                  {ent.subject.code} • {ent.sessionType}
+
+                      {dayEntries.length === 0 ? (
+                        <div className="py-6 text-center text-slate-400 text-[11px]">
+                          No scheduled sessions
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {dayEntries.map((ent) => (
+                            <div
+                              key={ent.id}
+                              className="rounded-lg border border-slate-200 bg-white p-3 shadow-2xs hover:border-[#1657D9]/40 transition-all space-y-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-blue-50 text-[#1657D9]">
+                                    {ent.startTime} - {ent.endTime}
+                                  </span>
+                                  <h4 className="text-xs font-bold text-slate-900 mt-1">
+                                    {ent.subject.title}
+                                  </h4>
+                                  <div className="text-[10px] text-slate-500 font-mono">
+                                    {ent.subject.code} • {ent.sessionType}
+                                  </div>
+                                </div>
+                                <div className="flex items-center space-x-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditModal(ent)}
+                                    title="Edit timetable slot"
+                                    className="text-slate-400 hover:text-[#1657D9] p-1 rounded hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    <Icon name="pencil" className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCancelTimetableEntry(ent.id)}
+                                    title="Cancel or delete timetable slot"
+                                    className="text-slate-400 hover:text-rose-600 p-1 rounded hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    <Icon name="x-mark" className="h-3.5 w-3.5" />
+                                  </button>
                                 </div>
                               </div>
+
+                              <div className="text-[11px] text-slate-600 space-y-0.5 pt-1 border-t border-slate-100">
+                                <div className="flex items-center space-x-1">
+                                  <span className="text-slate-400 text-[10px]">Faculty:</span>
+                                  <span className="font-medium text-slate-800">{ent.teachingAssignment?.staff?.fullName || "Assigned"}</span>
+                                </div>
+                                {ent.room && (
+                                  <div className="flex items-center space-x-1">
+                                    <span className="text-slate-400 text-[10px]">Room:</span>
+                                    <span className="font-medium text-slate-700">{ent.room}</span>
+                                  </div>
+                                )}
+                                <div className="flex items-center space-x-1">
+                                  <span className="text-slate-400 text-[10px]">Cohort:</span>
+                                  <span className="font-medium text-slate-700">{ent.division?.name || "Cohort-Wide"}</span>
+                                </div>
+                              </div>
+
+                              {/* Direct launch into attendance */}
                               <button
                                 type="button"
-                                onClick={() => handleCancelTimetableEntry(ent.id)}
-                                title="Cancel timetable slot"
-                                className="text-slate-400 hover:text-rose-600 p-1"
+                                onClick={() => {
+                                  setSelectedSubjectId(ent.subjectId);
+                                  setStartTime(ent.startTime);
+                                  setEndTime(ent.endTime);
+                                  setSessionType(ent.sessionType);
+                                  if (ent.room) setRoomLocation(ent.room);
+                                  setActiveTab("mark");
+                                }}
+                                className="w-full mt-1 px-2 py-1 text-[11px] font-bold text-center text-[#1657D9] hover:bg-blue-50 rounded-lg border border-blue-200 transition-colors"
                               >
-                                <Icon name="x-mark" className="h-3.5 w-3.5" />
+                                Launch Attendance Sheet
                               </button>
                             </div>
-
-                            <div className="text-[11px] text-slate-600 space-y-0.5 pt-1 border-t border-slate-100">
-                              <div className="flex items-center space-x-1">
-                                <span className="text-slate-400 text-[10px]">Faculty:</span>
-                                <span className="font-medium text-slate-800">{ent.teachingAssignment?.staff?.fullName || "Assigned"}</span>
-                              </div>
-                              {ent.room && (
-                                <div className="flex items-center space-x-1">
-                                  <span className="text-slate-400 text-[10px]">Room:</span>
-                                  <span className="font-medium text-slate-700">{ent.room}</span>
-                                </div>
-                              )}
-                              <div className="flex items-center space-x-1">
-                                <span className="text-slate-400 text-[10px]">Cohort:</span>
-                                <span className="font-medium text-slate-700">{ent.division?.name || "Cohort-Wide"}</span>
-                              </div>
-                            </div>
-
-                            {/* Direct launch into attendance */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedSubjectId(ent.subjectId);
-                                setStartTime(ent.startTime);
-                                setEndTime(ent.endTime);
-                                setSessionType(ent.sessionType);
-                                if (ent.room) setRoomLocation(ent.room);
-                                setActiveTab("mark");
-                              }}
-                              className="w-full mt-1 px-2 py-1 text-[11px] font-bold text-center text-[#1657D9] hover:bg-blue-50 rounded-lg border border-blue-200 transition-colors"
-                            >
-                              Launch Attendance Sheet
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
             </div>
+          )}
           </div>
         </div>
       )}
@@ -1401,11 +1562,17 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
                   <label className="block font-semibold text-slate-700 mb-1">Room / Facility</label>
                   <input
                     type="text"
+                    list="timetable-room-suggestions"
                     value={newEntryRoom}
                     onChange={(e) => setNewEntryRoom(e.target.value)}
-                    placeholder="e.g. Basic Training Kitchen 1"
+                    placeholder="e.g. Basic Training Kitchen 1, Room 302"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
                   />
+                  <datalist id="timetable-room-suggestions">
+                    {groundedRoomSuggestions.map((room) => (
+                      <option key={room} value={room} />
+                    ))}
+                  </datalist>
                 </div>
               </div>
 
@@ -1446,6 +1613,114 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
                 className="px-5 py-2 text-xs font-bold rounded-xl bg-[#1657D9] text-white hover:bg-[#1246B0] shadow-xs disabled:opacity-50"
               >
                 {isPending ? "Validating Overlaps..." : "Save Timetable Slot"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: EDIT TIMETABLE SLOT */}
+      {/* ========================================================================= */}
+      {showEditTimetableModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl space-y-4 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">Edit Timetable Allocation</h3>
+              <button
+                type="button"
+                onClick={() => setShowEditTimetableModal(false)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <Icon name="x-mark" className="h-4 w-4" />
+              </button>
+            </div>
+
+            {editEntryError && (
+              <div className="p-3 rounded-xl bg-rose-50 text-rose-900 border border-rose-200 text-xs">
+                <span className="font-bold">Schedule Conflict / Error: </span>
+                <span>{editEntryError}</span>
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Academic Day</label>
+                  <select
+                    value={editDay}
+                    onChange={(e) => setEditDay(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+                  >
+                    {["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"].map((d) => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Session Type</label>
+                  <select
+                    value={editSessionType}
+                    onChange={(e) => setEditSessionType(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+                  >
+                    <option value="THEORY">THEORY (Classroom Lecture)</option>
+                    <option value="PRACTICAL_LAB">PRACTICAL_LAB (Kitchen / Practical Lab)</option>
+                    <option value="TUTORIAL">TUTORIAL (Small Group Mentoring)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Start Time</label>
+                  <input
+                    type="time"
+                    value={editStart}
+                    onChange={(e) => setEditStart(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-mono text-center"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">End Time</label>
+                  <input
+                    type="time"
+                    value={editEnd}
+                    onChange={(e) => setEditEnd(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-mono text-center"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Room / Facility Location</label>
+                <input
+                  type="text"
+                  list="timetable-room-suggestions"
+                  value={editRoom}
+                  onChange={(e) => setEditRoom(e.target.value)}
+                  placeholder="e.g. Basic Training Kitchen 1, Room 302"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowEditTimetableModal(false)}
+                className="px-4 py-2 text-xs font-bold rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={handleUpdateTimetableEntry}
+                className="px-5 py-2 text-xs font-bold rounded-xl bg-[#1657D9] text-white hover:bg-[#1246B0] shadow-xs disabled:opacity-50"
+              >
+                {isPending ? "Validating Conflicts..." : "Commit Slot Changes"}
               </button>
             </div>
           </div>

@@ -33,6 +33,7 @@ export interface TimetableFilter {
   divisionId?: string | null;
   dayOfWeek?: string;
   staffId?: string;
+  includeCancelled?: boolean;
 }
 
 const VALID_DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
@@ -51,9 +52,11 @@ export class TimetableRepository {
    */
   static async getTimetable(filter: TimetableFilter = {}): Promise<Result<unknown[]>> {
     try {
-      const where: Prisma.TimetableEntryWhereInput = {
-        status: { not: "CANCELLED" },
-      };
+      const where: Prisma.TimetableEntryWhereInput = {};
+
+      if (!filter.includeCancelled) {
+        where.status = { not: "CANCELLED" };
+      }
 
       if (filter.semesterId) {
         where.semesterId = filter.semesterId;
@@ -61,7 +64,7 @@ export class TimetableRepository {
         where.semester = { programmeId: filter.programmeId };
       }
 
-      if (filter.divisionId !== undefined) {
+      if (filter.divisionId !== undefined && filter.divisionId !== "") {
         if (filter.divisionId === null) {
           where.divisionId = null;
         } else {
@@ -74,7 +77,7 @@ export class TimetableRepository {
       }
 
       if (filter.dayOfWeek) {
-        where.dayOfWeek = filter.dayOfWeek;
+        where.dayOfWeek = filter.dayOfWeek.toUpperCase();
       }
 
       if (filter.staffId) {
@@ -213,7 +216,21 @@ export class TimetableRepository {
 
     for (const existing of existingEntriesOnDay) {
       if (isTimeOverlapping(dto.startTime, dto.endTime, existing.startTime, existing.endTime)) {
-        // A. Faculty Overlap Conflict
+        // A. Duplicate Exact Slot Allocation Check
+        if (
+          existing.teachingAssignmentId === dto.teachingAssignmentId &&
+          existing.dayOfWeek === dto.dayOfWeek.toUpperCase() &&
+          existing.startTime === dto.startTime &&
+          existing.endTime === dto.endTime
+        ) {
+          return {
+            valid: false,
+            error: `Duplicate Allocation: An identical timetable slot is already scheduled for "${existing.subject.title}" on ${dto.dayOfWeek} from ${existing.startTime} to ${existing.endTime}.`,
+            code: "DUPLICATE_TIMETABLE_ALLOCATION",
+          };
+        }
+
+        // B. Faculty Overlap Conflict
         if (existing.teachingAssignment.staffId === assignment.staffId) {
           return {
             valid: false,
@@ -222,7 +239,7 @@ export class TimetableRepository {
           };
         }
 
-        // B. Division Overlap Conflict (if both specify division or cohort-wide)
+        // C. Division Overlap Conflict (if both specify division or cohort-wide)
         if (dto.divisionId && existing.divisionId && dto.divisionId === existing.divisionId) {
           return {
             valid: false,
@@ -242,7 +259,7 @@ export class TimetableRepository {
           }
         }
 
-        // C. Room Overlap Conflict (if room is defined)
+        // D. Room Overlap Conflict (if room is defined)
         if (dto.room && existing.room && dto.room.trim().toLowerCase() === existing.room.trim().toLowerCase()) {
           return {
             valid: false,
