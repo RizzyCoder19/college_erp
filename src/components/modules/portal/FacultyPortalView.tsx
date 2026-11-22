@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useTransition } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import React, { useState, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
 import {
   FacultySelfProfileDTO,
@@ -9,11 +9,19 @@ import {
   FacultyTimetableEntryDTO,
   FacultyClassRosterDTO,
   FacultyAttendanceSessionDTO,
+  FacultyAttendanceSessionDetailsDTO,
   getFacultySelfTeachingAssignments,
   getFacultySelfTimetable,
   getFacultyClassRoster,
   getFacultyAttendanceSessions,
+  recordFacultyAttendanceSessionAction,
+  getFacultyAttendanceSessionDetailsAction,
 } from "@/lib/actions/portalFaculty";
+
+import { NoticeDTO } from "@/lib/dal/noticesRepository";
+import { getRecipientNoticesAction } from "@/lib/actions/notices";
+import { RecipientNoticeDetailModal } from "@/components/modules/portal/RecipientNoticeDetailModal";
+import { FacultyWeeklyTimetableMatrix } from "@/components/modules/portal/FacultyWeeklyTimetableMatrix";
 
 interface FacultyPortalViewProps {
   initialProfile: FacultySelfProfileDTO;
@@ -25,10 +33,10 @@ type TabType =
   | "timetable"
   | "roster"
   | "attendance"
-  | "curriculum";
+  | "curriculum"
+  | "notices";
 
 export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialProfile }) => {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const initialTab = (searchParams.get("tab") as TabType) || "overview";
 
@@ -51,13 +59,78 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
   const [isLoadingRoster, setIsLoadingRoster] = useState<boolean>(false);
   const [rosterError, setRosterError] = useState<string | null>(null);
 
-  // Attendance Sessions state (Read-only in Workstream 2)
+  // Attendance Sessions state & Interactive Roll-Call
   const [attendanceSessions, setAttendanceSessions] = useState<FacultyAttendanceSessionDTO[] | null>(null);
   const [isLoadingAttendance, setIsLoadingAttendance] = useState<boolean>(false);
   const [attendanceError, setAttendanceError] = useState<string | null>(null);
   const [attendanceFilter, setAttendanceFilter] = useState<"ALL" | "FINALIZED" | "DRAFT">("ALL");
 
-  const [, startTransition] = useTransition();
+  // Interactive Roll-Call Marking Modal State
+  const [isRecordModalOpen, setIsRecordModalOpen] = useState<boolean>(false);
+  const [recordAssignmentId, setRecordAssignmentId] = useState<string>("");
+  const [recordTimetableEntryId, setRecordTimetableEntryId] = useState<string | null>(null);
+  const [recordDate, setRecordDate] = useState<string>("");
+  const [recordStartTime, setRecordStartTime] = useState<string>("09:00");
+  const [recordEndTime, setRecordEndTime] = useState<string>("10:00");
+  const [recordSessionType, setRecordSessionType] = useState<string>("THEORY");
+  const [recordTopic, setRecordTopic] = useState<string>("");
+  const [recordStudents, setRecordStudents] = useState<Array<{
+    studentId: string;
+    rollNumber: string;
+    prn: string;
+    fullName: string;
+    status: "PRESENT" | "ABSENT" | "LATE" | "EXCUSED";
+    remarks: string;
+  }>>([]);
+  const [isLoadingRecordRoster, setIsLoadingRecordRoster] = useState<boolean>(false);
+  const [isSubmittingAttendance, setIsSubmittingAttendance] = useState<boolean>(false);
+  const [recordModalError, setRecordModalError] = useState<string | null>(null);
+  const [recordModalSuccess, setRecordModalSuccess] = useState<string | null>(null);
+
+  // Tab 3: Timetable View Filter
+  // (Day and view mode state managed internally in FacultyWeeklyTimetableMatrix)
+
+  // View Attendance Session Details Modal State
+  const [isDetailsModalOpen, setIsDetailsModalOpen] = useState<boolean>(false);
+  const [selectedSessionDetails, setSelectedSessionDetails] = useState<FacultyAttendanceSessionDetailsDTO | null>(null);
+  const [isLoadingDetails, setIsLoadingDetails] = useState<boolean>(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+
+  // Institutional Notices & Broadcasts State
+  const [notices, setNotices] = useState<NoticeDTO[] | null>(null);
+  const [isLoadingNotices, setIsLoadingNotices] = useState<boolean>(false);
+  const [noticesError, setNoticesError] = useState<string | null>(null);
+  const [selectedNoticeForDetail, setSelectedNoticeForDetail] = useState<NoticeDTO | null>(null);
+  const [noticeSearchQuery, setNoticeSearchQuery] = useState("");
+  const [noticeCategoryFilter, setNoticeCategoryFilter] = useState("ALL");
+  const [noticePriorityFilter, setNoticePriorityFilter] = useState("ALL");
+  const [noticeStatusFilter, setNoticeStatusFilter] = useState<"ALL" | "UNREAD" | "ACTION_REQUIRED">("ALL");
+
+  const fetchNotices = React.useCallback(async () => {
+    setIsLoadingNotices(true);
+    setNoticesError(null);
+    try {
+      const res = await getRecipientNoticesAction();
+      if (res.success && res.data) {
+        setNotices(res.data);
+      } else {
+        setNoticesError(res.error || "Failed to load institutional notices.");
+      }
+    } catch {
+      setNoticesError("Unable to retrieve institutional notices.");
+    } finally {
+      setIsLoadingNotices(false);
+    }
+  }, []);
+
+  const handleNoticeUpdated = (updated: NoticeDTO) => {
+    setNotices((prev) =>
+      prev ? prev.map((n) => (n.id === updated.id ? updated : n)) : [updated]
+    );
+    if (selectedNoticeForDetail?.id === updated.id) {
+      setSelectedNoticeForDetail(updated);
+    }
+  };
 
   // Synchronize tab changes with URL query string without triggering expensive Next.js RSC re-renders
   const handleTabChange = (tab: TabType) => {
@@ -83,6 +156,9 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
     }
     if (tab === "curriculum" && !assignments && !isLoadingAssignments) {
       loadTeachingAssignments();
+    }
+    if (tab === "notices" && !notices && !isLoadingNotices) {
+      fetchNotices();
     }
   };
 
@@ -159,13 +235,226 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
     }
   };
 
+  const openRecordAttendanceModal = async (
+    targetAssignmentId?: string,
+    prefillSlot?: {
+      timetableEntryId?: string;
+      date?: string;
+      startTime?: string;
+      endTime?: string;
+      sessionType?: string;
+    }
+  ) => {
+    const aid = targetAssignmentId || selectedAssignmentId || (assignments && assignments[0]?.id) || "";
+    setRecordAssignmentId(aid);
+    setRecordTimetableEntryId(prefillSlot?.timetableEntryId || null);
+    setRecordDate(prefillSlot?.date || new Date().toISOString().split("T")[0]);
+    setRecordStartTime(prefillSlot?.startTime || "09:00");
+    setRecordEndTime(prefillSlot?.endTime || "10:00");
+    setRecordSessionType(prefillSlot?.sessionType || "THEORY");
+    setRecordTopic("");
+    setRecordModalError(null);
+    setRecordModalSuccess(null);
+    setIsRecordModalOpen(true);
+
+    if (aid) {
+      setIsLoadingRecordRoster(true);
+      try {
+        const res = await getFacultyClassRoster(aid);
+        if (res.success && res.data) {
+          setRecordStudents(
+            res.data.students.map((s) => ({
+              studentId: s.id,
+              rollNumber: s.rollNumber,
+              prn: s.prn,
+              fullName: s.fullName,
+              status: "PRESENT",
+              remarks: "",
+            }))
+          );
+        } else {
+          setRecordModalError(res.error || "Failed to load class roster for attendance.");
+        }
+      } catch (err) {
+        setRecordModalError(err instanceof Error ? err.message : "Network error");
+      } finally {
+        setIsLoadingRecordRoster(false);
+      }
+    }
+  };
+
+  const handleRecordAssignmentChange = async (aid: string) => {
+    setRecordAssignmentId(aid);
+    setRecordModalError(null);
+    setIsLoadingRecordRoster(true);
+    try {
+      const res = await getFacultyClassRoster(aid);
+      if (res.success && res.data) {
+        setRecordStudents(
+          res.data.students.map((s) => ({
+            studentId: s.id,
+            rollNumber: s.rollNumber,
+            prn: s.prn,
+            fullName: s.fullName,
+            status: "PRESENT",
+            remarks: "",
+          }))
+        );
+      } else {
+        setRecordModalError(res.error || "Failed to load class roster.");
+      }
+    } catch (err) {
+      setRecordModalError(err instanceof Error ? err.message : "Network error");
+    } finally {
+      setIsLoadingRecordRoster(false);
+    }
+  };
+
+  const handleStudentStatusChange = (studentId: string, status: "PRESENT" | "ABSENT" | "LATE" | "EXCUSED") => {
+    setRecordStudents((prev) =>
+      prev.map((s) => (s.studentId === studentId ? { ...s, status } : s))
+    );
+  };
+
+  const handleStudentRemarksChange = (studentId: string, remarks: string) => {
+    setRecordStudents((prev) =>
+      prev.map((s) => (s.studentId === studentId ? { ...s, remarks } : s))
+    );
+  };
+
+  const handleMarkAll = (status: "PRESENT" | "ABSENT") => {
+    setRecordStudents((prev) => prev.map((s) => ({ ...s, status })));
+  };
+
+  const handleSubmitAttendance = async (status: "DRAFT" | "FINALIZED") => {
+    if (!recordAssignmentId) {
+      setRecordModalError("Please select a teaching assignment.");
+      return;
+    }
+    if (!recordDate) {
+      setRecordModalError("Session date is required.");
+      return;
+    }
+    if (recordStudents.length === 0) {
+      setRecordModalError("No students enrolled in this cohort.");
+      return;
+    }
+
+    if (status === "FINALIZED") {
+      const confirmed = typeof window !== "undefined"
+        ? window.confirm(
+            "FINALIZATION LOCK: Submitting as FINALIZED permanently locks this roll-call attendance sheet. Any subsequent corrections will require administrative authorization. Do you wish to proceed?"
+          )
+        : true;
+      if (!confirmed) return;
+    }
+
+    setIsSubmittingAttendance(true);
+    setRecordModalError(null);
+    setRecordModalSuccess(null);
+
+    try {
+      const res = await recordFacultyAttendanceSessionAction({
+        teachingAssignmentId: recordAssignmentId,
+        timetableEntryId: recordTimetableEntryId || null,
+        sessionDate: recordDate,
+        startTime: recordStartTime,
+        endTime: recordEndTime,
+        sessionType: recordSessionType,
+        status,
+        topicCovered: recordTopic,
+        records: recordStudents.map((s) => ({
+          studentId: s.studentId,
+          status: s.status,
+          remarks: s.remarks || undefined,
+        })),
+      });
+
+      if (res.success && res.data) {
+        setRecordModalSuccess(
+          status === "FINALIZED"
+            ? `Attendance successfully finalized and locked (${res.data.presentCount} / ${res.data.totalCount} present).`
+            : `Attendance draft successfully saved.`
+        );
+        loadAttendanceSessions();
+        setTimeout(() => {
+          setIsRecordModalOpen(false);
+          setRecordModalSuccess(null);
+        }, 1500);
+      } else {
+        setRecordModalError(res.error || "Failed to record attendance.");
+      }
+    } catch (err) {
+      setRecordModalError(err instanceof Error ? err.message : "Network error");
+    } finally {
+      setIsSubmittingAttendance(false);
+    }
+  };
+
+  const handleViewSessionDetails = async (sessionId: string) => {
+    setIsDetailsModalOpen(true);
+    setIsLoadingDetails(true);
+    setDetailsError(null);
+    setSelectedSessionDetails(null);
+    try {
+      const res = await getFacultyAttendanceSessionDetailsAction(sessionId);
+      if (res.success && res.data) {
+        setSelectedSessionDetails(res.data);
+      } else {
+        setDetailsError(res.error || "Failed to load session details.");
+      }
+    } catch (err) {
+      setDetailsError(err instanceof Error ? err.message : "Network error");
+    } finally {
+      setIsLoadingDetails(false);
+    }
+  };
+
   // Preload essential faculty workspace data on mount so Overview immediately displays real teaching load
   useEffect(() => {
     loadTeachingAssignments();
     loadTimetable();
     loadAttendanceSessions();
+
+    let active = true;
+    getRecipientNoticesAction()
+      .then((res) => {
+        if (!active) return;
+        if (res.success && res.data) setNotices(res.data);
+      })
+      .catch(() => {});
+
+    const handleNoticeStateChange = () => {
+      getRecipientNoticesAction().then((res) => {
+        if (!active) return;
+        if (res.success && res.data) setNotices(res.data);
+      });
+    };
+    window.addEventListener("campusos:notice-state-changed", handleNoticeStateChange);
+
+    return () => {
+      active = false;
+      window.removeEventListener("campusos:notice-state-changed", handleNoticeStateChange);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const noticeIdParam = searchParams.get("noticeId");
+  const queryMatchedNotice = React.useMemo(() => {
+    if (!noticeIdParam || !notices) return null;
+    return notices.find((n) => n.id === noticeIdParam) || null;
+  }, [noticeIdParam, notices]);
+
+  const activeDetailNotice = selectedNoticeForDetail ?? queryMatchedNotice;
+
+  const handleCloseDetailModal = () => {
+    setSelectedNoticeForDetail(null);
+    if (typeof window !== "undefined" && searchParams.get("noticeId")) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("noticeId");
+      window.history.replaceState(null, "", url.pathname + url.search);
+    }
+  };
 
   const { staff, workloadSummary } = profile;
 
@@ -173,6 +462,34 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
   const filteredAttendance = attendanceSessions?.filter((s) => {
     if (attendanceFilter === "ALL") return true;
     return s.status === attendanceFilter;
+  });
+
+  const unreadNoticesCount = notices ? notices.filter((n) => !n.isRead).length : 0;
+  const pendingAckCount = notices
+    ? notices.filter((n) => n.requiresAcknowledgement && !n.isAcknowledged).length
+    : 0;
+
+  const filteredNotices = (notices || []).filter((n) => {
+    if (noticeSearchQuery.trim()) {
+      const q = noticeSearchQuery.toLowerCase();
+      const matchTitle = n.title.toLowerCase().includes(q);
+      const matchContent = n.content.toLowerCase().includes(q);
+      const matchNum = n.noticeNumber ? n.noticeNumber.toLowerCase().includes(q) : false;
+      if (!matchTitle && !matchContent && !matchNum) return false;
+    }
+    if (noticeCategoryFilter !== "ALL" && n.category !== noticeCategoryFilter) {
+      return false;
+    }
+    if (noticePriorityFilter !== "ALL" && n.priority !== noticePriorityFilter) {
+      return false;
+    }
+    if (noticeStatusFilter === "UNREAD" && n.isRead) {
+      return false;
+    }
+    if (noticeStatusFilter === "ACTION_REQUIRED" && (!n.requiresAcknowledgement || n.isAcknowledged)) {
+      return false;
+    }
+    return true;
   });
 
   return (
@@ -245,6 +562,7 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
             { id: "roster", label: "Class Rosters", icon: "user-group" },
             { id: "attendance", label: "Attendance History", icon: "clipboard-check" },
             { id: "curriculum", label: "Course Specifications", icon: "academic-cap" },
+            { id: "notices", label: "Notices & Circulars", icon: "bell" },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -262,6 +580,20 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                   className={`h-4 w-4 shrink-0 ${isActive ? "text-white" : "text-slate-400"}`}
                 />
                 <span>{tab.label}</span>
+                {tab.id === "notices" && (
+                  <span className="flex items-center space-x-1 ml-1.5">
+                    {pendingAckCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-white font-extrabold text-[10px]" title="Pending mandatory acknowledgements">
+                        {pendingAckCount}
+                      </span>
+                    )}
+                    {unreadNoticesCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-blue-500 text-white font-extrabold text-[10px]" title="Unread notices">
+                        {unreadNoticesCount}
+                      </span>
+                    )}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -273,6 +605,31 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
           ========================================================================= */}
       {activeTab === "overview" && (
         <div className="space-y-6 animate-fade-in">
+          {/* Mandatory Circular Acknowledgement Banner */}
+          {pendingAckCount > 0 && (
+            <div className="p-4 bg-amber-50 border-2 border-amber-300 rounded-xl flex items-center justify-between gap-4 text-amber-950 shadow-xs">
+              <div className="flex items-center space-x-3">
+                <div className="w-10 h-10 rounded-lg bg-amber-100 flex items-center justify-center shrink-0 text-amber-800">
+                  <Icon name="exclamation-triangle" className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-xs sm:text-sm text-amber-950">
+                    Mandatory Institutional Circular Acknowledgement Required
+                  </h4>
+                  <p className="text-[11px] text-amber-900 mt-0.5">
+                    You have <strong>{pendingAckCount}</strong> official circular(s) awaiting your formal faculty acknowledgement.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleTabChange("notices")}
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg transition-colors cursor-pointer shrink-0 shadow-xs"
+              >
+                Review Circulars →
+              </button>
+            </div>
+          )}
           {/* Workload Metric Cards (4 Grid) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-card-comfort rounded-xl border border-comfort p-5 shadow-2xs hover:border-blue-300 transition-all">
@@ -813,86 +1170,30 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
           ========================================================================= */}
       {activeTab === "timetable" && (
         <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">Weekly Teaching Timetable</h2>
-              <p className="text-xs text-slate-500">
-                Published schedule of class meetings and lab sessions for your assignments.
-              </p>
-            </div>
-            <button
-              onClick={loadTimetable}
-              disabled={isLoadingTimetable}
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 cursor-pointer self-start"
-            >
-              <Icon name="funnel" className={`h-3.5 w-3.5 ${isLoadingTimetable ? "animate-spin" : ""}`} />
-              <span>Refresh Schedule</span>
-            </button>
-          </div>
-
-          {isLoadingTimetable && (
-            <div className="bg-white rounded-xl border border-slate-200/80 p-8 text-center animate-pulse">
-              <div className="h-8 w-48 bg-slate-200 rounded mx-auto mb-4" />
-              <div className="h-24 bg-slate-100 rounded-xl" />
-            </div>
-          )}
-
-          {timetableError && (
-            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center space-x-3">
-              <Icon name="shield-alert" className="h-5 w-5 text-[#D92534] shrink-0" />
-              <span>{timetableError}</span>
-            </div>
-          )}
-
-          {!isLoadingTimetable && !timetableError && timetable && timetable.length === 0 && (
-            <div className="bg-white rounded-xl border border-slate-200/80 p-12 text-center shadow-xs">
-              <div className="h-14 w-14 rounded-2xl bg-blue-50 text-[#1657D9] flex items-center justify-center mx-auto mb-4 border border-blue-100">
-                <Icon name="calendar" className="h-7 w-7" />
-              </div>
-              <h3 className="text-base font-bold text-slate-900">No Class Schedule Published</h3>
-              <p className="text-xs text-slate-600 mt-2 max-w-md mx-auto leading-relaxed">
-                No weekly timetable slots have been scheduled for your teaching assignments yet.
-                Published schedules finalized by Academic Administration will appear here automatically.
-              </p>
-              <div className="mt-4 inline-flex items-center px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-500">
-                <span>Distinguished from service error: Teaching profile verified • 0 active timetable records</span>
-              </div>
-            </div>
-          )}
-
-          {!isLoadingTimetable && timetable && timetable.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {timetable.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs hover:border-[#1657D9]/40 transition-all space-y-3"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-800 uppercase tracking-wider">{entry.dayOfWeek}</span>
-                    <span className="font-mono font-semibold px-2 py-0.5 rounded bg-blue-50 text-[#1657D9]">
-                      {entry.startTime} – {entry.endTime}
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="text-[11px] font-mono font-bold text-[#1657D9]">{entry.subjectCode}</span>
-                    <h4 className="text-sm font-bold text-slate-900 mt-0.5">{entry.subjectTitle}</h4>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      {entry.programmeCode} Sem {entry.semesterNumber} • {entry.divisionName}
-                    </p>
-                  </div>
-
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-                    <span className="flex items-center space-x-1">
-                      <Icon name="building-storefront" className="h-3.5 w-3.5 text-slate-400" />
-                      <span>{entry.room || "Classroom TBA"}</span>
-                    </span>
-                    <span className="font-medium text-slate-700">{entry.sessionType}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <FacultyWeeklyTimetableMatrix
+            timetable={timetable}
+            isLoading={isLoadingTimetable}
+            error={timetableError}
+            onRefresh={loadTimetable}
+            onLaunchAttendance={(entry, campusDate) =>
+              openRecordAttendanceModal(entry.teachingAssignmentId, {
+                timetableEntryId: entry.id,
+                date: campusDate,
+                startTime: entry.startTime,
+                endTime: entry.endTime,
+                sessionType: entry.sessionType,
+              })
+            }
+            onInitiateAttendance={(entry, campusDate) =>
+              openRecordAttendanceModal(entry.teachingAssignmentId, {
+                timetableEntryId: entry.id,
+                date: campusDate,
+                startTime: entry.startTime,
+                endTime: entry.endTime,
+                sessionType: entry.sessionType,
+              })
+            }
+          />
         </div>
       )}
 
@@ -1022,7 +1323,7 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
       )}
 
       {/* =========================================================================
-          TAB 5: ATTENDANCE HISTORY (Read-Only Ledger in Workstream 2)
+          TAB 5: ATTENDANCE ROLL-CALL & SESSION LEDGER (Workstream 1 Implementation)
           ========================================================================= */}
       {activeTab === "attendance" && (
         <div className="space-y-6">
@@ -1030,41 +1331,53 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-base font-bold text-slate-900">Attendance Session Ledger</h2>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 uppercase tracking-wider">
-                  Read-Only Mode
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 uppercase tracking-wider">
+                  Interactive Mode
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                Historical records of attendance roll-calls recorded for your assigned classes.
+                Record daily roll-call attendance, manage drafts, and review locked historical session sheets.
               </p>
             </div>
 
-            {/* Filter buttons */}
-            <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl self-start">
-              {(["ALL", "FINALIZED", "DRAFT"] as const).map((filter) => (
-                <button
-                  key={filter}
-                  onClick={() => setAttendanceFilter(filter)}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                    attendanceFilter === filter
-                      ? "bg-white text-slate-900 shadow-2xs"
-                      : "text-slate-500 hover:text-slate-900"
-                  }`}
-                >
-                  {filter}
-                </button>
-              ))}
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              {/* Record Attendance Action Button */}
+              <button
+                onClick={() => openRecordAttendanceModal()}
+                className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg bg-[#1657D9] text-white text-xs font-semibold hover:bg-blue-700 shadow-xs transition-colors cursor-pointer"
+              >
+                <Icon name="clipboard-check" className="h-4 w-4" />
+                <span>Record Attendance</span>
+              </button>
+
+              {/* Filter buttons */}
+              <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl">
+                {(["ALL", "FINALIZED", "DRAFT"] as const).map((filter) => (
+                  <button
+                    key={filter}
+                    onClick={() => setAttendanceFilter(filter)}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                      attendanceFilter === filter
+                        ? "bg-white text-slate-900 shadow-2xs"
+                        : "text-slate-500 hover:text-slate-900"
+                    }`}
+                  >
+                    {filter}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          {/* Workstream Notice */}
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center space-x-3">
-            <Icon name="clipboard-check" className="h-5 w-5 text-slate-500 shrink-0" />
-            <div className="space-y-0.5">
-              <p className="font-semibold text-slate-800">Attendance Console: Workstream 2 Scope</p>
-              <p className="text-slate-500">
-                This console is strictly read-only. Full roll-call recording, student marking, draft persistence,
-                and finalization lock will be implemented in Workstream 5.
+          {/* Interactive Attendance & Finalization Policy Notice */}
+          <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200/80 text-xs text-blue-900 flex items-start space-x-3">
+            <Icon name="shield-alert" className="h-5 w-5 text-[#1657D9] shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-bold">Roll-Call Workflow & Finalization Lock Integrity</p>
+              <p className="text-blue-800/90 leading-relaxed">
+                Attendance sessions may be saved as <strong>DRAFT</strong> (editable) or submitted as <strong>FINALIZED</strong>.
+                Finalizing locks the session immediately, making all individual student records immutable to faculty edits.
+                Subsequent amendments require separate administrative authorization and produce an auditable amendment history.
               </p>
             </div>
           </div>
@@ -1090,9 +1403,16 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
               </div>
               <h3 className="text-sm font-bold text-slate-800">No Attendance Sessions Recorded</h3>
               <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                You have not logged any attendance roll-call sessions yet.
-                Roll-call recording functionality will be enabled when Workstream 5 is activated.
+                No attendance roll-call sessions have been logged matching this filter.
+                Click &ldquo;Record Attendance&rdquo; above to log roll-call for your assigned classes.
               </p>
+              <button
+                onClick={() => openRecordAttendanceModal()}
+                className="mt-4 inline-flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-[#1657D9] text-white text-xs font-semibold hover:bg-blue-700 transition-colors cursor-pointer"
+              >
+                <Icon name="clipboard-check" className="h-4 w-4" />
+                <span>Start New Roll-Call Session</span>
+              </button>
             </div>
           )}
 
@@ -1107,7 +1427,8 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                       <th className="px-6 py-3.5">Time Slot</th>
                       <th className="px-6 py-3.5">Topic Covered</th>
                       <th className="px-6 py-3.5">Attendance</th>
-                      <th className="px-6 py-3.5 text-right">Status</th>
+                      <th className="px-6 py-3.5">Status</th>
+                      <th className="px-6 py-3.5 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1133,7 +1454,7 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                         <td className="px-6 py-4 font-semibold text-slate-900">
                           {session.presentCount} / {session.totalCount} Present
                         </td>
-                        <td className="px-6 py-4 text-right">
+                        <td className="px-6 py-4">
                           <span
                             className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
                               session.status === "FINALIZED"
@@ -1143,6 +1464,15 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                           >
                             {session.status}
                           </span>
+                        </td>
+                        <td className="px-6 py-4 text-right">
+                          <button
+                            onClick={() => handleViewSessionDetails(session.id)}
+                            className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 font-medium text-[11px] cursor-pointer"
+                          >
+                            <Icon name="clipboard-check" className="h-3.5 w-3.5 text-[#1657D9]" />
+                            <span>View Sheet</span>
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -1250,6 +1580,751 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
           )}
         </div>
       )}
+
+      {/* =========================================================================
+          TAB 7: INSTITUTIONAL NOTICES & OFFICIAL CIRCULARS
+          ========================================================================= */}
+      {activeTab === "notices" && (
+        <div className="space-y-6 animate-fade-in">
+          {/* Header Banner */}
+          <div className="bg-white rounded-xl border border-slate-200/80 p-6 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center space-x-2">
+                  <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#1657D9] flex items-center justify-center font-bold">
+                    <Icon name="bell" className="h-4.5 w-4.5" />
+                  </div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Faculty Circulars & Institutional Broadcasts
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Official notices, academic schedules, governance policies, and faculty directives issued by institutional administration.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={fetchNotices}
+                disabled={isLoadingNotices}
+                className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 shadow-2xs transition-all disabled:opacity-50 cursor-pointer self-start sm:self-auto"
+              >
+                <Icon name="arrow-path" className={`h-3.5 w-3.5 ${isLoadingNotices ? "animate-spin text-[#1657D9]" : "text-slate-500"}`} />
+                <span>Refresh Feed</span>
+              </button>
+            </div>
+
+            {/* Four KPI Counter Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-slate-100">
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Total Circulars</span>
+                <p className="text-lg font-black text-slate-900 mt-0.5">{notices ? notices.length : 0}</p>
+                <span className="text-[10px] text-slate-500 font-medium">Eligible faculty circulars</span>
+              </div>
+              <div className="p-3 bg-blue-50/50 rounded-xl border border-blue-200">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 block">Unread</span>
+                <p className="text-lg font-black text-[#1657D9] mt-0.5">{unreadNoticesCount}</p>
+                <span className="text-[10px] text-blue-600 font-medium">Awaiting view</span>
+              </div>
+              <div className={`p-3 rounded-xl border ${pendingAckCount > 0 ? "bg-amber-50 border-amber-300" : "bg-slate-50 border-slate-200"}`}>
+                <span className={`text-[10px] font-bold uppercase tracking-wider block ${pendingAckCount > 0 ? "text-amber-800" : "text-slate-400"}`}>
+                  Action Required
+                </span>
+                <p className={`text-lg font-black mt-0.5 ${pendingAckCount > 0 ? "text-amber-900" : "text-slate-700"}`}>{pendingAckCount}</p>
+                <span className={`text-[10px] font-medium ${pendingAckCount > 0 ? "text-amber-700 font-bold" : "text-slate-500"}`}>
+                  Mandatory acknowledgements
+                </span>
+              </div>
+              <div className="p-3 bg-emerald-50/50 rounded-xl border border-emerald-200">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">Acknowledged</span>
+                <p className="text-lg font-black text-emerald-700 mt-0.5">
+                  {notices ? notices.filter((n) => n.requiresAcknowledgement && n.isAcknowledged).length : 0}
+                </p>
+                <span className="text-[10px] text-emerald-600 font-medium">Formally confirmed</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Filter and Search Controls */}
+          <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-xs space-y-3">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              {/* Search Bar */}
+              <div className="relative flex-1">
+                <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={noticeSearchQuery}
+                  onChange={(e) => setNoticeSearchQuery(e.target.value)}
+                  placeholder="Search circulars by subject, reference number, or keywords..."
+                  className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#1657D9] focus:bg-white transition-all"
+                />
+                {noticeSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setNoticeSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs p-1"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              {/* Filter Dropdowns */}
+              <div className="flex items-center space-x-2 flex-wrap gap-y-2">
+                <select
+                  value={noticeCategoryFilter}
+                  onChange={(e) => setNoticeCategoryFilter(e.target.value)}
+                  className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#1657D9] cursor-pointer"
+                  aria-label="Filter notices by category"
+                >
+                  <option value="ALL">All Categories</option>
+                  <option value="ACADEMIC">Academic</option>
+                  <option value="ADMINISTRATIVE">Administrative</option>
+                  <option value="EXAMINATION">Examination</option>
+                  <option value="FACILITY">Facility</option>
+                  <option value="EVENT">Event</option>
+                </select>
+
+                <select
+                  value={noticePriorityFilter}
+                  onChange={(e) => setNoticePriorityFilter(e.target.value)}
+                  className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#1657D9] cursor-pointer"
+                  aria-label="Filter notices by priority"
+                >
+                  <option value="ALL">All Priorities</option>
+                  <option value="URGENT">Urgent</option>
+                  <option value="HIGH">High</option>
+                  <option value="NORMAL">Normal</option>
+                </select>
+
+                {/* Status Pills */}
+                <div className="flex items-center space-x-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs">
+                  {(
+                    [
+                      { id: "ALL", label: "All" },
+                      { id: "UNREAD", label: "Unread" },
+                      { id: "ACTION_REQUIRED", label: "Action Required" },
+                    ] as const
+                  ).map((status) => (
+                    <button
+                      key={status.id}
+                      type="button"
+                      onClick={() => setNoticeStatusFilter(status.id)}
+                      className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-all cursor-pointer ${
+                        noticeStatusFilter === status.id
+                          ? "bg-white text-[#1657D9] shadow-2xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {status.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Circulars List */}
+          {isLoadingNotices ? (
+            <div className="p-12 text-center bg-white rounded-xl border border-slate-200/80 shadow-xs space-y-3">
+              <div className="h-6 w-6 border-2 border-[#1657D9] border-t-transparent rounded-full animate-spin mx-auto"></div>
+              <p className="text-xs font-medium text-slate-500">Retrieving official faculty circulars...</p>
+            </div>
+          ) : noticesError ? (
+            <div className="p-8 text-center bg-red-50 rounded-xl border border-red-200 text-red-800 space-y-3 shadow-xs">
+              <p className="text-xs font-bold">{noticesError}</p>
+              <button
+                type="button"
+                onClick={fetchNotices}
+                className="px-4 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700 transition-colors cursor-pointer"
+              >
+                Retry Loading
+              </button>
+            </div>
+          ) : filteredNotices.length === 0 ? (
+            <div className="p-12 text-center bg-white rounded-xl border border-slate-200/80 shadow-xs space-y-2">
+              <div className="w-12 h-12 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                <Icon name="bell" className="h-6 w-6" />
+              </div>
+              <h3 className="text-sm font-bold text-slate-800">No Circulars Found</h3>
+              <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                {noticeSearchQuery || noticeCategoryFilter !== "ALL" || noticePriorityFilter !== "ALL" || noticeStatusFilter !== "ALL"
+                  ? "No circulars matched the specified filter criteria."
+                  : "No institutional circulars are currently active for your department or faculty profile."}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredNotices.map((n) => {
+                const isAckRequired = n.requiresAcknowledgement;
+                const isAcked = n.isAcknowledged;
+                const isUnread = !n.isRead;
+
+                return (
+                  <div
+                    key={n.id}
+                    className={`p-5 rounded-xl border transition-all bg-white shadow-2xs hover:shadow-xs ${
+                      isAckRequired && !isAcked
+                        ? "border-amber-300 ring-1 ring-amber-200/50"
+                        : isUnread
+                        ? "border-blue-300 ring-1 ring-blue-100"
+                        : "border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                      <div className="space-y-2 flex-1 min-w-0">
+                        {/* Reference Number & Badges */}
+                        <div className="flex items-center space-x-2 flex-wrap gap-y-1.5">
+                          <span className="font-mono text-[11px] font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                            {n.noticeNumber || "OFFICIAL CIRCULAR"}
+                          </span>
+
+                          <span
+                            className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
+                              n.priority === "URGENT"
+                                ? "bg-red-100 text-[#D92534] border border-red-200"
+                                : n.priority === "HIGH"
+                                ? "bg-amber-100 text-amber-800 border border-amber-200"
+                                : "bg-slate-100 text-slate-600 border border-slate-200"
+                            }`}
+                          >
+                            {n.priority}
+                          </span>
+
+                          <span className="text-[10px] font-semibold bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
+                            {n.category}
+                          </span>
+
+                          <span className="text-[11px] text-slate-400">
+                            Published: {n.publishedAt ? new Date(n.publishedAt).toLocaleDateString() : "Active"}
+                          </span>
+                        </div>
+
+                        {/* Title */}
+                        <h3 className="text-sm sm:text-base font-bold text-slate-900 font-serif leading-snug">
+                          {n.title}
+                        </h3>
+
+                        {/* Excerpt */}
+                        <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                          {n.content}
+                        </p>
+
+                        {/* Metadata Badges Footer */}
+                        <div className="flex items-center space-x-3 pt-2 text-[11px] text-slate-500 flex-wrap gap-y-1.5 border-t border-slate-100">
+                          <span>
+                            Authority: <strong>{n.authorNameSnapshot}</strong>
+                            {n.authorTitleSnapshot ? ` (${n.authorTitleSnapshot})` : ""}
+                          </span>
+
+                          <span>•</span>
+
+                          <span className="font-medium text-slate-600">
+                            Scope: {n.departmentName ? `Dept: ${n.departmentName}` : n.programmeName ? `Prog: ${n.programmeName}` : n.targetAudience.replace("_", " ")}
+                          </span>
+
+                          {/* Status Indicators */}
+                          <div className="flex items-center space-x-2 ml-auto">
+                            {isUnread && (
+                              <span className="inline-flex items-center space-x-1 text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#1657D9]"></span>
+                                <span>Unread</span>
+                              </span>
+                            )}
+
+                            {isAckRequired && !isAcked && (
+                              <span className="inline-flex items-center space-x-1 text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full">
+                                <Icon name="exclamation-triangle" className="h-3 w-3 text-amber-700" />
+                                <span>Ack Required</span>
+                              </span>
+                            )}
+
+                            {isAckRequired && isAcked && (
+                              <span className="inline-flex items-center space-x-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                <Icon name="check" className="h-3 w-3 text-emerald-600" />
+                                <span>Acknowledged</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Action CTA */}
+                      <div className="sm:self-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedNoticeForDetail(n)}
+                          className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 transition-all shadow-2xs cursor-pointer ${
+                            isAckRequired && !isAcked
+                              ? "bg-amber-600 hover:bg-amber-700 text-white shadow-xs"
+                              : "bg-[#1657D9] hover:bg-[#1348B2] text-white"
+                          }`}
+                        >
+                          <span>{isAckRequired && !isAcked ? "Review & Acknowledge" : "Read Circular"}</span>
+                          <Icon name="arrow-right" className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL 1: RECORD ATTENDANCE ROLL-CALL
+          ========================================================================= */}
+      {isRecordModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-y-auto backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden my-8 max-h-[90vh] flex flex-col">
+            {/* Modal Header */}
+            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/80 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Record Daily Roll-Call Attendance</h3>
+                <p className="text-xs text-slate-500">Atomic persistence with immutable finalization lock.</p>
+              </div>
+              <button
+                onClick={() => setIsRecordModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
+              >
+                <Icon name="x-mark" className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 overflow-y-auto space-y-5 flex-1 text-xs">
+              {recordModalError && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center space-x-2">
+                  <Icon name="shield-alert" className="h-4 w-4 text-[#D92534] shrink-0" />
+                  <span>{recordModalError}</span>
+                </div>
+              )}
+
+              {recordModalSuccess && (
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center space-x-2">
+                  <Icon name="check-circle" className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span>{recordModalSuccess}</span>
+                </div>
+              )}
+
+              {/* Linked Timetable Slot Banner */}
+              {recordTimetableEntryId && (
+                <div className="p-3.5 rounded-xl bg-blue-50/90 border border-blue-200 text-[#1657D9] text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+                  <div className="flex items-start space-x-2.5">
+                    <Icon name="calendar" className="h-5 w-5 shrink-0 text-[#1657D9] mt-0.5" />
+                    <div>
+                      <div className="font-bold flex items-center space-x-1.5">
+                        <span>Linked Timetable Slot</span>
+                        <span className="px-1.5 py-0.2 rounded-full bg-blue-200/60 text-[#1657D9] font-mono text-[10px] font-bold">
+                          {recordSessionType}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-blue-900 mt-0.5 flex flex-wrap gap-x-2">
+                        {assignments?.find((a) => a.id === recordAssignmentId) && (
+                          <span>
+                            <strong>{assignments.find((a) => a.id === recordAssignmentId)!.subjectCode}</strong>: {assignments.find((a) => a.id === recordAssignmentId)!.subjectTitle} ({assignments.find((a) => a.id === recordAssignmentId)!.divisionName || "Cohort-Wide"})
+                          </span>
+                        )}
+                        <span>• 🕒 {recordStartTime} – {recordEndTime}</span>
+                        <span>• 📅 {recordDate}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRecordTimetableEntryId(null)}
+                    className="self-end sm:self-center text-[11px] underline font-semibold text-blue-700 hover:text-blue-900 cursor-pointer"
+                    title="Unlink from scheduled timetable slot to record an ad-hoc session"
+                  >
+                    Unlink Slot
+                  </button>
+                </div>
+              )}
+
+              {/* Class & Schedule Parameters */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                <div className="space-y-1 sm:col-span-2 md:col-span-3">
+                  <label className="font-semibold text-slate-700">Class & Teaching Assignment</label>
+                  <select
+                    value={recordAssignmentId}
+                    onChange={(e) => handleRecordAssignmentChange(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-2xs focus:border-[#1657D9] focus:outline-hidden"
+                  >
+                    {assignments?.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.subjectCode}: {a.subjectTitle} • {a.divisionName} ({a.programmeCode} Sem {a.semesterNumber})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700">Session Date</label>
+                  <input
+                    type="date"
+                    value={recordDate}
+                    onChange={(e) => setRecordDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-2xs focus:border-[#1657D9] focus:outline-hidden font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700">Start Time</label>
+                  <input
+                    type="time"
+                    value={recordStartTime}
+                    onChange={(e) => setRecordStartTime(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-2xs focus:border-[#1657D9] focus:outline-hidden font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700">End Time</label>
+                  <input
+                    type="time"
+                    value={recordEndTime}
+                    onChange={(e) => setRecordEndTime(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-2xs focus:border-[#1657D9] focus:outline-hidden font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700">Session Type</label>
+                  <select
+                    value={recordSessionType}
+                    onChange={(e) => setRecordSessionType(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-2xs focus:border-[#1657D9] focus:outline-hidden"
+                  >
+                    <option value="THEORY">Theory Lecture</option>
+                    <option value="PRACTICAL_LAB">Practical / Kitchen Lab</option>
+                    <option value="TUTORIAL">Tutorial</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1 sm:col-span-2">
+                  <label className="font-semibold text-slate-700">Topic Covered (Optional)</label>
+                  <input
+                    type="text"
+                    value={recordTopic}
+                    onChange={(e) => setRecordTopic(e.target.value)}
+                    placeholder="e.g. Asymptotic Analysis & Recurrence Relations"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-2xs focus:border-[#1657D9] focus:outline-hidden"
+                  />
+                </div>
+              </div>
+
+              {/* Student Roll-Call Table */}
+              <div className="space-y-3 pt-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                  <div className="flex items-center space-x-2">
+                    <span className="font-bold text-slate-900">Student Roll-Call Sheet</span>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600">
+                      {recordStudents.length} Students
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleMarkAll("PRESENT")}
+                      className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 font-semibold text-[11px] cursor-pointer"
+                    >
+                      Mark All Present
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMarkAll("ABSENT")}
+                      className="px-2.5 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 font-semibold text-[11px] cursor-pointer"
+                    >
+                      Mark All Absent
+                    </button>
+                  </div>
+                </div>
+
+                {isLoadingRecordRoster ? (
+                  <div className="p-8 text-center text-slate-400 animate-pulse">Loading class cohort roster...</div>
+                ) : recordStudents.length === 0 ? (
+                  <div className="p-8 text-center text-slate-500 bg-slate-50 rounded-xl">No enrolled students found in this cohort.</div>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-slate-200">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-500 font-semibold uppercase tracking-wider border-b border-slate-200">
+                        <tr>
+                          <th className="px-4 py-2.5">Roll No</th>
+                          <th className="px-4 py-2.5">PRN</th>
+                          <th className="px-4 py-2.5">Student Name</th>
+                          <th className="px-4 py-2.5">Status</th>
+                          <th className="px-4 py-2.5">Remarks</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {recordStudents.map((s) => (
+                          <tr key={s.studentId} className="hover:bg-slate-50/50">
+                            <td className="px-4 py-2.5 font-mono font-bold text-slate-900">{s.rollNumber}</td>
+                            <td className="px-4 py-2.5 font-mono text-slate-600">{s.prn}</td>
+                            <td className="px-4 py-2.5 font-semibold text-slate-900">{s.fullName}</td>
+                            <td className="px-4 py-2.5">
+                              <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50 gap-0.5">
+                                {(["PRESENT", "ABSENT", "LATE", "EXCUSED"] as const).map((st) => {
+                                  const isActive = s.status === st;
+                                  let activeClass = "bg-[#1657D9] text-white";
+                                  if (st === "PRESENT") activeClass = "bg-emerald-600 text-white";
+                                  if (st === "ABSENT") activeClass = "bg-rose-600 text-white";
+                                  if (st === "LATE") activeClass = "bg-amber-600 text-white";
+                                  if (st === "EXCUSED") activeClass = "bg-blue-600 text-white";
+
+                                  return (
+                                    <button
+                                      key={st}
+                                      type="button"
+                                      onClick={() => handleStudentStatusChange(s.studentId, st)}
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                                        isActive ? activeClass : "text-slate-600 hover:text-slate-900"
+                                      }`}
+                                    >
+                                      {st.charAt(0)}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <input
+                                type="text"
+                                value={s.remarks}
+                                onChange={(e) => handleStudentRemarksChange(s.studentId, e.target.value)}
+                                placeholder="Note"
+                                className="w-24 px-2 py-1 rounded border border-slate-200 text-[11px] text-slate-800"
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50/80 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setIsRecordModalOpen(false)}
+                className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSubmittingAttendance}
+                  onClick={() => handleSubmitAttendance("DRAFT")}
+                  className="px-4 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  Save as Draft
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmittingAttendance}
+                  onClick={() => handleSubmitAttendance("FINALIZED")}
+                  className="px-4 py-2 rounded-lg bg-[#1657D9] text-white hover:bg-blue-700 text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  {isSubmittingAttendance ? "Saving..." : "Finalize & Submit Session"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL 2: VIEW ATTENDANCE SESSION DETAILS (Read-Only Historical Sheet)
+          ========================================================================= */}
+      {isDetailsModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-y-auto backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden my-8 max-h-[90vh] flex flex-col">
+            {/* Header */}
+            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/80 flex items-center justify-between">
+              <div>
+                <div className="flex items-center space-x-2">
+                  <h3 className="text-base font-bold text-slate-900">Attendance Roll-Call Record Sheet</h3>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300 uppercase tracking-wider">
+                    Read-Only Mode
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500">Official archived attendance record.</p>
+              </div>
+              <button
+                onClick={() => setIsDetailsModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
+              >
+                <Icon name="x-mark" className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-6 overflow-y-auto space-y-5 flex-1 text-xs">
+              {isLoadingDetails && (
+                <div className="p-12 text-center text-slate-400 animate-pulse">Loading attendance session details...</div>
+              )}
+
+              {detailsError && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center space-x-2">
+                  <Icon name="shield-alert" className="h-4 w-4 text-[#D92534] shrink-0" />
+                  <span>{detailsError}</span>
+                </div>
+              )}
+
+              {!isLoadingDetails && !detailsError && selectedSessionDetails && (
+                <>
+                  {/* Session Overview Header */}
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-blue-50 text-[#1657D9] border border-blue-200">
+                          {selectedSessionDetails.subjectCode}
+                        </span>
+                        <h4 className="text-sm font-bold text-slate-900 mt-1">
+                          {selectedSessionDetails.subjectTitle}
+                        </h4>
+                        <p className="text-xs text-slate-500">
+                          {selectedSessionDetails.programmeName} • Semester {selectedSessionDetails.semesterNumber} • {selectedSessionDetails.divisionName}
+                        </p>
+                      </div>
+
+                      <div className="text-left sm:text-right space-y-1">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                            selectedSessionDetails.status === "FINALIZED"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-amber-50 text-amber-700 border-amber-200"
+                          }`}
+                        >
+                          {selectedSessionDetails.status}
+                        </span>
+                        <p className="text-[11px] text-slate-500 font-mono">
+                          {new Date(selectedSessionDetails.sessionDate).toLocaleDateString("en-IN", {
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
+                          })} • {selectedSessionDetails.startTime} - {selectedSessionDetails.endTime}
+                        </p>
+                      </div>
+                    </div>
+
+                    {selectedSessionDetails.topicCovered && (
+                      <div className="pt-2 border-t border-slate-200/80 text-xs">
+                        <span className="text-slate-400 font-semibold">Topic Covered: </span>
+                        <span className="text-slate-800">{selectedSessionDetails.topicCovered}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Summary Metric Strip */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <span className="text-[10px] uppercase font-bold text-slate-400">Total</span>
+                      <p className="text-base font-bold text-slate-800">{selectedSessionDetails.summary.total}</p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
+                      <span className="text-[10px] uppercase font-bold text-emerald-600">Present</span>
+                      <p className="text-base font-bold text-emerald-700">{selectedSessionDetails.summary.present}</p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200">
+                      <span className="text-[10px] uppercase font-bold text-rose-600">Absent</span>
+                      <p className="text-base font-bold text-rose-700">{selectedSessionDetails.summary.absent}</p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200">
+                      <span className="text-[10px] uppercase font-bold text-amber-600">Late</span>
+                      <p className="text-base font-bold text-amber-700">{selectedSessionDetails.summary.late}</p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200">
+                      <span className="text-[10px] uppercase font-bold text-blue-600">Excused</span>
+                      <p className="text-base font-bold text-blue-700">{selectedSessionDetails.summary.excused}</p>
+                    </div>
+                  </div>
+
+                  {/* Roster Table */}
+                  <div className="rounded-xl border border-slate-200 overflow-hidden">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-500 font-semibold uppercase tracking-wider border-b border-slate-200">
+                        <tr>
+                          <th className="px-4 py-2.5">Roll No</th>
+                          <th className="px-4 py-2.5">PRN</th>
+                          <th className="px-4 py-2.5">Student Full Name</th>
+                          <th className="px-4 py-2.5">Status</th>
+                          <th className="px-4 py-2.5">Remarks / Audit</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {selectedSessionDetails.records.map((r) => {
+                          let statusBadge = "bg-slate-100 text-slate-700";
+                          if (r.status === "PRESENT") statusBadge = "bg-emerald-50 text-emerald-700 border border-emerald-200";
+                          if (r.status === "ABSENT") statusBadge = "bg-rose-50 text-rose-700 border border-rose-200";
+                          if (r.status === "LATE") statusBadge = "bg-amber-50 text-amber-700 border border-amber-200";
+                          if (r.status === "EXCUSED") statusBadge = "bg-blue-50 text-blue-700 border border-blue-200";
+
+                          return (
+                            <tr key={r.id} className="hover:bg-slate-50/50">
+                              <td className="px-4 py-2.5 font-mono font-bold text-slate-900">{r.rollNumber}</td>
+                              <td className="px-4 py-2.5 font-mono text-slate-600">{r.prn}</td>
+                              <td className="px-4 py-2.5 font-semibold text-slate-900">{r.fullName}</td>
+                              <td className="px-4 py-2.5">
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${statusBadge}`}>
+                                  {r.status}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2.5 text-slate-500">
+                                {r.remarks || "—"}
+                                {r.amendedAt && (
+                                  <span className="block text-[10px] text-amber-700 font-medium">
+                                    Amended on {new Date(r.amendedAt).toLocaleDateString()}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="text-[11px] text-slate-400 text-right">
+                    Recorded By: {selectedSessionDetails.recordedBy.fullName} ({selectedSessionDetails.recordedBy.email})
+                    {selectedSessionDetails.finalizedAt && (
+                      <span> • Finalized on {new Date(selectedSessionDetails.finalizedAt).toLocaleString()}</span>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50/80 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIsDetailsModalOpen(false)}
+                className="px-4 py-2 rounded-lg bg-[#1657D9] text-white hover:bg-blue-700 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+              >
+                Close Sheet
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Shared Recipient Notice Detail & Acknowledgement Modal */}
+      <RecipientNoticeDetailModal
+        key={activeDetailNotice?.id || "modal"}
+        isOpen={Boolean(activeDetailNotice)}
+        notice={activeDetailNotice}
+        onClose={handleCloseDetailModal}
+        currentUserRole="FACULTY_MEMBER"
+        onNoticeUpdated={handleNoticeUpdated}
+      />
     </div>
   );
 };
