@@ -107,6 +107,7 @@ async function run() {
 
   console.log('\n[1. Unauthenticated & Invalid Session Redirection to Login]');
   await testReq('Unauth accessing /modules/students', '/modules/students', null, 307, '/login');
+  await testReq('Unauth accessing /modules/notices', '/modules/notices', null, 307, '/login');
   await testReq('Unauth accessing /modules/settings', '/modules/settings', null, 307, '/login');
   await testReq('Unauth accessing /portal/student', '/portal/student', null, 307, '/login');
   await testReq('Unauth accessing /portal/faculty', '/portal/faculty', null, 307, '/login');
@@ -125,11 +126,11 @@ async function run() {
   await testReq('ACADEMIC_ADMIN accessing /portal/student (redirects to /modules/students)', '/portal/student', hodToken, 307, '/modules/students');
   await testReq('ACADEMIC_ADMIN accessing /portal/faculty (redirects to /modules/faculty)', '/portal/faculty', hodToken, 307, '/modules/faculty');
 
-  console.log('\n[4. Academic Administrator (HOD): Access to 12 Academic Modules + Settings Boundary]');
+  console.log('\n[4. Academic Administrator (HOD): Access to 13 Supported Modules]');
   for (const slug of hodModules) {
     await testReq(`ACADEMIC_ADMIN accessing /modules/${slug}`, `/modules/${slug}`, hodToken, 200);
   }
-  await testReq('ACADEMIC_ADMIN accessing system-only /modules/settings', '/modules/settings', hodToken, 403, null, '403');
+  await testReq('ACADEMIC_ADMIN accessing operational /modules/settings', '/modules/settings', hodToken, 200);
 
   console.log('\n[5. Faculty Member: Authorized Workspace & Pre-Stream Concealment]');
   await testReq('FACULTY_MEMBER accessing /portal/faculty', '/portal/faculty', facultyToken, 200);
@@ -138,6 +139,7 @@ async function run() {
   await testReq('FACULTY_MEMBER accessing administrative /modules/academics', '/modules/academics', facultyToken, 404, null, '404');
   await testReq('FACULTY_MEMBER accessing administrative /modules/students', '/modules/students', facultyToken, 404, null, '404');
   await testReq('FACULTY_MEMBER accessing administrative /modules/finance', '/modules/finance', facultyToken, 404, null, '404');
+  await testReq('FACULTY_MEMBER accessing administrative /modules/notices', '/modules/notices', facultyToken, 404, null, '404');
   await testReq('FACULTY_MEMBER accessing nested /modules/students/cohort', '/modules/students/cohort', facultyToken, 404, null, '404');
 
   console.log('\n[6. Student Viewer: Authorized Workspace & Pre-Stream Concealment]');
@@ -147,6 +149,7 @@ async function run() {
   await testReq('STUDENT_VIEWER accessing administrative /modules/students', '/modules/students', studentToken, 404, null, '404');
   await testReq('STUDENT_VIEWER accessing administrative /modules/finance', '/modules/finance', studentToken, 404, null, '404');
   await testReq('STUDENT_VIEWER accessing administrative /modules/academics', '/modules/academics', studentToken, 404, null, '404');
+  await testReq('STUDENT_VIEWER accessing administrative /modules/notices', '/modules/notices', studentToken, 404, null, '404');
   await testReq('STUDENT_VIEWER accessing nested /modules/finance/invoices', '/modules/finance/invoices', studentToken, 404, null, '404');
 
   console.log('\n[7. Excluded Modules (library, hostel, transport): Actual HTTP 404]');

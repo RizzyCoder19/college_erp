@@ -6,6 +6,8 @@ import { NotificationPopover } from "@/components/common/NotificationPopover";
 import { ProfileModal } from "@/components/common/ProfileModal";
 import { GlobalSearchModal } from "@/components/common/GlobalSearchModal";
 import { getCurrentUserAction } from "@/lib/actions/auth";
+import { getRecipientNoticesAction } from "@/lib/actions/notices";
+import { NoticeDTO } from "@/lib/dal/noticesRepository";
 
 interface TopBarProps {
   onToggleMobileSidebar: () => void;
@@ -22,6 +24,19 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<{ fullName: string; role: string; designation?: string | null } | null>(null);
+  const [notices, setNotices] = useState<NoticeDTO[]>([]);
+
+  const fetchNotices = React.useCallback(() => {
+    getRecipientNoticesAction()
+      .then((res) => {
+        if (res.success && res.data) {
+          setNotices(res.data);
+        }
+      })
+      .catch(() => {
+        // Non-critical background fetch gracefully silenced
+      });
+  }, []);
 
   useEffect(() => {
     getCurrentUserAction().then((res) => {
@@ -29,7 +44,16 @@ export const TopBar: React.FC<TopBarProps> = ({
         setCurrentUser(res.data);
       }
     });
-  }, []);
+    fetchNotices();
+
+    const handleNoticeStateChange = () => {
+      fetchNotices();
+    };
+    window.addEventListener("campusos:notice-state-changed", handleNoticeStateChange);
+    return () => {
+      window.removeEventListener("campusos:notice-state-changed", handleNoticeStateChange);
+    };
+  }, [fetchNotices]);
 
   useEffect(() => {
 
@@ -191,18 +215,28 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               onClick={() => setIsNotifOpen(!isNotifOpen)}
               className="relative p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
-              aria-label="Notifications"
+              aria-label={`Notifications (${notices.filter((n) => !n.isRead).length} unread)`}
             >
               <Icon name="bell" className="h-5 w-5" />
-              <span className="absolute top-1.5 right-1.5 flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#D92534] opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#D92534]"></span>
-              </span>
+              {notices.filter((n) => !n.isRead).length > 0 ? (
+                <span className="absolute -top-1 -right-1 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-[#D92534] rounded-full border border-white shadow-xs">
+                  {notices.filter((n) => !n.isRead).length > 99
+                    ? "99+"
+                    : notices.filter((n) => !n.isRead).length}
+                </span>
+              ) : notices.filter((n) => n.requiresAcknowledgement && !n.isAcknowledged).length > 0 ? (
+                <span className="absolute top-1.5 right-1.5 flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-500 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+                </span>
+              ) : null}
             </button>
 
             <NotificationPopover
               isOpen={isNotifOpen}
               onClose={() => setIsNotifOpen(false)}
+              notices={notices}
+              userRole={currentUser?.role}
             />
           </div>
 

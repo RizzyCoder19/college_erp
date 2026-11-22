@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useTransition } from "react";
+import { getCurrentUserAction } from "@/lib/actions/auth";
 import {
   getSystemHealthAndBackupsAction,
   getSystemAuditLogsAction,
@@ -83,6 +84,7 @@ function SvgIcon({ name, className = "w-4 h-4" }: { name: string; className?: st
 }
 
 export default function SettingsView() {
+  const [userRole, setUserRole] = useState<string>("SYSTEM_ADMIN");
   const [activeTab, setActiveTab] = useState<SettingsTab>("HEALTH");
   const [isPending, startTransition] = useTransition();
 
@@ -92,6 +94,17 @@ export default function SettingsView() {
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    getCurrentUserAction().then((res) => {
+      if (res.success && res.data) {
+        setUserRole(res.data.role);
+        if (res.data.role === "ACADEMIC_ADMIN") {
+          setActiveTab("ACADEMIC_YEARS");
+        }
+      }
+    });
+  }, []);
 
   const fetchTabData = React.useCallback(() => {
     setErrorMessage(null);
@@ -164,28 +177,32 @@ export default function SettingsView() {
       {/* Navigation Tabs */}
       <div className="bg-white rounded-xl border border-slate-200 p-1.5 shadow-xs">
         <div className="flex flex-wrap gap-1">
-          <button
-            onClick={() => setActiveTab("HEALTH")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
-              activeTab === "HEALTH"
-                ? "bg-[#071322] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
-          >
-            <SvgIcon name="server" className="w-3.5 h-3.5" />
-            System Health & Telemetry
-          </button>
-          <button
-            onClick={() => setActiveTab("AUDIT_LOGS")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
-              activeTab === "AUDIT_LOGS"
-                ? "bg-[#071322] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
-          >
-            <SvgIcon name="activity" className="w-3.5 h-3.5" />
-            Audit Log Journal
-          </button>
+          {userRole === "SYSTEM_ADMIN" && (
+            <>
+              <button
+                onClick={() => setActiveTab("HEALTH")}
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+                  activeTab === "HEALTH"
+                    ? "bg-[#071322] text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                }`}
+              >
+                <SvgIcon name="server" className="w-3.5 h-3.5" />
+                System Health & Telemetry
+              </button>
+              <button
+                onClick={() => setActiveTab("AUDIT_LOGS")}
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+                  activeTab === "AUDIT_LOGS"
+                    ? "bg-[#071322] text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                }`}
+              >
+                <SvgIcon name="activity" className="w-3.5 h-3.5" />
+                Audit Log Journal
+              </button>
+            </>
+          )}
           <button
             onClick={() => setActiveTab("ACADEMIC_YEARS")}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
@@ -197,19 +214,33 @@ export default function SettingsView() {
             <SvgIcon name="calendar" className="w-3.5 h-3.5" />
             Academic Calendar Matrix
           </button>
-          <button
-            onClick={() => setActiveTab("USERS")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
-              activeTab === "USERS"
-                ? "bg-[#071322] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
-          >
-            <SvgIcon name="users" className="w-3.5 h-3.5" />
-            User Roles & Identity
-          </button>
+          {userRole === "SYSTEM_ADMIN" && (
+            <button
+              onClick={() => setActiveTab("USERS")}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+                activeTab === "USERS"
+                  ? "bg-[#071322] text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+              }`}
+            >
+              <SvgIcon name="users" className="w-3.5 h-3.5" />
+              User Roles & Identity
+            </button>
+          )}
         </div>
       </div>
+
+      {/* HOD Operational Scope Banner */}
+      {userRole === "ACADEMIC_ADMIN" && (
+        <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <SvgIcon name="shield-check" className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>
+              <strong>Operational Academic Settings Console:</strong> Head of Department holds operational authority over the Academic Calendar and Term Matrix. System health telemetry, system-wide audit records, and user management are strictly reserved for Principal-level System Administration.
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Error feedback banner */}
       {errorMessage && (

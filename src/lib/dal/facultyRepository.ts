@@ -305,13 +305,23 @@ export class FacultyRepository {
   }
 
   /**
-   * Removes a teaching assignment by ID.
+   * Removes a teaching assignment by ID with relational dependency safeguards.
    */
   static async removeTeachingAssignment(id: string): Promise<Result<boolean>> {
     try {
-      const existing = await prisma.teachingAssignment.findUnique({ where: { id } });
+      const existing = await prisma.teachingAssignment.findUnique({
+        where: { id },
+        include: { TimetableEntry: true },
+      });
       if (!existing) {
         return { success: false, error: "Teaching assignment not found.", code: "NOT_FOUND" };
+      }
+      if (existing.TimetableEntry && existing.TimetableEntry.length > 0) {
+        return {
+          success: false,
+          error: "Cannot remove teaching assignment: active timetable allocations depend on this assignment.",
+          code: "ASSIGNMENT_HAS_TIMETABLE_DEPENDENCY",
+        };
       }
       await prisma.teachingAssignment.delete({ where: { id } });
       return { success: true, data: true };
@@ -443,6 +453,19 @@ export class FacultyRepository {
       }
 
       const targetId = staff.id;
+
+      // Historical retention safeguard: prevent deleting staff with academic records
+      const [assignmentCount, attendanceCount] = await Promise.all([
+        prisma.teachingAssignment.count({ where: { staffId: targetId } }),
+        prisma.attendanceSession.count({ where: { facultyId: targetId } }),
+      ]);
+      if (assignmentCount > 0 || attendanceCount > 0) {
+        return {
+          success: false,
+          error: `Cannot delete staff member: historical academic records exist (${assignmentCount} teaching assignment(s), ${attendanceCount} attendance session(s)).`,
+          code: "STAFF_HAS_HISTORICAL_RECORDS",
+        };
+      }
 
       await prisma.$transaction(async (tx) => {
         await tx.teachingAssignment.deleteMany({ where: { staffId: targetId } });

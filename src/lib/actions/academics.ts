@@ -53,7 +53,7 @@ export async function createDivisionAction(semesterId: string, name: string, max
 }
 
 export async function deleteDivisionAction(divisionId: string) {
-  const guard = await requirePermission("MANAGE_ACADEMICS");
+  const guard = await requirePermission("DELETE_ACADEMICS");
   if (!guard.success) return guard as Result<never>;
   return AcademicRepository.deleteDivision(divisionId);
 }

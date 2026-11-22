@@ -1748,6 +1748,20 @@ export class StudentRepository {
 
       const targetId = student.id;
 
+      // Historical retention safeguard: prevent deleting students with academic or financial records
+      const [invoiceCount, attendanceCount, examCount] = await Promise.all([
+        prisma.studentFeeInvoice.count({ where: { studentId: targetId } }),
+        prisma.attendanceRecord.count({ where: { studentId: targetId } }),
+        prisma.studentAssessmentEntry.count({ where: { studentId: targetId } }),
+      ]);
+      if (invoiceCount > 0 || attendanceCount > 0 || examCount > 0) {
+        return {
+          success: false,
+          error: `Cannot delete student: historical institutional records exist (${invoiceCount} fee invoice(s), ${attendanceCount} attendance record(s), ${examCount} exam entry(ies)).`,
+          code: "STUDENT_HAS_HISTORICAL_RECORDS",
+        };
+      }
+
       await prisma.$transaction(async (tx) => {
         await tx.enrolment.deleteMany({ where: { studentId: targetId } });
         await tx.student.delete({ where: { id: targetId } });

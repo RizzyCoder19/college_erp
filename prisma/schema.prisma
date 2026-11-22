@@ -51,6 +51,7 @@ model Department {
   hodStaffId String?     @unique
   programmes Programme[]
   staff      Staff[]
+  notices    InstitutionalNotice[]
   createdAt  DateTime    @default(now())
   updatedAt  DateTime    @updatedAt
 }
@@ -68,6 +69,7 @@ model Programme {
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   FeeStructure  FeeStructure[]
+  notices       InstitutionalNotice[]
 
   @@index([departmentId])
 }
@@ -181,6 +183,7 @@ model Staff {
   employmentType      String?
   teachingAssignments TeachingAssignment[]
   userAccount         UserAccount?
+  authoredNotices     InstitutionalNotice[] @relation("NoticeStaffAuthor")
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
   AttendanceSession   AttendanceSession[]
@@ -267,6 +270,11 @@ model UserAccount {
   collectedReceipts          FeeReceipt[]              @relation("ReceiptCollectedBy")
   uploadedDocuments          StudentDocument[]         @relation("DocumentUploadedBy")
   verifiedDocuments          StudentDocumentVerification[] @relation("DocumentVerifiedBy")
+  authoredNotices            InstitutionalNotice[]     @relation("NoticeAuthor")
+  publishedNotices           InstitutionalNotice[]     @relation("NoticePublisher")
+  archivedNotices            InstitutionalNotice[]     @relation("NoticeArchiver")
+  noticeAcknowledgements     NoticeAcknowledgement[]   @relation("NoticeRecipientAcks")
+  noticeReadReceipts         NoticeReadReceipt[]       @relation("NoticeRecipientReads")
   createdAt                  DateTime                  @default(now())
   updatedAt                  DateTime                  @updatedAt
 
@@ -657,4 +665,100 @@ model StudentDocumentVerification {
 
   @@index([documentId])
   @@index([reviewerUserId])
+}
+
+// ============================================================================
+// WORKSTREAM 3: INSTITUTIONAL NOTICES, BROADCASTS & CIRCULARS
+// ============================================================================
+
+model NoticeSequence {
+  academicYearCode String   @id
+  lastSequence     Int      @default(0)
+  updatedAt        DateTime @updatedAt
+}
+
+model InstitutionalNotice {
+  id                      String                  @id @default(uuid())
+  noticeNumber            String?                 @unique // Allocated strictly upon publication (e.g. RPIHM/CIR/2026-27/001)
+  academicYearCode        String                  // e.g. "2026-27"
+  title                   String
+  content                 String
+  category                String                  @default("ADMINISTRATIVE") // ACADEMIC, ADMINISTRATIVE, EXAMINATION, FACILITY, EVENT
+  priority                String                  @default("NORMAL") // NORMAL, HIGH, URGENT
+  targetAudience          String                  @default("CAMPUS_WIDE") // CAMPUS_WIDE, STUDENTS_ONLY, FACULTY_ONLY, DEPARTMENT_SCOPED, PROGRAMME_SCOPED
+  departmentId            String?
+  department              Department?             @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  programmeId             String?
+  programme               Programme?              @relation(fields: [programmeId], references: [id], onDelete: Restrict)
+
+  // Versioning & Chain Integrity
+  version                 Int                     @default(1)
+  isLatest                Boolean                 @default(true)
+  rootNoticeId            String?
+  rootNotice              InstitutionalNotice?    @relation("NoticeRootHierarchy", fields: [rootNoticeId], references: [id], onDelete: Restrict)
+  revisions               InstitutionalNotice[]   @relation("NoticeRootHierarchy")
+  predecessorId           String?                 @unique
+  predecessor             InstitutionalNotice?    @relation("NoticeLinearChain", fields: [predecessorId], references: [id], onDelete: Restrict)
+  successor               InstitutionalNotice?    @relation("NoticeLinearChain")
+  revisionReason          String?
+
+  // Lifecycle & Attribution
+  status                  String                  @default("DRAFT") // DRAFT, PUBLISHED, SUPERSEDED, ARCHIVED
+  authorUserId            String
+  authorUser              UserAccount             @relation("NoticeAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
+  authorStaffId           String?
+  authorStaff             Staff?                  @relation("NoticeStaffAuthor", fields: [authorStaffId], references: [id], onDelete: SetNull)
+  authorNameSnapshot      String                  // Frozen at publication time
+  authorTitleSnapshot     String?                 // Frozen at publication time (null if unlinked; never invented)
+  publishedAt             DateTime?
+  publishedById           String?
+  publishedBy             UserAccount?            @relation("NoticePublisher", fields: [publishedById], references: [id], onDelete: Restrict)
+  publisherNameSnapshot   String?
+  publisherTitleSnapshot  String?
+  archivedAt              DateTime?
+  archivedById            String?
+  archivedBy              UserAccount?            @relation("NoticeArchiver", fields: [archivedById], references: [id], onDelete: Restrict)
+  archivalReason          String?
+  expiresAt               DateTime?
+  requiresAcknowledgement Boolean                 @default(false)
+
+  createdAt               DateTime                @default(now())
+  updatedAt               DateTime                @updatedAt
+
+  acknowledgements        NoticeAcknowledgement[]
+  readReceipts            NoticeReadReceipt[]
+
+  @@index([status, isLatest, targetAudience])
+  @@index([rootNoticeId])
+  @@index([departmentId])
+  @@index([programmeId])
+  @@index([expiresAt])
+}
+
+model NoticeAcknowledgement {
+  id                  String              @id @default(uuid())
+  noticeId            String
+  notice              InstitutionalNotice @relation(fields: [noticeId], references: [id], onDelete: Restrict)
+  userId              String
+  user                UserAccount         @relation("NoticeRecipientAcks", fields: [userId], references: [id], onDelete: Restrict)
+  acknowledgedVersion Int
+  acknowledgedAt      DateTime            @default(now())
+
+  @@unique([noticeId, userId])
+  @@index([userId])
+  @@index([noticeId])
+}
+
+model NoticeReadReceipt {
+  id                  String              @id @default(uuid())
+  noticeId            String
+  notice              InstitutionalNotice @relation(fields: [noticeId], references: [id], onDelete: Restrict)
+  userId              String
+  user                UserAccount         @relation("NoticeRecipientReads", fields: [userId], references: [id], onDelete: Restrict)
+  readVersion         Int                 @default(1)
+  readAt              DateTime            @default(now())
+
+  @@unique([noticeId, userId])
+  @@index([userId])
+  @@index([noticeId])
 }

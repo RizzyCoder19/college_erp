@@ -13,6 +13,7 @@ import { ExaminationsView } from "@/components/modules/examinations/Examinations
 import { FinanceView } from "@/components/modules/finance/FinanceView";
 import ReportsView from "@/components/modules/reports/ReportsView";
 import SettingsView from "@/components/modules/settings/SettingsView";
+import { NoticesView } from "@/components/modules/notices/NoticesView";
 
 interface ModulePlaceholderProps {
   module: ModuleData;
@@ -53,6 +54,10 @@ export const ModulePlaceholder: React.FC<ModulePlaceholderProps> = ({ module }) 
 
   if (module.slug === "settings") {
     return <SettingsView />;
+  }
+
+  if (module.slug === "notices") {
+    return <NoticesView />;
   }
 
   return (

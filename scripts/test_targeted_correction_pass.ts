@@ -89,8 +89,8 @@ async function runModuleRegistryAndAccessMatrixTests() {
   for (const slug of academicAdminAllowedModules) {
     assert(hasModuleAccess("ACADEMIC_ADMIN", slug), `ACADEMIC_ADMIN (HOD) holds authorized access to '${slug}'`);
   }
-  // System-level settings remains strictly protected to SYSTEM_ADMIN via ADMIN_ALL
-  assert(!hasModuleAccess("ACADEMIC_ADMIN", "settings"), "ACADEMIC_ADMIN is strictly denied access to system-only 'settings'");
+  // Operational settings accessible to ACADEMIC_ADMIN via MANAGE_OPERATIONAL_SETTINGS
+  assert(hasModuleAccess("ACADEMIC_ADMIN", "settings"), "ACADEMIC_ADMIN holds authorized access to operational 'settings'");
 
   // 1.5 Portal roles (STUDENT_VIEWER, FACULTY_MEMBER): strictly denied from all 13 administrative modules
   for (const slug of SUPPORTED_MODULE_SLUGS) {

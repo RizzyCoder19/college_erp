@@ -13,6 +13,8 @@ export type Permission =
   | "WRITE_FACULTY"
   | "DELETE_FACULTY"
   | "MANAGE_ACADEMICS"
+  | "DELETE_ACADEMICS"
+  | "MANAGE_OPERATIONAL_SETTINGS"
   | "ADMIN_ALL"
   | "RECORD_ATTENDANCE"
   | "EDIT_FINALIZED_ATTENDANCE"
@@ -38,6 +40,8 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "WRITE_FACULTY",
     "DELETE_FACULTY",
     "MANAGE_ACADEMICS",
+    "DELETE_ACADEMICS",
+    "MANAGE_OPERATIONAL_SETTINGS",
     "RECORD_ATTENDANCE",
     "EDIT_FINALIZED_ATTENDANCE",
     "VIEW_ATTENDANCE",
@@ -58,6 +62,7 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "READ_FACULTY",
     "WRITE_FACULTY",
     "MANAGE_ACADEMICS",
+    "MANAGE_OPERATIONAL_SETTINGS",
     "RECORD_ATTENDANCE",
     "EDIT_FINALIZED_ATTENDANCE",
     "VIEW_ATTENDANCE",
@@ -115,7 +120,7 @@ export const MODULE_REQUIRED_PERMISSIONS: Record<string, Permission[]> = {
   finance: ["VIEW_FEES", "MANAGE_FEES", "COLLECT_FEES"],
   fees: ["VIEW_FEES", "MANAGE_FEES", "COLLECT_FEES"],
   reports: ["ADMIN_ALL", "MANAGE_ACADEMICS"],
-  settings: ["ADMIN_ALL"],
+  settings: ["ADMIN_ALL", "MANAGE_OPERATIONAL_SETTINGS"],
   placements: ["READ_STUDENTS"],
   facilities: ["READ_FACULTY", "MANAGE_ACADEMICS"],
   calendar: ["READ_STUDENTS", "READ_FACULTY", "MANAGE_ACADEMICS"],
@@ -159,8 +164,8 @@ export function isSupportedModule(moduleSlug: string): moduleSlug is SupportedMo
  * - Excluded modules (library, hostel, transport) are denied to ALL roles, including SYSTEM_ADMIN.
  * - Unknown module slugs are denied to ALL roles, including SYSTEM_ADMIN.
  * - System Administrator holds full access to all 13 supported administrative modules.
- * - Academic Admin (HOD) holds full access to all 12 academic/institutional administrative modules;
- *   system-level settings remains strictly protected to SYSTEM_ADMIN via ADMIN_ALL permission.
+ * - Academic Admin (HOD) holds full access to academic/institutional administrative modules
+ *   and operational settings (academic calendar matrix); security-critical settings remain strictly protected.
  * - Portal roles (STUDENT_VIEWER, FACULTY_MEMBER) are concealed away from administrative modules.
  */
 export function hasModuleAccess(role: string, moduleSlug: string): boolean {

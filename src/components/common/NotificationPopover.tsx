@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { NoticeDTO } from "@/lib/dal/noticesRepository";
+
 export interface CampusNotification {
   id: string;
   title: string;
@@ -15,18 +17,22 @@ export interface CampusNotification {
 interface NotificationPopoverProps {
   isOpen: boolean;
   onClose: () => void;
-  initialNotices?: CampusNotification[];
+  notices?: NoticeDTO[];
+  userRole?: string;
 }
 
 export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
   isOpen,
   onClose,
-  initialNotices = [],
+  notices = [],
+  userRole = "STUDENT_VIEWER",
 }) => {
-  const [notices, setNotices] = useState<CampusNotification[]>(initialNotices);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const unreadCount = notices.filter((n) => !n.read).length;
+  const unreadCount = notices.filter((n) => !n.isRead).length;
+  const pendingAckCount = notices.filter(
+    (n) => n.requiresAcknowledgement && !n.isAcknowledged
+  ).length;
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -45,17 +51,22 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
     };
   }, [isOpen, onClose]);
 
-  const markAllRead = () => {
-    setNotices((prev) => prev.map((n) => ({ ...n, read: true })));
-  };
-
-  const toggleNotice = (id: string) => {
-    setNotices((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read: !n.read } : n))
-    );
-  };
-
   if (!isOpen) return null;
+
+  // Determine role-aware destination URL to avoid 404 for student/faculty
+  const getDestinationUrl = (noticeId?: string): string => {
+    const noticeQuery = noticeId ? `&noticeId=${encodeURIComponent(noticeId)}` : "";
+    if (userRole === "STUDENT_VIEWER") {
+      return `/portal/student?tab=notices${noticeQuery}`;
+    }
+    if (userRole === "FACULTY_MEMBER") {
+      return `/portal/faculty?tab=notices${noticeQuery}`;
+    }
+    // Administrative roles (SYSTEM_ADMIN, ACADEMIC_ADMIN)
+    return noticeId
+      ? `/modules/notices?noticeId=${encodeURIComponent(noticeId)}`
+      : `/modules/notices`;
+  };
 
   return (
     <div
@@ -77,9 +88,9 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
 
       <div className="relative z-10">
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/90 backdrop-blur-xs">
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-2 flex-wrap gap-y-1">
             <span className="font-bold text-sm text-slate-900">
-              Campus Broadcasts
+              Campus Circulars
             </span>
             {unreadCount > 0 ? (
               <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-red-100 text-[#D92534] border border-red-200">
@@ -90,15 +101,12 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
                 All caught up
               </span>
             )}
+            {pendingAckCount > 0 && (
+              <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                {pendingAckCount} ack required
+              </span>
+            )}
           </div>
-          {unreadCount > 0 && (
-            <button
-              onClick={markAllRead}
-              className="text-xs text-[#1657D9] hover:underline font-semibold cursor-pointer"
-            >
-              Mark all read
-            </button>
-          )}
         </div>
 
         {notices.length === 0 ? (
@@ -108,53 +116,67 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
               </svg>
             </div>
-            <div className="font-semibold text-slate-700 text-xs">No Unread Broadcasts</div>
+            <div className="font-semibold text-slate-700 text-xs">No Active Broadcasts</div>
             <p className="text-[11px] text-slate-500 max-w-[240px] mx-auto leading-relaxed">
-              Official university notices, exam announcements, and administrative circulars will appear here when issued.
+              Official notices, exam schedules, and administrative circulars will appear here when issued.
             </p>
           </div>
         ) : (
           <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-            {notices.map((n) => (
-              <div
-                key={n.id}
-                onClick={() => toggleNotice(n.id)}
-                className={`p-3.5 transition-colors cursor-pointer hover:bg-slate-50 ${
-                  !n.read ? "bg-blue-50/30" : ""
-                }`}
-              >
-                <div className="flex items-center justify-between text-[11px] mb-1">
-                  <span
-                    className={`font-semibold px-2 py-0.5 rounded text-[10px] ${
-                      n.priority === "Urgent"
-                        ? "bg-red-100 text-[#D92534]"
-                        : n.priority === "High"
-                        ? "bg-amber-100 text-amber-800"
-                        : "bg-slate-100 text-slate-600"
-                    }`}
-                  >
-                    {n.priority}
-                  </span>
-                  <span className="text-slate-400">{n.date}</span>
-                </div>
-                <h4
-                  className={`text-xs font-bold leading-snug mt-1 ${
-                    !n.read ? "text-slate-900" : "text-slate-600"
+            {notices.slice(0, 10).map((n) => {
+              const formattedDate = n.publishedAt
+                ? new Date(n.publishedAt).toLocaleDateString()
+                : "Active";
+
+              return (
+                <Link
+                  key={n.id}
+                  href={getDestinationUrl(n.id)}
+                  onClick={onClose}
+                  className={`block p-3.5 transition-colors cursor-pointer hover:bg-slate-50 ${
+                    !n.isRead ? "bg-blue-50/40" : ""
                   }`}
                 >
-                  {n.title}
-                </h4>
-                <p className="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                  {n.excerpt}
-                </p>
-              </div>
-            ))}
+                  <div className="flex items-center justify-between text-[11px] mb-1">
+                    <div className="flex items-center space-x-1.5">
+                      <span
+                        className={`font-semibold px-2 py-0.5 rounded text-[10px] ${
+                          n.priority === "URGENT"
+                            ? "bg-red-100 text-[#D92534]"
+                            : n.priority === "HIGH"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        {n.priority}
+                      </span>
+                      {n.requiresAcknowledgement && !n.isAcknowledged && (
+                        <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                          Ack Required
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-slate-400 font-mono text-[10px]">{formattedDate}</span>
+                  </div>
+                  <h4
+                    className={`text-xs font-bold leading-snug mt-1 ${
+                      !n.isRead ? "text-slate-900" : "text-slate-600"
+                    }`}
+                  >
+                    {n.title}
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-relaxed">
+                    {n.content}
+                  </p>
+                </Link>
+              );
+            })}
           </div>
         )}
 
         <div className="p-3 bg-slate-50 text-center border-t border-slate-100">
           <Link
-            href="/modules/notices"
+            href={getDestinationUrl()}
             onClick={onClose}
             className="text-xs font-semibold text-[#1657D9] hover:underline"
           >

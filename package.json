@@ -11,12 +11,15 @@
     "test:faculty-workstream-1": "node scripts/run_isolated_regression_suite.mjs test_m2a4_s3_workstream_1",
     "test:faculty-workstream-2": "node scripts/run_isolated_regression_suite.mjs test_m2a4_s3_workstream_2",
     "test:student-portal-boundaries": "node scripts/run_isolated_regression_suite.mjs test_student_portal_boundaries",
-    "test:targeted-correction": "node scripts/run_isolated_regression_suite.mjs test_targeted_correction_pass"
+    "test:targeted-correction": "node scripts/run_isolated_regression_suite.mjs test_targeted_correction_pass",
+    "test:faculty-attendance": "node scripts/run_isolated_regression_suite.mjs test_faculty_attendance_workflow",
+    "test:timetable": "node scripts/run_isolated_regression_suite.mjs test_timetable_workflow",
+    "test:timetable-workflow": "node scripts/run_isolated_regression_suite.mjs test_timetable_workflow"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
     "@supabase/supabase-js": "^2.118.0",
-    "next": "16.4.2",
+    "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
@@ -26,7 +29,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.2",
+    "eslint-config-next": "16.4.6",
     "prisma": "^5.22.0",
     "tailwindcss": "^4",
     "tsx": "4.23.15",

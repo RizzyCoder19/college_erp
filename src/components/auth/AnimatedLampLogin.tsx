@@ -46,10 +46,10 @@ export function AnimatedLampLogin() {
 
   const [isShaking, setIsShaking] = useState(false);
 
-  // Lamp state (Initially unlit as authored in original source)
-  const [isOn, setIsOn] = useState(false);
-  const [themeIndex, setThemeIndex] = useState(-1); // -1 = OFF
-  const [mobilePhase, setMobilePhase] = useState<"unlit" | "revealing" | "form-only">("unlit");
+  // Lamp state (Turned on by default with warm theme for instant visibility & rendering)
+  const [isOn, setIsOn] = useState(true);
+  const [themeIndex, setThemeIndex] = useState(0); // 0 = Warm Gold
+  const [mobilePhase, setMobilePhase] = useState<"unlit" | "revealing" | "form-only">("form-only");
 
   // Post-login cinematic welcome transition user state
   const [welcomeUser, setWelcomeUser] = useState<AuthenticatedUser | null>(null);
@@ -261,18 +261,18 @@ export function AnimatedLampLogin() {
     });
   }, [playSound]);
 
-  // Generate fireflies when turned on
+  // Generate lightweight ambient fireflies when turned on
   useEffect(() => {
     if (isOn) {
       const items: FireflyData[] = [];
-      for (let i = 0; i < 30; i++) {
-        const size = Math.random() * 4 + 3;
+      for (let i = 0; i < 6; i++) {
+        const size = Math.random() * 3 + 2;
         items.push({
           id: i,
           width: size,
           height: size,
-          duration: `${Math.random() * 25 + 25}s`,
-          delay: `-${Math.random() * 20}s`,
+          duration: `${Math.random() * 15 + 20}s`,
+          delay: `-${Math.random() * 10}s`,
           x1: `${Math.random() * 100}vw`,
           y1: `${Math.random() * 100}vh`,
           x2: `${Math.random() * 100}vw`,
@@ -328,30 +328,49 @@ export function AnimatedLampLogin() {
     startSpringPhysics(curXRef.current, curYRef.current);
   }, [triggerPullAction, startSpringPhysics]);
 
-  // 3D Parallax & Mouse Spotlight Tracking
+  // 3D Parallax & Mouse Spotlight Tracking (rAF throttled to prevent layout thrashing)
   useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
-      const { innerWidth, innerHeight } = window;
-      const normX = (e.clientX / innerWidth - 0.5) * 2;
+    let animFrameId: number | null = null;
+    let cachedRect: DOMRect | null = null;
 
-      if (lampHeadRef.current && lightBeamRef.current) {
-        const rotateZ = normX * 4.5;
-        const skewX = normX * 2;
-        lampHeadRef.current.style.transform = `rotate(${rotateZ}deg) skewX(${skewX}deg)`;
-        lightBeamRef.current.style.transform = `rotate(${rotateZ * 0.7}deg) translateX(${normX * 12}px)`;
-      }
-
+    const updateRect = () => {
       if (loginCardRef.current) {
-        const rect = loginCardRef.current.getBoundingClientRect();
-        const cardX = ((e.clientX - rect.left) / rect.width) * 100;
-        const cardY = ((e.clientY - rect.top) / rect.height) * 100;
-        loginCardRef.current.style.setProperty("--mouse-x", `${cardX}%`);
-        loginCardRef.current.style.setProperty("--mouse-y", `${cardY}%`);
+        cachedRect = loginCardRef.current.getBoundingClientRect();
       }
     };
+    updateRect();
+    window.addEventListener("resize", updateRect);
 
-    window.addEventListener("mousemove", handleMouseMove);
-    return () => window.removeEventListener("mousemove", handleMouseMove);
+    const handleMouseMove = (e: MouseEvent) => {
+      if (animFrameId) return;
+
+      animFrameId = requestAnimationFrame(() => {
+        animFrameId = null;
+        const { innerWidth } = window;
+        const normX = (e.clientX / innerWidth - 0.5) * 2;
+
+        if (lampHeadRef.current && lightBeamRef.current) {
+          const rotateZ = normX * 4.5;
+          const skewX = normX * 2;
+          lampHeadRef.current.style.transform = `rotate(${rotateZ}deg) skewX(${skewX}deg)`;
+          lightBeamRef.current.style.transform = `rotate(${rotateZ * 0.7}deg) translateX(${normX * 12}px)`;
+        }
+
+        if (loginCardRef.current && cachedRect && cachedRect.width > 0) {
+          const cardX = ((e.clientX - cachedRect.left) / cachedRect.width) * 100;
+          const cardY = ((e.clientY - cachedRect.top) / cachedRect.height) * 100;
+          loginCardRef.current.style.setProperty("--mouse-x", `${cardX}%`);
+          loginCardRef.current.style.setProperty("--mouse-y", `${cardY}%`);
+        }
+      });
+    };
+
+    window.addEventListener("mousemove", handleMouseMove, { passive: true });
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("resize", updateRect);
+      if (animFrameId) cancelAnimationFrame(animFrameId);
+    };
   }, []);
 
   // Calculate password strength
