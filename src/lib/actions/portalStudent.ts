@@ -675,6 +675,12 @@ export async function getStudentSelfTimetable(): Promise<Result<StudentSelfTimet
 }
 
 /**
+ * Stage 4C Canonical Action Alias: getStudentTimetableAction
+ * Retrieves the authenticated student's weekly timetable strictly scoped to active enrolment.
+ */
+export const getStudentTimetableAction = getStudentSelfTimetable;
+
+/**
  * Retrieves the authenticated student's raw attendance metrics and chronological ledger.
  * Exclusively provides raw counts (Held, Present, Late, Absent, Excused) and session records.
  * Zero percentage or eligibility badges calculated for student presentation.

@@ -18,6 +18,10 @@ import {
   getStudentSelfFeeLedger,
   getStudentSelfReceipt,
 } from "@/lib/actions/portalStudent";
+import { NoticeDTO } from "@/lib/dal/noticesRepository";
+import { getRecipientNoticesAction } from "@/lib/actions/notices";
+import { RecipientNoticeDetailModal } from "@/components/modules/portal/RecipientNoticeDetailModal";
+import { StudentTodayScheduleWidget } from "@/components/modules/portal/StudentTodayScheduleWidget";
 
 interface StudentPortalViewProps {
   initialProfile: StudentSelfProfileData;
@@ -30,7 +34,8 @@ type TabType =
   | "attendance"
   | "examinations"
   | "fees"
-  | "documents";
+  | "documents"
+  | "notices";
 
 interface ReceiptModalData {
   id: string;
@@ -85,7 +90,43 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
   const [isLoadingReceipt, setIsLoadingReceipt] = useState<boolean>(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
 
+  // Institutional Notices & Broadcasts State
+  const [notices, setNotices] = useState<NoticeDTO[] | null>(null);
+  const [isLoadingNotices, setIsLoadingNotices] = useState<boolean>(false);
+  const [noticesError, setNoticesError] = useState<string | null>(null);
+  const [selectedNoticeForDetail, setSelectedNoticeForDetail] = useState<NoticeDTO | null>(null);
+  const [noticeSearchQuery, setNoticeSearchQuery] = useState("");
+  const [noticeCategoryFilter, setNoticeCategoryFilter] = useState("ALL");
+  const [noticePriorityFilter, setNoticePriorityFilter] = useState("ALL");
+  const [noticeStatusFilter, setNoticeStatusFilter] = useState<"ALL" | "UNREAD" | "ACTION_REQUIRED">("ALL");
+
   const [, startTransition] = useTransition();
+
+  const fetchNotices = React.useCallback(async () => {
+    setIsLoadingNotices(true);
+    setNoticesError(null);
+    try {
+      const res = await getRecipientNoticesAction();
+      if (res.success && res.data) {
+        setNotices(res.data);
+      } else {
+        setNoticesError(res.error || "Failed to load institutional notices.");
+      }
+    } catch {
+      setNoticesError("Unable to retrieve institutional notices.");
+    } finally {
+      setIsLoadingNotices(false);
+    }
+  }, []);
+
+  const handleNoticeUpdated = (updated: NoticeDTO) => {
+    setNotices((prev) =>
+      prev ? prev.map((n) => (n.id === updated.id ? updated : n)) : [updated]
+    );
+    if (selectedNoticeForDetail?.id === updated.id) {
+      setSelectedNoticeForDetail(updated);
+    }
+  };
 
   // Sync tab state with URL parameter without triggering expensive Next.js RSC re-renders
   const handleTabChange = (tab: TabType) => {
@@ -94,6 +135,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
       const url = new URL(window.location.href);
       url.searchParams.set("tab", tab);
       window.history.replaceState(null, "", url.pathname + url.search);
+    }
+
+    if (tab === "notices" && !notices && !isLoadingNotices) {
+      fetchNotices();
     }
 
     if (tab === "academics" && !curriculum && !isLoadingCurriculum) {
@@ -228,10 +273,43 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
         }
       });
     }
+    getRecipientNoticesAction()
+      .then((res) => {
+        if (!active) return;
+        if (res.success && res.data) setNotices(res.data);
+      })
+      .catch(() => {});
+
+    const handleNoticeStateChange = () => {
+      getRecipientNoticesAction().then((res) => {
+        if (!active) return;
+        if (res.success && res.data) setNotices(res.data);
+      });
+    };
+    window.addEventListener("campusos:notice-state-changed", handleNoticeStateChange);
+
     return () => {
       active = false;
+      window.removeEventListener("campusos:notice-state-changed", handleNoticeStateChange);
     };
   }, [initialTab]);
+
+  const noticeIdParam = searchParams.get("noticeId");
+  const queryMatchedNotice = React.useMemo(() => {
+    if (!noticeIdParam || !notices) return null;
+    return notices.find((n) => n.id === noticeIdParam) || null;
+  }, [noticeIdParam, notices]);
+
+  const activeDetailNotice = selectedNoticeForDetail ?? queryMatchedNotice;
+
+  const handleCloseDetailModal = () => {
+    setSelectedNoticeForDetail(null);
+    if (typeof window !== "undefined" && searchParams.get("noticeId")) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("noticeId");
+      window.history.replaceState(null, "", url.pathname + url.search);
+    }
+  };
 
   const handleViewReceipt = async (receiptId: string) => {
     setIsLoadingReceipt(true);
@@ -260,7 +338,34 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
     .map((n) => n[0].toUpperCase())
     .join("");
 
-  const [selectedDay, setSelectedDay] = useState<string>("MONDAY");
+
+  const unreadNoticesCount = notices ? notices.filter((n) => !n.isRead).length : 0;
+  const pendingAckCount = notices
+    ? notices.filter((n) => n.requiresAcknowledgement && !n.isAcknowledged).length
+    : 0;
+
+  const filteredNotices = (notices || []).filter((n) => {
+    if (noticeSearchQuery.trim()) {
+      const q = noticeSearchQuery.toLowerCase();
+      const matchTitle = n.title.toLowerCase().includes(q);
+      const matchContent = n.content.toLowerCase().includes(q);
+      const matchNum = n.noticeNumber ? n.noticeNumber.toLowerCase().includes(q) : false;
+      if (!matchTitle && !matchContent && !matchNum) return false;
+    }
+    if (noticeCategoryFilter !== "ALL" && n.category !== noticeCategoryFilter) {
+      return false;
+    }
+    if (noticePriorityFilter !== "ALL" && n.priority !== noticePriorityFilter) {
+      return false;
+    }
+    if (noticeStatusFilter === "UNREAD" && n.isRead) {
+      return false;
+    }
+    if (noticeStatusFilter === "ACTION_REQUIRED" && (!n.requiresAcknowledgement || n.isAcknowledged)) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <div className="space-y-6">
@@ -402,6 +507,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
             { id: "examinations", label: "Examinations", icon: "award" },
             { id: "fees", label: "Fee Ledger", icon: "currency-rupee" },
             { id: "documents", label: "Compliance Vault", icon: "document-duplicate", count: documentsSummary.totalCount },
+            { id: "notices", label: "Notices & Circulars", icon: "bell" },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -421,6 +527,20 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                   className={`h-4 w-4 shrink-0 ${isActive ? "text-white" : "text-slate-500"}`}
                 />
                 <span>{tab.label}</span>
+                {tab.id === "notices" && (
+                  <span className="flex items-center space-x-1 ml-1.5">
+                    {pendingAckCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-white font-extrabold text-[10px]" title="Pending mandatory acknowledgements">
+                        {pendingAckCount}
+                      </span>
+                    )}
+                    {unreadNoticesCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-blue-600 text-white font-extrabold text-[10px]" title="Unread notices">
+                        {unreadNoticesCount}
+                      </span>
+                    )}
+                  </span>
+                )}
                 {tab.count !== undefined && (
                   <span
                     className={`ml-1 py-0.2 px-1.5 rounded-full text-[10px] font-mono font-semibold ${
@@ -452,93 +572,42 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
         {/* TAB 1: ACADEMIC COMMAND CENTRE (Overview) */}
         {activeTab === "overview" && (
           <div className="space-y-6 animate-fade-in">
+            {/* Mandatory Acknowledgement Alert Banner */}
+            {pendingAckCount > 0 && (
+              <div className="p-4 bg-amber-50 border-2 border-amber-300 rounded-xl flex items-center justify-between gap-4 text-amber-950 shadow-xs">
+                <div className="flex items-center space-x-3">
+                  <div className="w-10 h-10 rounded-lg bg-amber-100 flex items-center justify-center shrink-0 text-amber-800">
+                    <Icon name="exclamation-triangle" className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-xs sm:text-sm text-amber-950">
+                      Mandatory Circular Acknowledgement Required
+                    </h4>
+                    <p className="text-[11px] text-amber-900 mt-0.5">
+                      You have <strong>{pendingAckCount}</strong> official circular(s) awaiting your formal acknowledgement.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleTabChange("notices")}
+                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg transition-colors cursor-pointer shrink-0 shadow-xs"
+                >
+                  Review Circulars →
+                </button>
+              </div>
+            )}
+
             {/* ROW 1: Two Column Layout: Schedule & Today's Agenda (Left 2/3) + Financial Voucher (Right 1/3) */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* LEFT 2/3: Today's Academic Schedule & Timetable Agenda */}
               <div className="lg:col-span-2 space-y-6">
-                <div className="bg-card-comfort rounded-xl border border-comfort p-6 shadow-2xs">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-                    <div>
-                      <h2 className="text-base font-bold text-slate-900 flex items-center space-x-2">
-                        <Icon name="calendar" className="h-5 w-5 text-[#1657D9]" />
-                        <span>Today&apos;s Academic Schedule & Agenda</span>
-                      </h2>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {activePlacement ? `${activePlacement.divisionName} • Semester ${activePlacement.semesterNumber} • ${activePlacement.academicYearName}` : "Active Cohort Schedule"}
-                      </p>
-                    </div>
-
-                    {/* Day selector pills */}
-                    <div className="flex items-center space-x-1 bg-slate-100 p-1 rounded-lg border border-slate-200/80">
-                      {(["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"] as const).map((day) => (
-                        <button
-                          key={day}
-                          onClick={() => setSelectedDay(day)}
-                          className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer ${
-                            selectedDay === day
-                              ? "bg-white text-[#1657D9] shadow-xs"
-                              : "text-slate-500 hover:text-slate-800"
-                          }`}
-                        >
-                          {day.slice(0, 3)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {isLoadingTimetable ? (
-                    <div className="p-8 text-center text-sm text-slate-500">Loading timetable...</div>
-                  ) : timetableError ? (
-                    <div className="p-8 text-center border border-amber-200 bg-amber-50 rounded-xl text-sm text-amber-900">
-                      {timetableError}
-                    </div>
-                  ) : timetable && timetable.entries.filter((e) => e.dayOfWeek === selectedDay).length > 0 ? (
-                    <div className="space-y-3">
-                      {timetable.entries
-                        .filter((e) => e.dayOfWeek === selectedDay)
-                        .sort((a, b) => a.startTime.localeCompare(b.startTime))
-                        .map((slot) => (
-                          <div
-                            key={slot.id}
-                            className="p-4 rounded-xl border border-slate-200 bg-white hover:border-blue-300 transition-all flex items-center justify-between"
-                          >
-                            <div className="flex items-center space-x-4">
-                              <div className="bg-blue-50 text-[#1657D9] rounded-lg px-3 py-1.5 text-center min-w-[90px] border border-blue-200/60 font-mono text-xs font-bold">
-                                {slot.startTime} – {slot.endTime}
-                              </div>
-                              <div>
-                                <div className="flex items-center space-x-2">
-                                  <span className="font-mono font-bold text-xs text-[#1657D9]">{slot.subject.code}</span>
-                                  <h4 className="font-bold text-sm text-slate-900">{slot.subject.title}</h4>
-                                </div>
-                                <p className="text-xs text-slate-500 mt-0.5">
-                                  Instructor: {slot.staffName}
-                                  {slot.room && <> • Room {slot.room}</>}
-                                </p>
-                              </div>
-                            </div>
-                            <span className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
-                              Scheduled
-                            </span>
-                          </div>
-                        ))}
-                    </div>
-                  ) : (
-                    <div className="p-8 text-center border border-dashed border-slate-200 bg-slate-50/50 rounded-xl">
-                      <div className="h-12 w-12 rounded-xl bg-blue-50 text-[#1657D9] flex items-center justify-center mx-auto mb-3 border border-blue-100">
-                        <Icon name="calendar" className="h-6 w-6" />
-                      </div>
-                      <h3 className="text-sm font-bold text-slate-900">
-                        {timetable && timetable.entries.length > 0
-                          ? `No classes scheduled for ${selectedDay.toLowerCase()}.`
-                          : "No timetable has been published for your current semester and division yet."}
-                      </h3>
-                      <p className="text-xs text-slate-500 max-w-lg mx-auto mt-1.5 leading-relaxed">
-                        Scheduled times and rooms will appear here when they are recorded in the timetable.
-                      </p>
-                    </div>
-                  )}
-                </div>
+                <StudentTodayScheduleWidget
+                  timetable={timetable}
+                  isLoading={isLoadingTimetable}
+                  error={timetableError}
+                  onViewFullSchedule={() => handleTabChange("timetable")}
+                />
 
                 {/* Semester curriculum summary. Individual subject registrations are not represented by this source. */}
                 <div className="bg-card-comfort rounded-xl border border-comfort p-6 shadow-2xs">
@@ -1988,7 +2057,307 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
             />
           </div>
         )}
+
+        {/* TAB 8: INSTITUTIONAL NOTICES & OFFICIAL CIRCULARS */}
+        {activeTab === "notices" && (
+          <div className="space-y-6 animate-fade-in">
+            {/* Notices Header Banner */}
+            <div className="bg-card-comfort rounded-xl border border-comfort p-6 shadow-2xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center space-x-2">
+                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#1657D9] flex items-center justify-center font-bold">
+                      <Icon name="bell" className="h-4.5 w-4.5" />
+                    </div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Official Institutional Notices & Circulars
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    Official broadcasts, exam schedules, and administrative circulars issued by the Registrar and Academic Administration.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={fetchNotices}
+                  disabled={isLoadingNotices}
+                  className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 shadow-2xs transition-all disabled:opacity-50 cursor-pointer self-start sm:self-auto"
+                >
+                  <Icon name="arrow-path" className={`h-3.5 w-3.5 ${isLoadingNotices ? "animate-spin text-[#1657D9]" : "text-slate-500"}`} />
+                  <span>Refresh Feed</span>
+                </button>
+              </div>
+
+              {/* Four KPI Counter Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-slate-100">
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Total Circulars</span>
+                  <p className="text-lg font-black text-slate-900 mt-0.5">{notices ? notices.length : 0}</p>
+                  <span className="text-[10px] text-slate-500 font-medium">Eligible broadcasts</span>
+                </div>
+                <div className="p-3 bg-blue-50/50 rounded-xl border border-blue-200">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 block">Unread</span>
+                  <p className="text-lg font-black text-[#1657D9] mt-0.5">{unreadNoticesCount}</p>
+                  <span className="text-[10px] text-blue-600 font-medium">Awaiting view</span>
+                </div>
+                <div className={`p-3 rounded-xl border ${pendingAckCount > 0 ? "bg-amber-50 border-amber-300" : "bg-slate-50 border-slate-200"}`}>
+                  <span className={`text-[10px] font-bold uppercase tracking-wider block ${pendingAckCount > 0 ? "text-amber-800" : "text-slate-400"}`}>
+                    Action Required
+                  </span>
+                  <p className={`text-lg font-black mt-0.5 ${pendingAckCount > 0 ? "text-amber-900" : "text-slate-700"}`}>{pendingAckCount}</p>
+                  <span className={`text-[10px] font-medium ${pendingAckCount > 0 ? "text-amber-700 font-bold" : "text-slate-500"}`}>
+                    Mandatory acknowledgements
+                  </span>
+                </div>
+                <div className="p-3 bg-emerald-50/50 rounded-xl border border-emerald-200">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">Acknowledged</span>
+                  <p className="text-lg font-black text-emerald-700 mt-0.5">
+                    {notices ? notices.filter((n) => n.requiresAcknowledgement && n.isAcknowledged).length : 0}
+                  </p>
+                  <span className="text-[10px] text-emerald-600 font-medium">Formally confirmed</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Filter and Search Controls */}
+            <div className="bg-card-comfort rounded-xl border border-comfort p-4 shadow-2xs space-y-3">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                {/* Search Bar */}
+                <div className="relative flex-1">
+                  <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={noticeSearchQuery}
+                    onChange={(e) => setNoticeSearchQuery(e.target.value)}
+                    placeholder="Search circulars by subject, reference number, or keywords..."
+                    className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#1657D9] focus:bg-white transition-all"
+                  />
+                  {noticeSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setNoticeSearchQuery("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs p-1"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                {/* Filter Dropdowns */}
+                <div className="flex items-center space-x-2 flex-wrap gap-y-2">
+                  <select
+                    value={noticeCategoryFilter}
+                    onChange={(e) => setNoticeCategoryFilter(e.target.value)}
+                    className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#1657D9] cursor-pointer"
+                    aria-label="Filter notices by category"
+                  >
+                    <option value="ALL">All Categories</option>
+                    <option value="ACADEMIC">Academic</option>
+                    <option value="ADMINISTRATIVE">Administrative</option>
+                    <option value="EXAMINATION">Examination</option>
+                    <option value="FACILITY">Facility</option>
+                    <option value="EVENT">Event</option>
+                  </select>
+
+                  <select
+                    value={noticePriorityFilter}
+                    onChange={(e) => setNoticePriorityFilter(e.target.value)}
+                    className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#1657D9] cursor-pointer"
+                    aria-label="Filter notices by priority"
+                  >
+                    <option value="ALL">All Priorities</option>
+                    <option value="URGENT">Urgent</option>
+                    <option value="HIGH">High</option>
+                    <option value="NORMAL">Normal</option>
+                  </select>
+
+                  {/* Status Pills */}
+                  <div className="flex items-center space-x-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs">
+                    {(
+                      [
+                        { id: "ALL", label: "All" },
+                        { id: "UNREAD", label: "Unread" },
+                        { id: "ACTION_REQUIRED", label: "Action Required" },
+                      ] as const
+                    ).map((status) => (
+                      <button
+                        key={status.id}
+                        type="button"
+                        onClick={() => setNoticeStatusFilter(status.id)}
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-all cursor-pointer ${
+                          noticeStatusFilter === status.id
+                            ? "bg-white text-[#1657D9] shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        {status.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Circulars List */}
+            {isLoadingNotices ? (
+              <div className="p-12 text-center bg-card-comfort rounded-xl border border-comfort shadow-2xs space-y-3">
+                <div className="h-6 w-6 border-2 border-[#1657D9] border-t-transparent rounded-full animate-spin mx-auto"></div>
+                <p className="text-xs font-medium text-slate-500">Retrieving official institutional circulars...</p>
+              </div>
+            ) : noticesError ? (
+              <div className="p-8 text-center bg-red-50 rounded-xl border border-red-200 text-red-800 space-y-3 shadow-2xs">
+                <p className="text-xs font-bold">{noticesError}</p>
+                <button
+                  type="button"
+                  onClick={fetchNotices}
+                  className="px-4 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700 transition-colors cursor-pointer"
+                >
+                  Retry Loading
+                </button>
+              </div>
+            ) : filteredNotices.length === 0 ? (
+              <div className="p-12 text-center bg-card-comfort rounded-xl border border-comfort shadow-2xs space-y-2">
+                <div className="w-12 h-12 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                  <Icon name="bell" className="h-6 w-6" />
+                </div>
+                <h3 className="text-sm font-bold text-slate-800">No Circulars Found</h3>
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                  {noticeSearchQuery || noticeCategoryFilter !== "ALL" || noticePriorityFilter !== "ALL" || noticeStatusFilter !== "ALL"
+                    ? "No circulars matched the specified filter criteria."
+                    : "No institutional circulars are currently issued for your cohort."}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredNotices.map((n) => {
+                  const isAckRequired = n.requiresAcknowledgement;
+                  const isAcked = n.isAcknowledged;
+                  const isUnread = !n.isRead;
+
+                  return (
+                    <div
+                      key={n.id}
+                      className={`p-5 rounded-xl border transition-all bg-card-comfort shadow-2xs hover:shadow-xs ${
+                        isAckRequired && !isAcked
+                          ? "border-amber-300 ring-1 ring-amber-200/50"
+                          : isUnread
+                          ? "border-blue-300 ring-1 ring-blue-100"
+                          : "border-comfort hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                        <div className="space-y-2 flex-1 min-w-0">
+                          {/* Reference Number & Badges */}
+                          <div className="flex items-center space-x-2 flex-wrap gap-y-1.5">
+                            <span className="font-mono text-[11px] font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                              {n.noticeNumber || "OFFICIAL CIRCULAR"}
+                            </span>
+
+                            <span
+                              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
+                                n.priority === "URGENT"
+                                  ? "bg-red-100 text-[#D92534] border border-red-200"
+                                  : n.priority === "HIGH"
+                                  ? "bg-amber-100 text-amber-800 border border-amber-200"
+                                  : "bg-slate-100 text-slate-600 border border-slate-200"
+                              }`}
+                            >
+                              {n.priority}
+                            </span>
+
+                            <span className="text-[10px] font-semibold bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
+                              {n.category}
+                            </span>
+
+                            <span className="text-[11px] text-slate-400">
+                              Published: {n.publishedAt ? new Date(n.publishedAt).toLocaleDateString() : "Active"}
+                            </span>
+                          </div>
+
+                          {/* Title */}
+                          <h3 className="text-sm sm:text-base font-bold text-slate-900 font-serif leading-snug">
+                            {n.title}
+                          </h3>
+
+                          {/* Excerpt */}
+                          <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                            {n.content}
+                          </p>
+
+                          {/* Metadata Badges Footer */}
+                          <div className="flex items-center space-x-3 pt-2 text-[11px] text-slate-500 flex-wrap gap-y-1.5 border-t border-slate-100">
+                            <span>
+                              Authority: <strong>{n.authorNameSnapshot}</strong>
+                              {n.authorTitleSnapshot ? ` (${n.authorTitleSnapshot})` : ""}
+                            </span>
+
+                            <span>•</span>
+
+                            <span className="font-medium text-slate-600">
+                              Scope: {n.departmentName ? `Dept: ${n.departmentName}` : n.programmeName ? `Prog: ${n.programmeName}` : n.targetAudience.replace("_", " ")}
+                            </span>
+
+                            {/* Status Indicators */}
+                            <div className="flex items-center space-x-2 ml-auto">
+                              {isUnread && (
+                                <span className="inline-flex items-center space-x-1 text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[#1657D9]"></span>
+                                  <span>Unread</span>
+                                </span>
+                              )}
+
+                              {isAckRequired && !isAcked && (
+                                <span className="inline-flex items-center space-x-1 text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full">
+                                  <Icon name="exclamation-triangle" className="h-3 w-3 text-amber-700" />
+                                  <span>Ack Required</span>
+                                </span>
+                              )}
+
+                              {isAckRequired && isAcked && (
+                                <span className="inline-flex items-center space-x-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                  <Icon name="check" className="h-3 w-3 text-emerald-600" />
+                                  <span>Acknowledged</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Action CTA */}
+                        <div className="sm:self-center shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedNoticeForDetail(n)}
+                            className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 transition-all shadow-2xs cursor-pointer ${
+                              isAckRequired && !isAcked
+                                ? "bg-amber-600 hover:bg-amber-700 text-white shadow-xs"
+                                : "bg-[#1657D9] hover:bg-[#1348B2] text-white"
+                            }`}
+                          >
+                            <span>{isAckRequired && !isAcked ? "Review & Acknowledge" : "Read Circular"}</span>
+                            <Icon name="arrow-right" className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Shared Recipient Notice Detail & Acknowledgement Modal */}
+      <RecipientNoticeDetailModal
+        key={activeDetailNotice?.id || "modal"}
+        isOpen={Boolean(activeDetailNotice)}
+        notice={activeDetailNotice}
+        onClose={handleCloseDetailModal}
+        currentUserRole="STUDENT_VIEWER"
+        onNoticeUpdated={handleNoticeUpdated}
+      />
     </div>
   );
 };
