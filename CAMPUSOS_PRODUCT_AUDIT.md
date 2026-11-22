@@ -179,7 +179,10 @@ R.P. Institute of Hospitality & Management (RPIHM) **CampusOS** is a specialized
   - Executive Dashboard displays live database counts (querying `prisma.student.count()`, `prisma.staff.count()`, and `prisma.programme.count()`).
   - Faculty department filter loads live departments from `DepartmentRepository` and filters accurately.
   - Global Search (Ctrl+K) queries live students and faculty members alongside system modules, allowing immediate navigation to a student dossier.
-- **Demonstration Criteria:** Search `Aarav` in TopBar $ightarrow$ Select Aarav Sharma $ightarrow$ Navigates directly to student dossier. Select "Technology & Computing" in Faculty $ightarrow$ Displays live faculty in that department.
+- **Demonstration Criteria:** Search `Aarav` in TopBar $
+ightarrow$ Select Aarav Sharma $
+ightarrow$ Navigates directly to student dossier. Select "Technology & Computing" in Faculty $
+ightarrow$ Displays live faculty in that department.
 
 #### Milestone 2: Academics & Department Management Integration
 - **User Problem:** Academic heads cannot see or manage real degree programmes, credit schemes, or division assignments in the Academics view.
@@ -204,7 +207,11 @@ R.P. Institute of Hospitality & Management (RPIHM) **CampusOS** is a specialized
 - **Affected Workflows:** Attendance `/modules/attendance`, Faculty timetable views.
 - **Expected Finished Experience:**
   - Introduce `AttendanceSession` and `AttendanceRecord` schema models.
-  - Faculty can select Programme $ightarrow$ Semester $ightarrow$ Division $ightarrow$ Date $ightarrow$ Subject.
+  - Faculty can select Programme $
+ightarrow$ Semester $
+ightarrow$ Division $
+ightarrow$ Date $
+ightarrow$ Subject.
   - Renders student list with quick "Present / Absent / Late" toggles.
   - Automatic calculation of cumulative attendance percentage shown in student dossier.
 - **Demonstration Criteria:** Marking a division absent for a lecture reduces their attendance rate in real time.
@@ -500,7 +507,168 @@ On 18 November 2026, the comprehensive reconciliation and re-verification of the
 - **Operational Database Integrity:** `prisma/dev.db` verified with SQLite engine checks (`PRAGMA integrity_check` = ok, `PRAGMA foreign_key_check` = 0 violations). All 4 user accounts, 13 students, 14 staff, and 6 teaching assignments are 100% intact.
 - **Milestone 2A.4 Officially Closed:** The self-service portals milestone is formally complete and locked. Development proceeds to interactive faculty attendance mutations and finalization.
 
+---
 
+## 14. Workstream 1: Interactive Faculty Attendance Recording & Finalization Workflow (Completed 18 November 2026)
+
+On 18 November 2026, following the formal closure of Milestone 2A.4, Workstream 1 was fully implemented, verified, and audited:
+
+- **Complete Interactive Roll-Call Workflow:** Faculty members can launch roll-call attendance recording for any of their authorized teaching assignments via `RecordAttendanceModal` within `/portal/faculty?tab=attendance`.
+- **Assignment Ownership & Server-Side Security:** `recordFacultyAttendanceSessionAction()` strictly validates teaching assignment ownership (`assignment.staffId === session.staffId`). Unauthenticated callers receive `UNAUTHORIZED`; non-faculty roles receive `FORBIDDEN`. Cross-faculty assignment submissions, invalid time boundaries (`endTime <= startTime`), and cross-cohort student tampering are completely blocked.
+- **Draft Session Support & Atomic Persistence:** Supports `status: "DRAFT"` with `finalizedAt: null`. Subsequent edits update the session in place within an atomic database transaction without creating duplicate or orphan records.
+- **Finalization Lock & Aggregate Recalculation:** Submitting with `status: "FINALIZED"` immutably locks the session (`finalizedAt: new Date()`). Any future overwrite attempt is strictly blocked with `SESSION_FINALIZED_LOCKED`. Student overall attendance rate (`attendanceRate`) is automatically updated following the standard formula: `(PRESENT + LATE) / (TOTAL - EXCUSED) * 100`.
+- **Read-Only Historical Sheets & Auditable Administrative Corrections:** Archived sessions can be reviewed in `SessionDetailsModal` in Read-Only Mode. Cross-faculty inspection is strictly prohibited. Faculty cannot tamper with finalized records; modifications require Academic Admin credentials via `amendAttendanceRecordAction()`, which audits `amendedById`, `amendedAt`, and preserves amendment justification remarks.
+- **Verification Baseline:**
+  - Dedicated Workstream 1 suite (`scripts/test_faculty_attendance_workflow.ts`): **44 / 44 assertions passed (100%)**.
+  - All 6 isolated regression suites: **417 / 417 assertions passed (100%)** (125 + 43 + 80 + 82 + 43 + 44 = 417), combining with 60 wire HTTP tests for 477 total verified assertions.
+  - TypeScript compiler (`npx tsc --noEmit`): **0 errors**.
+  - ESLint (`npm run lint`): **0 errors** (55 non-fatal pre-existing warnings).
+  - Production build (`npm run build`): All 13 application routes compiled cleanly.
+  - Operational database `prisma/dev.db` hash invariant: `ee2388aa38a5eb0e351779352a7573ae28ca1421c05311cfcb662d20a687e985` (749,568 bytes).
+
+---
+
+## 15. Workstream 2: Timetable Management & Live Schedule Integration (Completed 18 November 2026)
+
+On 18 November 2026, Workstream 2 was fully engineered, verified, and audited:
+
+- **End-to-End Conflict Detection Engine:** `TimetableRepository.validateAndCheckConflicts()` enforces strict server-side validation against duplicate exact slot allocations (`DUPLICATE_TIMETABLE_ALLOCATION`), faculty schedule overlaps (`FACULTY_SCHEDULE_CONFLICT`), facility room clashes (`ROOM_SCHEDULE_CONFLICT`), division cohort overlaps (`DIVISION_SCHEDULE_CONFLICT`), and cohort-wide schedule conflicts (`COHORT_SCHEDULE_CONFLICT`).
+- **Relational Integrity Guarantees:** Validates entity consistency: `subject.semesterId === semester.id`, `division.semesterId === semester.id`, and `assignment.subjectId === subject.id`. Rejects invalid time ranges (`endTime <= startTime`) and non-standard day identifiers.
+- **Administrative Timetable Management (`AttendanceView.tsx` Tab 3):** Administrative dashboard includes Day filters (Monday–Saturday) and Faculty instructor filters, slot provisioning modal, edit modal with conflict notifications, and safe cancellation (`cancelTimetableEntryAction`) that distinguishes clean deletion (`DELETED`) from soft cancellation (`CANCELLED`) for historical attendance preservation.
+- **Faculty Portal Integration (`FacultyPortalView.tsx` Tab 3):** Displays only authenticated faculty slots (`getFacultySelfTimetable()`). Features Day vs. Weekly Grid toggle and direct **"Initiate Attendance"** action that pre-populates attendance roll-call with `timetableEntryId`. Server-side validation guarantees that attendance cannot be recorded on cancelled or cross-faculty timetable slots.
+- **Student Portal Integration (`StudentPortalView.tsx` Tab 3):** Timetable entries derived strictly from student's active semester and division enrolment (`getStudentSelfTimetable()`). Displays subject code, title, faculty instructor, room, and time pills with honest empty states.
+- **Automated Verification Baseline & Operational Integrity:**
+  - Dedicated Workstream 2 suite (`scripts/test_timetable_workflow.ts`): **70 / 70 assertions passed (100%)**.
+  - All 7 isolated regression test suites: **487 / 487 assertions passed (100%)** (125 + 43 + 80 + 82 + 43 + 44 + 70 = 487), combining with 60 wire HTTP tests for **547 total verified assertions**.
+  - TypeScript compiler (`npx tsc --noEmit`): **0 errors**.
+  - ESLint (`npm run lint`): **0 errors** (55 non-fatal pre-existing warnings).
+  - Production build (`npm run build`): All 13 application routes compiled cleanly.
+  - Operational database `prisma/dev.db`: Exactly **0 timetable entries** (`TimetableEntry: 0`). Referential integrity confirmed (`PRAGMA integrity_check` = `ok`, `PRAGMA foreign_key_check` = `[]`). File size invariant at 749,568 bytes, current SHA-256 `9fed528b6fe26407c0c8516cb46aa84d0b4d5249500dd80af9f2c99a2c25de48`. (Note: Since no separate pre-Workstream snapshot was preserved, byte-for-byte historical comparison against the earlier `ee2388aa` record cannot be independently established; application record counts and integrity are 100% verified).
+  - Status: Workstream 2 is functionally complete and accepted.
+
+---
+
+## 16. Administrative Authorization Hardening, Settings Separation & Deletion Audit (Completed 18 November 2026)
+
+On 18 November 2026, a comprehensive authorization hardening pass was executed across the administrative hierarchy, module accessibility, and entity lifecycle boundaries:
+
+- **Executive Administrative Hierarchy (Principals & HOD):**
+  - Clarified and formalized dual Principal executive authority under \SYSTEM_ADMIN\ (Miss Ragini and Pramod Sir) as co-equal system administrators possessing ultimate institutional privileges (\ADMIN_ALL\, \DELETE_ACADEMICS\, \MANAGE_USERS\, \MANAGE_OPERATIONAL_SETTINGS\).
+  - Confined Head of Department authority under \ACADEMIC_ADMIN\ (Khushali Sharma) strictly to academic operations without permanent deletion, user administration, or audit log tampering privileges.
+  - Documented that neither Principal has an active account in \prisma/dev.db\; prepared non-executing onboarding specification requiring verified institutional email credentials before account creation.
+
+- **HOD Operational Settings Separation:**
+  - Introduced granular permission \MANAGE_OPERATIONAL_SETTINGS\ granted to \SYSTEM_ADMIN\ and \ACADEMIC_ADMIN\.
+  - Re-routed module authorization for \/modules/settings\ to require \MANAGE_OPERATIONAL_SETTINGS\ or \ADMIN_ALL\.
+  - Partitioned server actions: HOD can invoke \getAcademicCalendarSettingsAction()\ to manage academic calendars, terms, and batches. Security-critical actions (\getUserAccountsAdminAction\, \getSystemHealthAndBackupsAction\, \getSystemAuditLogsAction\) remain strictly fail-closed under \ADMIN_ALL\, returning \FORBIDDEN\ for HOD.
+  - \SettingsView.tsx\ renders role-aware operational workspace: HOD sees only the Academic Years tab and an informational scope banner, with health, user administration, and audit tabs completely suppressed.
+
+- **Entity Deletion Boundaries & Historical Retention Safeguards:**
+  - Introduced \DELETE_ACADEMICS\ permission restricted solely to \SYSTEM_ADMIN\. Replaced \MANAGE_ACADEMICS\ on \deleteDivisionAction\.
+  - Division deletion blocked if enrolled students exist (\DIVISION_IN_USE\).
+  - Staff deletion blocked if historical teaching assignments or attendance sessions exist (\STAFF_HAS_HISTORICAL_RECORDS\).
+  - Student deletion blocked if historical fee invoices, attendance records, or assessment entries exist (\STUDENT_HAS_HISTORICAL_RECORDS\).
+  - Teaching assignment removal blocked if timetable entries exist (\ASSIGNMENT_HAS_TIMETABLE_DEPENDENCY\).
+
+- **Automated Verification Baseline & Operational Integrity:**
+  - Dedicated hardening suite (`scripts/test_administrative_hierarchy_and_deletion_boundaries.ts`): **116 / 116 assertions passed (100%)** (70 permission/hierarchy model + 41 authenticated server action invocations + 5 database retention safeguards).
+  - All 8 isolated regression test suites: **603 / 603 assertions passed (100%)** (43 + 80 + 82 + 43 + 125 + 44 + 70 + 116 = 603).
+  - Real wire HTTP test suite (`scripts/test_real_http.cjs`): **60 / 60 assertions passed (100%)** on Next.js 16.4.6 production build.
+  - Combined verified regression baseline: **663 assertions**.
+  - Operational database `prisma/dev.db` SHA-256 invariant: `9fed528b6fe26407c0c8516cb46aa84d0b4d5249500dd80af9f2c99a2c25de48` (749,568 bytes, `PRAGMA integrity_check` = `ok`, `foreign_key_check` clean).
+
+### Workstream 3: Institutional Notices & Broadcasts (Completed: Stages 1, 2, 2.1, 3A & 3B)
+- **Stage 1: Database Models & Relations (`prisma/schema.prisma`):**
+  - Added models: `NoticeSequence`, `InstitutionalNotice`, `NoticeAcknowledgement`, `NoticeReadReceipt`.
+  - Reverse relations established on `Department`, `Programme`, `Staff`, and `UserAccount`.
+  - SQLite compatibility enforced via string representation and application union guards.
+  - Audit trail integrity enforced via `onDelete: Restrict` on acknowledgements and read receipts.
+  - Validated partial expression unique index `idx_institutional_notice_latest` on `COALESCE("rootNoticeId", "id") WHERE "isLatest" = 1`.
+- **Stage 2: Repository, Business Service & Data Access Layer:**
+  - Implemented `src/lib/dal/noticesRepository.ts`: Typed data access layer providing draft persistence, sequence allocation, published notice queries, revision logs, archival, expired notice audit, and scoped recipient analytics.
+  - Implemented `src/lib/services/noticesService.ts`: Domain service enforcing role permissions, uninvented author snapshots, atomic sequential publication, corrigendum revision workflows with collision prevention, fine-grained audience scoping, idempotent read receipts, and explicit acknowledgements.
+- **Stage 2.1: Institutional Correctness, Authorization & Final Closeout Validation:**
+  - Validated Khushali Sharma's confirmed HOD responsibilities across Administrative & Student Affairs (`ADM`), Technology (`TC`), and all B.Sc. programmes in Technology (`BSCDS-AI`, `BSCIT`, `BSCCS`), with strict boundaries isolating unrelated hospitality programmes and departments.
+  - Formalized campus-wide recipient contract: administrative accounts are governance issuers and excluded from recipient acknowledgement obligations (`ADMINISTRATOR_EXCLUDED_FROM_ACKNOWLEDGEMENT`), preserving `pendingCount = eligibleRecipientCount - acknowledgedCount`.
+- **Stage 3A: Secure Server Actions & Administrative Notices Workspace:**
+  - Implemented `src/lib/actions/notices.ts`: Server actions enforcing authentication and role guards (`MANAGE_ACADEMICS` / `ADMIN_ALL`) for draft creation, updates, deletion, atomic publication, corrigendum revisions, compliance archival, acknowledgement reporting, revision lineage, and dynamic audience options.
+  - Implemented administrative workspace in `src/components/modules/notices/`:
+    - `NoticesView.tsx`: Main administrative dashboard with summary KPI cards (Active Circulars, Drafts in Preparation, Acknowledgement Audits, Archived Ledger), status tabs (`All Notices`, `Published`, `Drafts`, `Archived`), keyword search, and multi-tier filters (category, priority, target audience).
+    - `NoticeFormModal.tsx`: Create and update draft circulars with real dynamic department and programme options.
+    - `PublishConfirmModal.tsx`: Official publication confirmation and immediate display of allocated circular number.
+    - `RevisionModal.tsx`: Official corrigendum revision with mandatory justification, auto-superseding predecessor and generating `-R{version}` identifier.
+    - `ArchiveConfirmModal.tsx`: Compliance archival with mandatory justification and audit preservation.
+    - `AcknowledgementReportModal.tsx`: Real-time compliance breakdown with cohort denominator, read receipts, verified acknowledgements, pending counts, and searchable recipient table.
+    - `RevisionHistoryModal.tsx`: Visual timeline chain displaying linear corrigenda lineage.
+    - `NoticeDetailModal.tsx`: Official institutional circular sheet with formal letterhead layout, circular ref, and uninvented author sign-off.
+  - Wired into `src/components/modules/ModulePlaceholder.tsx` for route `/modules/notices`.
+  - Enforced permission boundaries: `SYSTEM_ADMIN` and `ACADEMIC_ADMIN` have full management access, while `FACULTY_MEMBER` and `STUDENT_VIEWER` are denied access and pre-stream concealed with Yeti 404.
+- **Stage 3B: Student & Faculty Notice Feeds, Circular Acknowledgements and Live Notification Bell:**
+  - Implemented recipient server actions in `src/lib/actions/notices.ts` (`getRecipientNoticesAction`, `getRecipientNoticeDetailAction`) with strict audience matching, department/programme scoping, non-expiry, and superseded revision detection.
+  - Implemented shared `RecipientNoticeDetailModal.tsx` in `src/components/modules/portal/` with formal letterhead, automatic read-receipt dispatch on open, and explicit mandatory acknowledgement workflow with `campusos:notice-state-changed` event dispatch.
+  - Integrated Student Portal notice feed at `/portal/student?tab=notices` in `StudentPortalView.tsx` with 4 KPI cards, filter/search bar, card list with status pills, and Overview tab compliance alert banner for pending acknowledgements.
+  - Integrated Faculty Portal notice feed at `/portal/faculty?tab=notices` in `FacultyPortalView.tsx` with 4 KPI cards, faculty audience scoping, and Overview tab compliance alert banner.
+  - Connected live notification bell in `TopBar.tsx` and `NotificationPopover.tsx` with separate badges for unread circulars and pending acknowledgements, event-driven live update, and role-aware deep routing.
+- **Verification Baseline Expansion:**
+  - Dedicated Stage 3B recipient test suite (`scripts/test_stage_3b_portal_notices.ts`): **90 / 90 assertions passed (100%)**.
+  - Combined isolated regression harness (11 suites in `scripts/run_isolated_regression_suite.mjs`): **746 / 746 assertions passed (100%)**.
+  - TypeScript compiler (`npx tsc --noEmit`): **0 errors**.
+  - ESLint (`npm run lint`): **0 errors** (53 warnings, improved from 55 baseline, 0 new warnings).
+  - Next.js Production Build (`npm run build`): Compiled cleanly in 18.3s with all routes verified.
+  - Operational database `prisma/dev.db`: strictly invariant at 749,568 bytes, SHA-256 `66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26`.
+  - Git working-tree audit: Strictly zero commits, resets, stashes, or pushes. Production PostgreSQL deployment remains pending.
+
+### Workstream 4: Institutional Timetable Scheduling & Faculty Workload Engine (Master Blueprint Version 2.1 Completed 21 November 2026)
+- **Current Architecture Audit & Ground-Truth Verification:**
+  - Verified existing Prisma models: `TimetableEntry`, `TeachingAssignment`, and `AttendanceSession` linking directly to `Semester`, `Division`, `Subject`, and `Staff`.
+  - Verified DAL `src/lib/dal/timetableRepository.ts`: 424 lines implementing `getTimetable`, `validateAndCheckConflicts` (enforcing 7 conflict validations: time range, division/semester match, subject/semester match, assignment match, duplicate allocation, faculty clash, division cohort clash, semester cohort clash, and room collision), `createTimetableEntry`, `updateTimetableEntry`, and `cancelTimetableEntry`.
+  - Reconciled lifecycle states: Database stores `ACTIVE` and `CANCELLED`. If unreferenced by attendance, slots are hard-deleted (`DELETED`); if referenced by conducted attendance sessions, slots are soft-cancelled (`CANCELLED`) to preserve statutory attendance audit trails.
+  - Verified existing UI in `src/components/modules/attendance/AttendanceView.tsx` under the `timetable` tab, rendering day card columns (Mon–Sat), day and faculty filters, Add Slot Modal, Edit Slot Modal, and live conflict feedback banners.
+  - Verified existing automated test suite `scripts/test_timetable_workflow.ts`: **70 / 70 assertions passing (100%)**.
+- **Identified Operational Gap & Missing Capabilities:**
+  - Operational void: 0 timetable records in `prisma/dev.db` despite 3 departments, 7 programmes, 34 semesters, 57 subjects, 20 divisions, and 14 staff members.
+  - Practical batch reality: Current schema lacks a `batch` column; division-level scheduling is verified, but sub-division practical batches are deferred as a future capability requiring HOD data confirmation.
+  - Unstructured room modeling: Room locations are free-text strings without normalized registry validation; non-destructive normalizer planned with zero database migrations.
+  - Un-opinionated workload engine: Pure mathematical aggregator planned with `policyThreshold: null` and `status: "NOT_CONFIGURED"` fallback; zero hardcoded caps.
+  - HOD import architecture: 10-step staging, mapping, validation, and reconciliation workflow documented as a future integration milestone.
+- **Master Blueprint Deliverable:**
+  - Formally consolidated Version 2.1 in `docs/WORKSTREAM_4_MASTER_IMPLEMENTATION_BLUEPRINT.md`. Stage 4A holds at owner review gate.
+
+---
+
+## 17. Dated Product Baseline Re-Alignment (21 November 2026)
+
+### Historical Audit Baseline (Preserved for Audit Trail Integrity)
+- **Baseline Date:** October 19, 2026
+- **Git Commit:** `master` @ `f894e9ec1d6e72b82108ea5b6298a758b64292f3`
+- **Database Schema:** 29 tables, SQLite `prisma/dev.db` (749,568 bytes, SHA-256 `66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26`)
+- **Historical Gaps Recorded:** Notices, Attendance, Exams, and Settings existed as active preview prototypes; student portal lacked circular feeds.
+
+### Current Accepted Operational Baseline
+- **Audit Date:** 21 November 2026
+- **Git Branch:** `main` (Accepted baseline commit `5a50dab0259cdb6dc6c49b73faa61303164f5f33`)
+- **Operational Database (`prisma/dev.db`):** 33 tables (expanded from 29 via migration `20261118224500_add_institutional_notices`), 851,968 bytes, active runtime SHA-256 `f1a93d6d0b4c9031e4449d814a977d601cf58fd0b43cf7f1c0ac44c05d112e9b` (evolved legitimately via owner interactive UX testing creating live timetable entries and attendance roll-call records; historical fingerprints `4476f925...`, `1330b5c3...`, and `5e7e8308...` preserved in canonical ledger `docs/PROJECT_COMMIT_LEDGER.md`).
+- **Pre-Migration Backup (`prisma/dev.db.pre_notices_migration.bak`):** 749,568 bytes, SHA-256 `66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26` (Preserved intact).
+- **Workstream 3 Closure:** Formally closed with 100% verified evidence (814 total assertions: 751 isolated + 63 HTTP wire; 0 TypeScript errors).
+- **Workstream 4 Status & Evolution:**
+  - *Stage 4A (Faculty Workload Engine):* Complete. Verified by 50/50 passing tests in `tests/workload_service.test.ts`.
+  - *Stage 4B (Administrative Timetable Matrix Grid & Workload Presentation):* Complete. Verified by 59/59 passing tests in `tests/timetable_workspace.test.ts`.
+  - *Stage 4C (Student & Faculty Portal Viewports):* Formally accepted by owner with documented limitations (`docs/STAGE_4C_FORMAL_OWNER_ACCEPTANCE.md`). Verified by 40/40 passing tests in `tests/portal_viewports.test.ts`.
+  - *Stage 4D (Faculty Timetable-to-Attendance Integration):*
+    - *Pre-Implementation Historical Baseline:* Stage 4D was initially deferred and unauthorized during Stage 4B/4C closeouts; comprehensive pre-implementation proposal was prepared in `docs/STAGE_4D_PRE_IMPLEMENTATION_REVIEW.md`.
+    - *Current Implemented State:* Fully implemented, live UX tested by owner, and verified. Delivers direct 1-click attendance launch from weekly timetable matrix in `FacultyWeeklyTimetableMatrix.tsx` wired into `FacultyPortalView.tsx`. Ineligible slots disabled with tooltip, active current-day slots prefill timetable slot ID, time bounds, date, and session type into attendance sheet modal. Zero schema mutations, staff row-level ownership enforced, compound uniqueness `@@unique([timetableEntryId, sessionDate])` preserved. Verified by 26/26 tests in `tests/timetable_attendance_bridge.test.ts` (175/175 unified tests passing). Full closeout: `docs/STAGE_4D_IMPLEMENTATION_CLOSEOUT.md`.
+- **Stage 4A, 4B, 4C & 4D Implementation Details:**
+  - *Stage 4A:* Pure mathematical workload service (`src/lib/services/workloadService.ts`) and secured server actions (`src/lib/actions/workloadActions.ts`) implementing 7 deterministic classification outcomes (CAT-01 through CAT-07), fail-closed HOD departmental tenancy, authoritative completeness tamper-proofing, and division-null invariants. Verified by 50/50 passing tests in `tests/workload_service.test.ts`.
+  - *Stage 4B:* Weekly timetable matrix grid (`src/components/modules/attendance/TimetableMatrixGrid.tsx`), view switcher (`TimetableViewToggle.tsx`), administrative workload report presentation (`FacultyWorkloadPanel.tsx`), and layout math engine (`timetableLayout.ts`). Features continuous time positioning, dynamic bounds expansion (08:00–18:00 default), side-by-side overlap resolution, grounded room suggestions (strictly derived from loaded entries, no invented registries), and neutral pending completeness handling. Verified by 59/59 passing tests in `tests/timetable_workspace.test.ts`.
+  - *Stage 4C:* Student & Faculty portal viewports. Enhanced `StudentPortalView.tsx` with dedicated `StudentTodayScheduleWidget.tsx` (explicit Asia/Kolkata campus timezone determination, Sunday non-instructional day representation, live midnight day transition, chronological sorting, continuous half-open interval live session status [Upcoming, In Progress, Completed, Scheduled], cancelled slot exclusion, grounded room display) and `FacultyPortalView.tsx` with instructor-specific `FacultyWeeklyTimetableMatrix.tsx` (dual matrix/list view, continuous coordinates, concurrent lab side-by-side overlap distribution, cross-programme teaching commitments display, preserved card-list roll-call action, strict 0-attendance-button boundary in matrix grid).
+  - *Stage 4D:* Faculty timetable-to-attendance launch integration. File inventory:
+    - *Application Source Changes:* `src/components/modules/portal/FacultyPortalView.tsx` (tracked modified), `src/components/modules/portal/FacultyWeeklyTimetableMatrix.tsx` (untracked component modified).
+    - *Existing Documentation Updates:* `CAMPUSOS_PRODUCT_AUDIT.md`, `docs/campusos_real_erp_blueprint_and_roadmap.md`.
+    - *Newly Created Files:* `tests/timetable_attendance_bridge.test.ts` (26 tests), `docs/STAGE_4D_IMPLEMENTATION_CLOSEOUT.md`, `docs/STAGE_4D_PRE_IMPLEMENTATION_REVIEW.md`, `docs/PROJECT_COMMIT_LEDGER.md`.
+- **Current Operational Realities vs Historical Statements:**
+  1. *Institutional Notices:* Now fully operational and verified in both administrative workspace (`/modules/notices`) and recipient portals (`/portal/student`, `/portal/faculty`), with real circular `RPIHM/NOTICES/2026-27/0001` published in `dev.db`.
+  2. *Timetable Scheduling & Attendance:* Live timetable slots (USDS301, etc.) and linked finalized attendance sessions exist in `dev.db`, actively created and verified during owner interactive testing. Complete 175-test Workstream 4 suite passes with zero failures.
+  3. *Unimplemented Operational Modules:* Examinations, Placements, and Facility booking remain in prototype preview. Hostel, Library, and Transport modules are outside the approved scope of the CampusOS ERP project.
 
 
 

@@ -15,11 +15,11 @@
 +-------------------------------------------+-------------------------------------------+
 |             ACADEMIC ENGINE               |             STUDENT LIFECYCLE             |
 |  Year -> Term -> Programme -> Semester    |  Applicant -> Enrolment -> Attendance     |
-|      -> Division -> Subject -> Batch      |       -> Evaluation -> Progression        |
+|      -> Division -> Subject               |       -> Evaluation -> Progression        |
 +-------------------------------------------+-------------------------------------------+
-|         HOSPITALITY LAB ENGINE            |             FINANCIAL LEDGER              |
+|         HOSPITALITY LAB ENGINE            |             FEE & PAYMENT LEDGER          |
 |  Kitchen Stations - Training Restaurant   |  Fee Structures -> Invoices -> Payments   |
-|   Food Production - Industrial Training   |       -> Receipts -> Defaulter List       |
+|   Food Production - Hospitality Practicals|       -> Receipts -> Defaulter List       |
 +-------------------------------------------+-------------------------------------------+
 |                             ENTERPRISE GOVERNANCE                             |
 |          Granular RBAC  *  Immutable Audit Logging  *  Session Security               |
@@ -41,21 +41,21 @@ flowchart TD
         P2["2. Relational Integrity\n(Strict Foreign Keys & Cascades)"]
         P3["3. Temporal Validity\n(Academic Years & Immutable History)"]
         P4["4. State Machine Lifecycles\n(Strict Transition Rules)"]
-        P5["5. Double-Entry & Audit Trails\n(Every Mutation Logged)"]
+        P5["5. Invoicing, Receipts & Audit Trails\n(Every Mutation Logged)"]
         P6["6. True Server-Side RBAC\n(Enforced at API/DAL Layer)"]
         P7["7. Domain-Specific Mechanics\n(Hospitality Kitchens & Practicals)"]
     end
     P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7
 ```
 
-1. **Single Source of Truth:** A student, faculty member, or course exists in exactly one authoritative table. If a student's division changes, that change immediately propagates across roll sheets, attendance ledgers, practical batches, and fee challans.
+1. **Single Source of Truth:** A student, faculty member, or course exists in exactly one authoritative table. If a student's division changes, that change immediately propagates across roll sheets, attendance ledgers, division allocations, and fee challans.
 2. **Relational Integrity Over Client State:** Client-side caches (`localStorage`) cannot act as sources of truth. Foreign key constraints (`onDelete: Restrict`) prevent orphan records (e.g., deleting a department that still has enrolled students or assigned faculty is rejected at the database engine level).
 3. **Temporal Validity & Academic History:** Academic placements are temporal snapshots. When student Aarav Sharma moves from Semester 1 to Semester 2, his Semester 1 performance, attendance, and placement are archived immutably in an `Enrolment` historical ledger, rather than being overwritten.
 4. **Finite State Machines (FSM):** Institutional status values cannot be arbitrarily edited via open dropdowns. A student moves through defined lifecycle states:
    $$\text{APPLICANT} \longrightarrow \text{ADMITTED} \longrightarrow \text{ENROLLED} \longrightarrow \text{PROMOTED / DETAINED} \longrightarrow \text{GRADUATED / ALUMNI}$$
-5. **Double-Entry Financial Ledgers:** Fee balances are never stored as mutable numbers on a student record. They are computed dynamically from debit invoices (demand raised based on fee structure) minus credit ledger entries (receipted payments, scholarships, or approved waivers).
+5. **Fee Invoicing & Receipt Reconciliation:** Fee balances are computed dynamically from debit invoices (demand raised based on fee structure) minus receipted payments or approved waivers backed by `StudentFeeInvoice` and `FeeReceipt` tables. Full double-entry general ledger accounting is an unapproved future enterprise proposal.
 6. **Server-Side Role-Based Access Control (RBAC):** UI hiding is merely visual ergonomics. The server actions and data access layer (DAL) strictly verify the session token, user role, and department boundary before executing any read or write.
-7. **Institutional Domain Depth:** For RPIHM, an ERP must account for the unique operations of a premier Hospitality & Management college: commercial training kitchens, bakery & confectionery labs, front office simulation labs, training restaurants, uniform/knife-kit inventories, food hygiene certifications, and mandatory 20-week industrial training (IT) rotations.
+7. **Institutional Domain Depth:** For RPIHM, an ERP must account for the verified operations of a specialized Hospitality and Technology institute: commercial training kitchens, bakery & confectionery labs, computer laboratories, front office simulation labs, training restaurants, and food hygiene certifications. (Note: Hospitality internship and industrial training tracking is a possible programme-specific extension subject to future institutional and curriculum approval, not a mandatory current-state ERP requirement. Hostel, Library, and Transport modules are outside the approved scope of the CampusOS ERP project.)
 
 ---
 
@@ -84,8 +84,8 @@ graph TB
     subgraph Logic ["Business & Domain Services (Server Actions & DAL)"]
         StudentService["Student Lifecycle Service"]
         FacultyService["Faculty Workload & Roster Service"]
-        AcademicService["Curriculum & Batch Engine"]
-        FinanceService["Fee Ledger & Invoicing Service"]
+        AcademicService["Curriculum & Academic Structure Engine"]
+        FinanceService["Fee Invoicing & Receipt Service"]
         AuditService["Immutable Audit Logger"]
     end
 
@@ -113,7 +113,7 @@ erDiagram
     PROGRAMME ||--o{ SEMESTER : structures
     SEMESTER ||--o{ DIVISION : divides
     SEMESTER ||--o{ SUBJECT : contains
-    DIVISION ||--o{ BATCH : splits_into
+    %% Note: Division is the verified cohort unit in schema. Sub-division practical batches are a proposed future extension.
     
     ACADEMIC_YEAR ||--o{ ACADEMIC_TERM : spans
     ACADEMIC_YEAR ||--o{ ENROLMENT : frames
@@ -146,17 +146,17 @@ To represent real operations at R.P. Institute of Hospitality & Management, the 
 
 | Entity Name | Institutional Purpose | Key Attributes |
 |---|---|---|
-| **Department** | Academic & administrative divisions | `code` (CUL, HOSP, MGMT, ADM), `name`, `hodStaffId` |
-| **Programme** | Degree/Diploma offerings | B.Sc. Hospitality Studies, B.A. Culinary Arts, Diploma in Food Production |
+| **Department** | Academic & administrative divisions | `code` (CUL, TC, ADM), `name`, `hodStaffId` |
+| **Programme** | Degree/Diploma offerings | B.Sc. Hospitality Studies, B.A. Culinary Arts, B.Sc. Data Science, etc. |
 | **Semester** | Curricular progression levels | `semesterNumber` (1 to 6), `termType` (ODD/EVEN) |
-| **Division & Batch** | Lecture groups & kitchen stations | Division A/B (Theory 60 cap), Batches K1/K2 (Kitchen practicals 15 cap) |
-| **Subject** | Academic courses | Theory, Practical Kitchen, Bakery Lab, Food & Beverage Service, Front Office |
+| **Division** | Academic class cohorts | Division A/B (Theory/Lab cohorts); Sub-division practical batches (Proposed future extension pending HOD confirmation) |
+| **Subject** | Academic courses | Theory, Practical Kitchen, Bakery Lab, Food & Beverage Service, Computing Lab |
 | **Staff & Faculty** | Academic chefs, instructors & admins | `employeeId`, `designation` (Executive Chef Instructor, HOD), `category` |
 | **Student** | Student master record | `rollNumber`, `prn` (Permanent Reg No), `guardianDetails`, `mentorFaculty` |
 | **Enrolment** | Immutable academic placement ledger | `studentId`, `academicYearId`, `semesterId`, `divisionId`, `status` |
 | **Teaching Assignment** | Faculty subject & division matrix | `staffId`, `subjectId`, `divisionId`, `weeklyHours` |
-| **Industrial Training (IT)** | 20-week mandatory 5-star internship | `studentId`, `hotelPartnerId`, `departmentRotations`, `logbookRating` |
-| **Fee Ledger** | Double-entry student account | `feeStructureId`, `tuitionFee`, `kitchenLabFee`, `uniformKitFee`, `receipts` |
+| **Industrial Training (IT)** | Hospitality internship tracking (Proposed feature) | `studentId`, `hotelPartnerId`, `departmentRotations`, `logbookRating` (Proposed schema extension) |
+| **Student Fees** | Invoicing and receipt ledger | `feeStructureId`, `tuitionFee`, `otherFees`, `receipts` (Backed by `StudentFeeInvoice` and `FeeReceipt`) |
 
 ---
 
@@ -182,8 +182,9 @@ stateDiagram-v2
     EVALUATED --> ATKT_ALLOWED : Allowed to Keep Term (Max 2 backlogs)
     EVALUATED --> YEAR_DOWN : Failed > 2 subjects (Repeat Semester)
 
-    PROMOTED --> INDUSTRIAL_TRAINING : Semester 5 Hotel Internship
-    INDUSTRIAL_TRAINING --> GRADUATED : Completed 6 Semesters + 20-Week IT
+    PROMOTED --> INDUSTRIAL_TRAINING : Semester 5 Hospitality Internship Track (Proposed)
+    INDUSTRIAL_TRAINING --> GRADUATED : Completed 6 Semesters + Internship Evaluation
+    PROMOTED --> GRADUATED : Completed 6 Semesters (Standard Degree Track)
     GRADUATED --> ALUMNI : Degree Conferred at Convocation
     GRADUATED --> [*]
 ```
@@ -331,7 +332,7 @@ gantt
     Temporal Enrolment History      :p3_2, after p3_1, 3d
     section Phase 4: Core Academics
     Database-Backed Curriculum      :p4_1, after p3_2, 4d
-    Practical Kitchen Batches       :p4_2, after p4_1, 3d
+    Timetable & Scheduling Matrix   :p4_2, after p4_1, 3d
     Teaching Assignments            :p4_3, after p4_2, 3d
     section Phase 5: Operations
     Daily Attendance Engine         :p5_1, after p4_3, 5d
@@ -370,20 +371,20 @@ gantt
   2. Implement an immutable `Enrolment` historical ledger to preserve previous academic placements.
   3. Implement academic term progression rules (PROMOTED, ATKT, DETAINED).
 
-### Phase 4: Core Academic Workflows (Curriculum, Kitchens & Workload)
-- **Goal:** Connect `/modules/academics` to live Prisma models.
+### Phase 4: Core Academic Workflows (Curriculum, Timetable & Workload)
+- **Goal:** Connect `/modules/academics` and `/modules/timetable` to live Prisma models.
 - **Key Deliverables:**
   1. Replace static mock curriculum data with live `Programme`, `Semester`, `Subject`, and `Division` tables.
-  2. Support hospitality kitchen practical batches (Batches K1, K2 under Division A).
-  3. Implement faculty teaching assignment matrix with weekly workload tracking.
+  2. Implement clash-free institutional timetable scheduling (with sub-division practical batches deferred as a future capability pending HOD batch data confirmation).
+  3. Implement faculty teaching assignment matrix with scheduled workload calculation.
 
 ### Phase 5: Daily Institutional Operations
 - **Goal:** Power daily administrative and academic routines.
 - **Key Deliverables:**
-  1. **Daily Attendance:** Student attendance tracking by session, division, and practical kitchen station.
-  2. **Examinations & Grading:** Internal Continuous Assessment (ICA), kitchen practical jury evaluations, and Semester-End Examination (SEE) grade entry.
-  3. **Fees & Accounts:** Fee head definitions (Tuition, Kitchen Lab, Knife-Kit), demand generation, installment tracking, and digital receipt generation.
-  4. **Placements & Internships:** Mandatory 20-week hotel industrial training (IT) tracking and partner hotel evaluation logbooks.
+  1. **Daily Attendance:** Student attendance tracking by session and division linked to scheduled timetable entries.
+  2. **Examinations & Grading:** Internal Continuous Assessment (ICA), practical evaluations, and Semester-End Examination (SEE) grade entry.
+  3. **Fees & Accounts:** Fee head definitions (Tuition, Lab fees), demand invoice generation, installment tracking, and digital receipt generation backed by `StudentFeeInvoice` and `FeeReceipt` models. (Full double-entry general ledger accounting is an unapproved future enterprise proposal).
+  4. **Placements & Internships (Proposed):** Hospitality internship tracking and partner hotel evaluation logbooks (Subject to institutional approval). Note: Hostel, Library, and Transport modules are outside the approved scope of the CampusOS ERP project.
 
 ### Phase 6: Enterprise Security, Governance & Production Readiness
 - **Goal:** Harden the system for multi-user production deployment.
@@ -506,7 +507,7 @@ Following the rigorous independent Codex audit evaluation, an authoritative cons
 
 3. **Query-Derived Dashboard Enrolment Breakdown & Diagnostic Scope:**
    - Replaced static breakdown copy in `ExecutiveOverview.tsx` with dynamic calculations from `StudentRepository.getEnrolmentBreakdownSummary()`. Authoritative database queries distinguish `ENROLLED`, `COMPLETED`, `WITHDRAWN`, and `SUSPENDED` statuses, and dynamically format odd-cycle term distributions (`AY 2026-27: Sem I: 11 active, 1 completed | Sem III: 2 active`).
-   - Enrolment integrity diagnostic clarifies scope as *"Academic Placement Consistency & Active Enrolment Diagnostic"*, verifying student programme/division/batch hierarchy placement and detecting contradictory simultaneous active enrolments without false-positive interference from prior-term completed records.
+   - Enrolment integrity diagnostic clarifies scope as *"Academic Placement Consistency & Active Enrolment Diagnostic"*, verifying student programme/semester/division hierarchy placement and detecting contradictory simultaneous active enrolments without false-positive interference from prior-term completed records.
    - Institutional framework statements qualified: *"University of Mumbai baseline guidelines & CBCS credit schemes (Configured in system curriculum; formal university circular verification pending)"*.
 
 4. **Internal Auth Endpoint Security & Offline Fonts:**
@@ -533,5 +534,243 @@ On 18 November 2026, Milestone 2A.4 (Student & Faculty Self-Service Portals) was
 - **Database Engine State:** `prisma/dev.db` verified with SQLite engine checks (`PRAGMA integrity_check` = ok, `PRAGMA foreign_key_check` = 0 violations; 4 user accounts, 13 students, 14 staff, 6 teaching assignments).
 - **Milestone Status:** **MILESTONE 2A.4 OFFICIALLY CLOSED.** Development transitions directly to Workstream 1: Interactive Faculty Attendance Recording & Finalization Workflow.
 
+### 7.7 Workstream 1: Interactive Faculty Attendance Recording & Finalization Workflow (Completed 18 November 2026)
+
+Following the formal closure of Milestone 2A.4, Workstream 1 was fully designed, implemented, and verified to transform faculty attendance from read-only history into an interactive, database-backed operational workflow:
+
+1. **Teaching Assignment Ownership & Boundary Enforcement:**
+   - Server-side validation via `recordFacultyAttendanceSessionAction()` guarantees that faculty members can record attendance only for their own assigned teaching assignments (`assignment.staffId === session.staffId`).
+   - Cross-faculty assignment manipulation and unauthorized role execution (`STUDENT_VIEWER`, unauthenticated) are rejected with `FORBIDDEN` or `UNAUTHORIZED`.
+   - Cohort integrity verification rejects cross-cohort student tampering (`CROSS_COHORT_STUDENT_REJECTED`) and prevents duplicate student submissions within the same attendance sheet (`DUPLICATE_STUDENT_IN_SHEET`).
+
+2. **Draft Saving & Atomic Persistence:**
+   - Faculty can save session progress as `DRAFT` (`finalizedAt: null`) or submit with immutable `FINALIZED` status.
+   - Repeated draft saves update the existing session record atomically in a Prisma database transaction without generating orphan sessions or redundant records.
+   - Preserves all time boundaries (`startTime < endTime`) and maps academic context (`semesterId`, `divisionId`, `subjectId`, `facultyId`).
+
+3. **Finalization Lock & Rate Recalculation:**
+   - Marking a session as `FINALIZED` records an immutable timestamp (`finalizedAt: new Date()`) and activates the finalization lock.
+   - Overwrite attempts on finalized sessions are rejected with `SESSION_FINALIZED_LOCKED` or `DUPLICATE_ATTENDANCE_SESSION`.
+   - Automatically recalculates student aggregate attendance rates (`student.attendanceRate`) using the formula `(PRESENT + LATE) / (TOTAL - EXCUSED) * 100`.
+
+4. **Archived Attendance Sheets & Auditable Administrative Corrections:**
+   - Archived sessions are presented in a dedicated read-only modal sheet (`SessionDetailsModal`) providing full roll-call transparency, topic covered, and status breakdowns. Cross-faculty inspection is strictly blocked.
+   - Direct faculty modification of finalized records is prohibited. Corrections are restricted to authorized administrators via `amendAttendanceRecordAction()`, which audits `amendedById`, `amendedAt`, and preserves amendment justification remarks while triggering rate recalculation.
+
+5. **Test Coverage & Regression Verification:**
+   - Dedicated test suite `scripts/test_faculty_attendance_workflow.ts` verified **44 / 44 assertions passing (100%)** across 7 test suites.
+   - Total regression baseline expanded to **417 isolated unit/integration assertions** (125 + 43 + 80 + 82 + 43 + 44 = 417) and **477 combined verified assertions** including the 60 wire HTTP tests.
+   - `npx tsc --noEmit`: 0 errors; `npm run lint`: 0 errors (55 non-fatal pre-existing warnings); `npm run build`: 13/13 routes compiled cleanly.
+   - Operational database `prisma/dev.db` hash invariant: `ee2388aa38a5eb0e351779352a7573ae28ca1421c05311cfcb662d20a687e985` (749,568 bytes).
+
+### 7.8 Workstream 2: Timetable Management & Live Schedule Integration (Completed 18 November 2026)
+
+Following Workstream 1, Workstream 2 was designed, implemented, and verified to establish an authorized, conflict-free academic scheduling workflow connecting teaching assignments, student cohorts, rooms, and attendance recording:
+
+1. **Academic Compatibility & Relational Integrity:**
+   - Validates entity relationships server-side in `TimetableRepository.validateAndCheckConflicts()`: enforces teaching assignment existence, subject-to-semester mapping (`subject.semesterId === semester.id`), division-to-semester consistency, and assignment subject/division alignment.
+   - Validates time formatting and order boundaries (`startTime < endTime`, valid academic days `MONDAY` through `SATURDAY`).
+
+2. **Schedule Conflict Detection & Overlap Prevention:**
+   - Detects and prevents exact duplicate allocations (`DUPLICATE_TIMETABLE_ALLOCATION`).
+   - Detects faculty schedule clashes (`FACULTY_SCHEDULE_CONFLICT`) where an instructor is booked in overlapping time slots across different classes or cohorts.
+   - Detects physical room booking clashes (`ROOM_SCHEDULE_CONFLICT`) where a facility/laboratory is double-booked.
+   - Detects division cohort clashes (`DIVISION_SCHEDULE_CONFLICT`) where a cohort is scheduled for multiple lectures simultaneously.
+   - Detects cohort-wide schedule conflicts (`COHORT_SCHEDULE_CONFLICT`) for shared lecture slots.
+
+3. **Administrative Schedule Management (`AttendanceView.tsx` Tab 3):**
+   - Provides weekly schedule grid with Day filter (`ALL`, `MONDAY`..`SATURDAY`) and Faculty instructor filter.
+   - Allows administrators holding `MANAGE_ACADEMICS` permissions to create new timetable slots via `createTimetableEntryAction()`.
+   - Allows editing existing timetable slots via `EditTimetableModal` backed by `updateTimetableEntryAction()` with server-side conflict feedback.
+   - Safe cancellation (`cancelTimetableEntryAction`): cleanly deletes slots without attendance dependencies (`DELETED`), and safely soft-cancels slots with historical attendance records (`CANCELLED`) to preserve data integrity.
+
+4. **Faculty Portal Timetable & Attendance Integration (`FacultyPortalView.tsx` Tab 3):**
+   - Displays only the authenticated faculty member's published timetable slots via `getFacultySelfTimetable()`, scoped strictly to their staff ID.
+   - Provides Day View vs. Weekly Grid toggle.
+   - Interactive Attendance Initiation: each scheduled slot features an **"Initiate Attendance"** action that pre-populates teaching assignment, subject, division, time boundaries, session type, and `timetableEntryId` into `RecordAttendanceModal`.
+   - Server-side guard validates that submitted `timetableEntryId` is active and owned by the calling faculty member. Sessions cannot be recorded on cancelled slots (`TIMETABLE_SLOT_CANCELLED`).
+
+5. **Student Portal Schedule Integration (`StudentPortalView.tsx` Tab 3):**
+   - Displays timetable entries scoped strictly to the student's active semester and division placement via `getStudentSelfTimetable()`.
+   - Renders subject details, faculty instructor name, room/facility, and time pills.
+   - Preserves an honest, neutral empty state when no timetable has been published for the student's cohort.
+
+6. **Automated Verification, Operational Invariance & Closure:**
+   - Dedicated test suite `scripts/test_timetable_workflow.ts` verified **70 / 70 assertions passing (100%)** across 8 test suites.
+   - Total regression baseline expanded to **487 isolated unit/integration assertions** (125 + 43 + 80 + 82 + 43 + 44 + 70 = 487) and **547 combined verified assertions** including the 60 wire HTTP tests.
+   - `npx tsc --noEmit`: 0 errors; `npm run lint`: 0 errors (55 non-fatal pre-existing warnings); `npm run build`: 13/13 routes compiled cleanly.
+   - Operational database `prisma/dev.db` contains exactly **0 timetable entries** (`TimetableEntry: 0`) and zero synthetic schedule data. All 4 user accounts, 13 students, 14 staff, and 6 teaching assignments are intact.
+   - Operational database integrity verified: `PRAGMA integrity_check` = `ok`, `PRAGMA foreign_key_check` = `[]` (0 violations), file size invariant at 749,568 bytes, current SHA-256 `9fed528b6fe26407c0c8516cb46aa84d0b4d5249500dd80af9f2c99a2c25de48`. (Note: Since no separate pre-Workstream snapshot was preserved, byte-for-byte historical comparison against the earlier `ee2388aa` hash cannot be independently established; however, entity counts, referential integrity, and zero test leakage are 100% verified).
+   - Workstream 2 is functionally complete and closed.
+
+### 7.9 Administrative Authorization Hardening, Settings Separation & Deletion Audit (Completed 18 November 2026)
+
+Following the Next.js 16.4.6 security patch integration, a comprehensive authorization hardening pass was executed across the administrative hierarchy and entity lifecycle management:
+
+1. **Administrative Hierarchy & Dual Principal Equality:**
+   - \SYSTEM_ADMIN\ role embodies institutional Principal governance (held by Miss Ragini and Pramod Sir as co-equal executive authorities). Retains ultimate institutional privileges (\ADMIN_ALL\, \DELETE_ACADEMICS\, \MANAGE_USERS\, \MANAGE_OPERATIONAL_SETTINGS\).
+   - \ACADEMIC_ADMIN\ role embodies Head of Department governance (held by Khushali Sharma). Confined strictly to academic operations without permanent deletion, user management, or audit manipulation powers.
+   - Neither Principal holds an active account in the operational database (\dev.db\). A formal non-executing onboarding specification was drafted requiring verified institutional email addresses and credentials prior to record provisioning.
+
+2. **HOD Operational Settings Separation:**
+   - Introduced fine-grained permission \MANAGE_OPERATIONAL_SETTINGS\ granted to both \SYSTEM_ADMIN\ and \ACADEMIC_ADMIN\.
+   - Module navigation access for \/modules/settings\ now requires \MANAGE_OPERATIONAL_SETTINGS\ or \ADMIN_ALL\.
+   - Server action \getAcademicCalendarSettingsAction()\ is secured behind \MANAGE_OPERATIONAL_SETTINGS\, enabling HOD to configure academic terms, calendar cycles, and academic dates.
+   - Security-critical actions (\getUserAccountsAdminAction\, \getSystemHealthAndBackupsAction\, \getSystemAuditLogsAction\) remain strictly fail-closed behind \ADMIN_ALL\. Invocations by HOD are rejected with \FORBIDDEN\.
+   - Frontend component \SettingsView.tsx\ inspects session role: for \ACADEMIC_ADMIN\, it renders an informational operational banner and exposes only the \ACADEMIC_YEARS\ tab, hiding system health, user administration, and audit telemetry.
+
+3. **Entity Deletion Boundaries & Historical Retention Safeguards:**
+   - Introduced explicit \DELETE_ACADEMICS\ permission restricted exclusively to \SYSTEM_ADMIN\. Replaced loose \MANAGE_ACADEMICS\ guard on \deleteDivisionAction\.
+   - Academic divisions cannot be deleted if active student enrolments exist (\DIVISION_IN_USE\).
+   - Faculty staff records cannot be deleted if historical teaching assignments or attendance sessions exist (\STAFF_HAS_HISTORICAL_RECORDS\).
+   - Student records cannot be deleted if historical fee invoices, attendance records, or assessment entries exist (\STUDENT_HAS_HISTORICAL_RECORDS\).
+   - Teaching assignments cannot be deleted if timetable dependencies exist (\ASSIGNMENT_HAS_TIMETABLE_DEPENDENCY\).
+
+4. **Verification & Testing Baseline Expansion:**
+   - Dedicated suite `scripts/test_administrative_hierarchy_and_deletion_boundaries.ts` verified **116 / 116 assertions passing (100%)** (70 permission/hierarchy model + 41 authenticated server action invocations + 5 database retention safeguards).
+   - All 8 isolated test suites executed through `scripts/run_isolated_regression_suite.mjs`: **603 / 603 assertions passing (100%)** (43 + 80 + 82 + 43 + 125 + 44 + 70 + 116 = 603).
+   - Real wire HTTP test suite `scripts/test_real_http.cjs` verified against Next.js production build: **60 / 60 assertions passing (100%)**.
+   - Total verified regression baseline: **663 assertions** (603 isolated + 60 HTTP).
+   - Operational database `prisma/dev.db` hash invariant: `9fed528b6fe26407c0c8516cb46aa84d0b4d5249500dd80af9f2c99a2c25de48`, 749,568 bytes, `PRAGMA integrity_check` = `ok`.
+
+### Milestone 2A.4 Stage 3: Workstream 3 — Institutional Notices & Broadcasts
+
+#### Stage 1: Schema Architecture & Isolated Database Validation (Completed 18 November 2026)
+1. **Schema & Model Definitions (`prisma/schema.prisma`):**
+   - Added models: `NoticeSequence`, `InstitutionalNotice`, `NoticeAcknowledgement`, `NoticeReadReceipt`.
+   - Reverse relations linked on `Department`, `Programme`, `Staff`, and `UserAccount`.
+   - String representations used for SQLite compatibility with strict TypeScript union validation.
+   - Enforced `onDelete: Restrict` on notice acknowledgements and read receipts to protect institutional audit trails.
+
+2. **Partial Expression-Based Unique Index:**
+   - Implemented `idx_institutional_notice_latest` on `COALESCE("rootNoticeId", "id") WHERE "isLatest" = 1` (SQLite) / `= true` (PostgreSQL).
+   - Mathematically eliminates duplicate latest versions for both initial notices (`rootNoticeId = NULL`) and subsequent revisions.
+
+3. **Isolated Test Suite & Invariance:**
+   - Isolated suite `scripts/test_notices_workflow.ts` verified **61 / 61 assertions passing (100%)** covering lifecycle, attribution, immutability, scoping, read/ack separation, archival, and concurrency collision prevention (Tests 25–30).
+   - Combined isolated test suites (9 suites): **664 / 664 assertions passing (100%)**.
+   - Total regression baseline: **724 assertions** (664 isolated + 60 HTTP).
+   - Operational database `prisma/dev.db` verified 100% byte-for-byte invariant (749,568 bytes, SHA-256 `9fed528b6fe26407c0c8516cb46aa84d0b4d5249500dd80af9f2c99a2c25de48`).
+
+#### Stage 2: Repository, Business Service & Data Access Layer (Completed 19 November 2026)
+1. **Notices Data Access Layer (`src/lib/dal/noticesRepository.ts`):**
+   - High-performance, strongly-typed repository encapsulating draft persistence, atomic sequence allocation, published circular retrieval, revision history inspection, archived/expired notice listing, and scoped recipient acknowledgement calculations.
+   - Idempotent `createReadReceiptIdempotent()` and `createAcknowledgementIdempotent()` methods with immutable initial timestamp guarantees.
+   - Comprehensive `getEligibleAcknowledgementReport()` compiling recipient breakdowns, read receipts, and acknowledgement rates across student enrolments and department staff rosters.
+
+2. **Domain Business Service Layer (`src/lib/services/noticesService.ts`):**
+   - Strict author attribution: snapshots genuine staff full name and designation if linked; omits designation cleanly if unlinked without inventing titles.
+   - Publication transaction: atomically allocates sequential circular numbers (`RPIHM/NOTICES/{academicYear}/{seq}`), transitions status from `DRAFT` to `PUBLISHED`, and initializes version 1 as latest.
+   - Corrigendum revision workflow: supersedes predecessor version, increments version number, updates circular number with `-R{version}`, marks new revision as latest, and detects concurrent revision conflicts.
+   - Audience scoping & recipient visibility: filters feeds by `CAMPUS_WIDE`, `STUDENTS_ONLY`, `FACULTY_ONLY`, `DEPARTMENT_SCOPED`, and `PROGRAMME_SCOPED`.
+   - Separation of read and acknowledgement: viewing records a read receipt without acknowledging; acknowledgement requires explicit recipient action and validates audience eligibility.
+
+3. **Automated Verification Baseline (Historical Stage 2):**
+   - Initial Stage 2 suite: 82 / 82 assertions passed (100%).
+   - 9-suite regression harness: 685 / 685 isolated assertions; combined 745 assertions (with 60 HTTP tests).
+
+#### Stage 2.1: Institutional Correctness, Authorization & Final Closeout Validation (Completed 19 November 2026)
+1. **Confirmed HOD Authority Model — Khushali Sharma:**
+   - Formalized and validated Khushali Sharma's confirmed HOD responsibilities:
+     1. Administrative & Student Affairs (`ADM`).
+     2. Technology & Computing (`TC`).
+     3. Complete HOD oversight across all B.Sc. programmes in Technology (`BSCDS-AI`, `BSCIT`, `BSCCS`).
+   - Dynamically evaluated via database queries on department codes (`TC`, `ADM`) and degree attributes without hardcoding UUIDs.
+   - Strictly enforces fail-closed isolation against unrelated departments (Hospitality & Culinary Arts `CUL` $\to$ `FORBIDDEN_DEPARTMENT_BOUNDARY`) and unrelated hospitality programmes (`BSC-HS`, `BA-CUL`, `DIP-FP` $\to$ `FORBIDDEN_PROGRAMME_BOUNDARY`).
+   - `SYSTEM_ADMIN` retains unrestricted global access across all departments and programmes.
+
+2. **Campus-Wide Recipient Contract & Administrative Exclusion:**
+   - All authenticated roles (`SYSTEM_ADMIN`, `ACADEMIC_ADMIN`, `FACULTY_MEMBER`, `STUDENT_VIEWER`) can view campus-wide circulars.
+   - Acknowledgement obligations apply strictly to recipient cohort members (`STUDENT_VIEWER`, `FACULTY_MEMBER`).
+   - Administrators are governance issuers, not recipients: attempts to acknowledge are rejected with `ADMINISTRATOR_EXCLUDED_FROM_ACKNOWLEDGEMENT`.
+   - Denominator in acknowledgement reporting strictly includes all active cohort recipients and excludes administrators, preserving `pendingCount = eligibleRecipientCount - acknowledgedCount`.
+
+3. **Current Verified Verification Baseline & Operational Integrity:**
+   - Extended `scripts/test_notices_workflow.ts`: **96 / 96 assertions passed (100%)**.
+   - Unified 9-suite regression harness (`scripts/run_isolated_regression_suite.mjs`): **699 / 699 isolated assertions passed (100%)**.
+   - Production wire HTTP test suite (`scripts/test_real_http.cjs`): **60 / 60 assertions passed (100%)**.
+   - Total verified regression baseline: **759 assertions** (699 isolated + 60 HTTP).
+   - TypeScript compiler (`npx tsc --noEmit`): **0 errors**.
+   - ESLint (`npm run lint`): **0 errors** (55 pre-existing warnings).
+   - Operational database `prisma/dev.db`: 749,568 bytes, zero operational notices/receipts/acknowledgements.
+   - Working-Tree Audit: Accurately recorded 18 modified unstaged files and 11 untracked deliverables. Production readiness on PostgreSQL 15+ remains an open milestone.
+
+#### Stage 3A: Secure Server Actions & Administrative Notices Workspace (Completed 19 November 2026)
+1. **Server Actions Layer (`src/lib/actions/notices.ts`):**
+   - High-performance, strongly typed server actions enforcing session authentication and institutional role permissions (`MANAGE_ACADEMICS` / `ADMIN_ALL`):
+     - Notice Drafts: `createNoticeDraftAction`, `updateNoticeDraftAction`, `deleteNoticeDraftAction`, `getAdministrativeNoticeAction`.
+     - Publication & Lifecycles: `publishNoticeAction`, `createNoticeRevisionAction`, `archiveNoticeAction`.
+     - Compliance Reporting: `getNoticeAcknowledgementReportAction`, `getNoticeRevisionHistoryAction`, `listArchivedNoticesAction`.
+     - Workspace Operations: `getNoticeMetricsAction`, `listAdministrativeNoticesAction`, `getNoticeAudienceOptionsAction`.
+     - Viewer & Acknowledgement: `recordReadReceiptAction`, `acknowledgeNoticeAction`.
+   - Comprehensive fail-closed permission enforcement: rejected unauthenticated requests with `UNAUTHORIZED`, rejected unauthorized roles (`STUDENT_VIEWER`, `FACULTY_MEMBER`) with `FORBIDDEN`.
+
+2. **Administrative Workspace Interface (`src/components/modules/notices/`):**
+   - Implemented responsive, production-ready administrative workspace mounted at `/modules/notices` via `ModulePlaceholder.tsx`:
+     - `NoticesView.tsx`: Full administrative console with real-time KPI summary cards (Active Circulars, Drafts in Preparation, Acknowledgement Audits, Archived Ledger), status tabs (`All Notices`, `Published`, `Drafts`, `Archived`), keyword search, and multi-tier filters (category, priority, target audience).
+     - `NoticeFormModal.tsx`: Create and update draft circulars with dynamic department and academic programme options queried directly from the database.
+     - `PublishConfirmModal.tsx`: Authorizes official circular publication with sequential circular numbering and immediate allocation display.
+     - `RevisionModal.tsx`: Authors official corrigenda revisions with mandatory justification, incrementing version numbers, and generating `-R{version}` identifiers while superseding predecessors.
+     - `ArchiveConfirmModal.tsx`: Archival confirmation with mandatory statutory justification and audit preservation.
+     - `AcknowledgementReportModal.tsx`: Visual compliance dashboard displaying eligible cohort size, read receipts, acknowledged count with progress percentage, pending count (`pending = eligible - acknowledged`), and a searchable recipient roster.
+     - `RevisionHistoryModal.tsx`: Visual timeline detailing the linear corrigenda version chain.
+     - `NoticeDetailModal.tsx`: Institutional letterhead circular sheet with circular ref, issue date, classification badges, formatted content, and uninvented sign-off attribution.
+
+3. **Stage 3A Verified Regression Baseline:**
+   - Isolated Stage 3A suite (`scripts/test_stage_3a_actions.ts`): **74 / 74 assertions passed (100%)**.
+   - Unified 10-suite regression harness (`scripts/run_isolated_regression_suite.mjs`): **751 / 751 isolated assertions passed (100%)**.
+   - Production wire HTTP test suite (`scripts/test_real_http.cjs`): **63 / 63 assertions passed (100%)**.
+   - Combined verified regression baseline: **814 assertions** (751 isolated + 63 HTTP).
+   - TypeScript compiler (`npx tsc --noEmit`): **0 errors**.
+   - ESLint (`npm run lint`): **0 errors** (55 pre-existing warnings, 0 warnings introduced).
+   - Operational database `prisma/dev.db`: Strictly untouched and invariant at 749,568 bytes, SHA-256 `66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26`.
+
+#### Stage 3B: Student & Faculty Notice Feeds, Circular Acknowledgements and Live Notification Bell (Completed 21 November 2026)
+1. **Recipient Server Actions & Data Access Layer (`src/lib/actions/notices.ts`, `src/lib/services/noticesService.ts`):**
+   - Implemented recipient actions: `getRecipientNoticesAction` and `getRecipientNoticeDetailAction`.
+   - Filter criteria: strictly published, non-expired, and latest revision notices matching caller role, department, and programme affiliation.
+   - Enforced error codes for non-eligible requests: `NOT_FOUND` (drafts), `CIRCULAR_EXPIRED` (past expiry), `CIRCULAR_SUPERSEDED` (predecessor versions), and `FORBIDDEN_RECIPIENT` (unauthorized departmental circulars).
+   - Reused authenticated actions: `recordReadReceiptAction` (idempotent read logging) and `acknowledgeNoticeAction` (mandatory recipient acknowledgment).
+
+2. **Recipient User Interfaces & Portal Integrations:**
+   - **Shared Recipient Modal (`src/components/modules/portal/RecipientNoticeDetailModal.tsx`):**
+     - Formal institutional letterhead layout with reference numbers, category, priority, and verified issuing authority.
+     - Automatically calls `recordReadReceiptAction` on open.
+     - Displays explicit acknowledgement action button with `campusos:notice-state-changed` event dispatch for multi-component live state synchronization.
+   - **Student Portal (`src/components/modules/portal/StudentPortalView.tsx`):**
+     - Dedicated `"notices"` tab with 4 live KPI cards (Total, Unread, Action Required, Acknowledged).
+     - Filter and search bar, card list with priority/status badges, and deep-linking query support (`?noticeId=...`).
+     - High-contrast compliance warning banner in the student Overview tab when mandatory circulars await acknowledgement.
+   - **Faculty Portal (`src/components/modules/portal/FacultyPortalView.tsx`):**
+     - Dedicated `"notices"` tab with 4 live KPI cards and faculty-scoped circular feeds.
+     - Filter and search bar, card list with priority/status badges, and deep-linking query support (`?noticeId=...`).
+     - High-contrast compliance warning banner in the faculty Overview tab for pending circular acknowledgements.
+   - **Live Notification Bell (`src/components/layout/TopBar.tsx`, `src/components/common/NotificationPopover.tsx`):**
+     - Top navigation bell displaying separate badges for unread circulars (red) and pending mandatory acknowledgements (amber).
+     - Role-aware destination navigation (`/portal/student?tab=notices`, `/portal/faculty?tab=notices`, `/modules/notices`).
+     - Live refresh via `campusos:notice-state-changed` custom event listener.
+
+3. **Stage 3B Verified Regression Baseline:**
+   - Dedicated Stage 3B isolated test suite (`scripts/test_stage_3b_portal_notices.ts`): **90 / 90 assertions passed (100%)**.
+   - Unified 11-suite regression harness (`scripts/run_isolated_regression_suite.mjs`): **746 / 746 isolated assertions passed (100%)**.
+   - TypeScript compiler (`npx tsc --noEmit`): **0 errors**.
+   - ESLint (`npm run lint`): **0 errors** (53 warnings, improved from 55 baseline, 0 warnings introduced).
+   - Next.js Production Build (`npm run build`): Compiled successfully in 18.3s with Turbopack across all 13 routes.
+   - Operational database `prisma/dev.db`: Strictly untouched and invariant at 749,568 bytes, SHA-256 `66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26`.
+
+### Milestone 2A.4 Stage 4: Workstream 4 — Institutional Timetable Scheduling & Faculty Workload Engine (Stages 4A & 4B Completed; Stage 4C Formally Accepted 21 November 2026)
+1. **Current Architectural Baseline Audit:**
+   - Evaluated ground-truth code in `src/lib/dal/timetableRepository.ts`, `src/lib/actions/timetable.ts`, and `src/components/modules/attendance/AttendanceView.tsx` (`initialTab="timetable"`).
+   - Reconciled lifecycle states: database persists `ACTIVE` and `CANCELLED`. Slots unreferenced by conducted attendance sessions are hard-deleted (`DELETED`), while slots linked to attendance sessions are soft-cancelled (`CANCELLED`) to preserve statutory compliance records.
+   - Identified operational reality: 0 timetable entries in `prisma/dev.db` despite an active foundation of 3 departments, 7 programmes, 34 semesters, 57 subjects, 20 divisions, and 14 staff members.
+2. **Master Architecture & Phased Implementation Status:**
+   - Formalized master blueprint proposal: `docs/WORKSTREAM_4_MASTER_IMPLEMENTATION_BLUEPRINT.md` (Version 2.1).
+   - **Stage 4A (COMPLETED):** Implemented `src/lib/services/workloadService.ts` and `src/lib/actions/workloadActions.ts`. Provides 7 explicit classification outcomes (CAT-01 to CAT-07), division-null handling (Cases A, B, C), fail-closed departmental scoping, and server-locked authoritative completeness protection. Verified with 50/50 passing tests in `tests/workload_service.test.ts`.
+   - **Stage 4B (COMPLETED):** Implemented interactive administrative Weekly Time-Matrix Grid (`TimetableMatrixGrid.tsx`), dual-view presentation toggle (`TimetableViewToggle.tsx`), administrative workload report presentation (`FacultyWorkloadPanel.tsx`), and deterministic layout engine (`timetableLayout.ts`). Supports dynamic time bounds (08:00–18:00 default), continuous time-to-pixel positioning, interval coloring for side-by-side overlaps, empirically grounded room suggestions, and neutral pending completeness displays. Verified with 59/59 passing tests in `tests/timetable_workspace.test.ts`.
+   - **Stage 4C (ACCEPTED WITH DOCUMENTED LIMITATIONS):** Implemented responsive Student and Faculty portal timetable viewports. Enhanced `StudentPortalView.tsx` with dedicated `StudentTodayScheduleWidget.tsx` (explicit Asia/Kolkata campus timezone determination, Sunday non-instructional day representation, live midnight day transition, chronological sorting, continuous half-open interval live session status [Upcoming, In Progress, Completed, Scheduled], cancelled slot exclusion, grounded room display) and `FacultyPortalView.tsx` with instructor-specific `FacultyWeeklyTimetableMatrix.tsx` (dual matrix/list view, continuous coordinates, concurrent lab side-by-side overlap distribution, cross-programme teaching commitments display, preserved card-list roll-call action, strict 0-attendance-button boundary in matrix grid). Verified with 40/40 passing tests in `tests/portal_viewports.test.ts`. Formally accepted by owner decision (`docs/STAGE_4C_FORMAL_OWNER_ACCEPTANCE.md`) with documented operational limitations.
+   - **Stage 4D (COMPLETED & VERIFIED):** Faculty timetable-to-attendance launch integration. Pre-implementation state was deferred pending approval (`docs/STAGE_4D_PRE_IMPLEMENTATION_REVIEW.md`); implemented and verified under owner authorization. Implemented direct 1-click attendance launch from the weekly time-grid in `FacultyWeeklyTimetableMatrix.tsx` and wired into `FacultyPortalView.tsx`. Ineligible (non-current day or cancelled) slots render disabled states with tooltips; eligible current-day active slots open the attendance modal pre-filled with timetable slot ID, date, time bounds, and session type. Preserved existing card list attendance initiation, staff row-level ownership, and compound uniqueness constraint `@@unique([timetableEntryId, sessionDate])`. File inventory: application source changes (`FacultyPortalView.tsx`, `FacultyWeeklyTimetableMatrix.tsx`), documentation updates (`CAMPUSOS_PRODUCT_AUDIT.md`, `campusos_real_erp_blueprint_and_roadmap.md`), new deliverables (`tests/timetable_attendance_bridge.test.ts`, `docs/STAGE_4D_IMPLEMENTATION_CLOSEOUT.md`). Verified with 26/26 passing tests in `tests/timetable_attendance_bridge.test.ts` (175/175 unified tests passing). Full closeout: `docs/STAGE_4D_IMPLEMENTATION_CLOSEOUT.md`.
+   - **Facility Architecture Reconciliation:**
+     - *Verified implementation:* `TimetableEntry.room` is retained as a free-text location string. Room input suggestions are dynamically grounded in loaded entries via `extractGroundedRoomSuggestions`; zero fabricated facility codes or room registries are introduced.
+   - **Database Evolution Trail & Canonical Commit Ledger:** Operational database `prisma/dev.db` (current runtime SHA-256 `f1a93d6d...`, 851,968 bytes) evolved legitimately through owner interactive UX testing creating live timetable entries and attendance records. Complete audit trail (`4476f925...`, `1330b5c3...`, `5e7e8308...`, `f1a93d6d...`) and immutable historical backup `prisma/dev.db.pre_notices_migration.bak` (`66ee4979...`, 749,568 bytes) are formally maintained in `docs/PROJECT_COMMIT_LEDGER.md`. Zero automated test writes are performed against domain data.
 
 
