@@ -20,6 +20,9 @@ The institution is modeled as a specialized hospitality and technology institute
 
 ## 2. Empirical Audit of Existing Academic Foundation
 
+> [!NOTE] Historical Readiness Snapshot (21 November 2026)
+> The record counts, entity relationships, and operational gaps in Sections 2 and 3 represent an empirical snapshot captured on **21 November 2026** prior to the authorization and execution of Workstream 4 (Institutional Timetable & Workload). These historical figures are preserved intact for audit trail integrity. For current-state operational development database evidence, record counts, and verified capabilities as of **22 November 2026**, refer to [Section 9: Current-State Reconciliation Addendum](#9-current-state-reconciliation-addendum-22-november-2026).
+
 A read-only inspection of catalog records in `prisma/dev.db` reveals a robust, authentic foundational schema with specific operational gaps:
 
 ### 2.1 Institutional Master Data & Hierarchy
@@ -47,7 +50,7 @@ A read-only inspection of catalog records in `prisma/dev.db` reveals a robust, a
 | **Examinations** | **1** session | 2 assessment components, 2 result summaries | Foundation exists; grade entry incomplete. |
 | **Fees & Billing** | **2** structures | 8 fee heads, 2 invoices, 3 receipts | Ledger working for sample cohorts. |
 | **Student Documents** | **5** | 6 verification audit records | Document compliance workflow working. |
-| **Institutional Notices**| **0** (in `dev.db`) | Schema verified; migration unapplied on `dev.db` | Addressed in Defect Audit report. |
+| **Institutional Notices**| **0** (historical baseline) / **5** (current `dev.db`) | Historical pre-migration baseline had 0 notices; migration `20261118224500_add_institutional_notices` applied to `dev.db`; currently 5 circulars present (4 active published, 1 superseded corrigendum history, 2 read receipts, 2 acknowledgements) | Verified complete in Workstream 3 Stage 3B (90/90 dedicated assertions passed; see Section 9.3 for empirical record audit). |
 
 ---
 
@@ -134,12 +137,74 @@ flowchart TD
 
 ## 8. Explicit Decisions Requiring Project-Owner Approval
 
+*(Historical Record: Decisions reviewed prior to Workstream 4. Note that Decision 1 regarding Migration Deployment was executed and verified on 18 November 2026).*
+
 Before proceeding to implementation, the project owner must review and authorize:
 
 1. **Operational Database Migration Deployment:**
-   - Explicit approval to run `npx prisma migrate deploy` on `prisma/dev.db` to create the institutional notices tables (resolving the defect identified in Part 3).
+   - Explicit approval to run `npx prisma migrate deploy` on `prisma/dev.db` to create the institutional notices tables (resolving the defect identified in Part 3). *(Status: Deployed & verified under migration `20261118224500_add_institutional_notices`).*
 2. **Classroom & Facility Master Roster:**
-   - Confirmation of institutional room inventory (e.g., Hospitality Training Kitchens, Computer Labs, Theory Classrooms).
+   - Confirmation of institutional room inventory (e.g., Hospitality Training Kitchens, Computer Labs, Theory Classrooms). *(Status: Addressed in Stage 4B via grounded room suggestions).*
 3. **Weekly Academic Routine Structure:**
    - Working days configuration (5-day vs 6-day week: Mon–Fri vs Mon–Sat).
    - Standard period duration and bell timings (e.g., 50-minute vs 60-minute slots, recess/lunch intervals).
+
+---
+
+## 9. Current-State Reconciliation Addendum (22 November 2026)
+
+**Audit Execution Date:** 22 November 2026, 11:55 IST  
+**Auditor:** Senior ERP Architect & Security Auditor  
+**Audit Scope:** Strictly Read-Only Forensic Audit of Operational Development Database & Git Provenance  
+
+### 9.1 Git Repository Provenance & Head State
+- **Reported Git HEAD:** `a86912c6282979f1c57750b3b085c2b94220ac05`
+- **Reported Working Branch:** `main`
+- **Reported Working-Tree State at Audit Capture (11:55 IST):** Observed as 100% clean (`git status --short` returned empty at the time of the read-only audit capture prior to subsequent documentation reconciliation).
+- **Current Working-Tree State:** Four documentation files (`docs/NEXT_STAGE_READINESS_ASSESSMENT.md`, `docs/PROJECT_COMMIT_LEDGER.md`, `CAMPUSOS_PRODUCT_AUDIT.md`, `docs/campusos_real_erp_blueprint_and_roadmap.md`) were subsequently modified in place during authorized reconciliation and remain intentionally **unstaged** in the current working tree.
+- **Local Branch Status:** Exactly 7 commits ahead of `origin/main` (Local commits: `4fadf1c`, `23697f0`, `86da00f`, `b096879`, `cf1d4b1`, `a86912c`, rooted at accepted baseline `5a50dab`).
+- **Remote Publishing Status:** **Zero remote publishing or deployment performed** (Zero `git push`, zero `git pull`, zero `git fetch`, remote untouched).
+
+### 9.2 Operational Development Database Evidence
+The operational development database (`prisma/dev.db`) is the local stateful store actively used for development and owner UX testing. It must not be confused with a production database.
+
+- **Operational Development Database (`prisma/dev.db`):**
+  - **File Size:** `851,968 bytes`
+  - **Binary SHA-256:** `f1a93d6d0b4c9031e4449d814a977d601cf58fd0b43cf7f1c0ac44c05d112e9b`
+  - **Prisma Migrations Applied:** 3 migrations (`20261031000000_init`, `20261102133000_add_student_document`, `20261118224500_add_institutional_notices`), 0 rolled back
+- **Immutable Reference Backup (`prisma/dev.db.pre_notices_migration.bak`):**
+  - **File Size:** `749,568 bytes`
+  - **Binary SHA-256:** `66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26`
+  - **Integrity:** Bit-exact, immutable reference baseline preserved from October 2026
+
+### 9.3 Reported Live Record Counts (Reported Audit Observations)
+The following counts are reported audit observations captured via non-mutating `node:sqlite` inspection on 22 November 2026, representing legitimate owner UX interaction and system evolution, rather than permanent invariants:
+- **`InstitutionalNotice`:** 5 records (4 published, 1 superseded corrigendum history)
+- **`NoticeAcknowledgement`:** 2 records
+- **`NoticeReadReceipt`:** 2 records
+- **`NoticeSequence`:** 1 record (last sequence: 4)
+- **`TimetableEntry`:** 2 records (Monday 09:00–10:00 `3f3ee3c5...` in Room 401; Monday 08:00–10:00 `8c7050e7...` in Room 403)
+- **`AttendanceSession`:** 3 records (1 legacy seed, 1 unlinked finalized session `3f7a4ea7...`, 1 timetable-linked finalized session `f4e3d72d...`)
+- **`AttendanceRecord`:** 6 records (Six `AttendanceRecord` rows were reported in association with the three recorded `AttendanceSession` rows).
+- **Academic Foundation Entities (Unchanged):** 3 Departments, 7 Programmes, 34 Semesters, 20 Divisions, 57 Subjects, 14 Staff, 13 Students, 6 Teaching Assignments
+
+### 9.4 Workstream 4 Test Suite Classification & Limitations
+- **Verification Status:** **175 / 175 tests passing (100%)** across 4 dedicated Workstream 4 test suites:
+  - `tests/workload_service.test.ts`: 50/50 passed
+  - `tests/timetable_workspace.test.ts`: 59/59 passed
+  - `tests/portal_viewports.test.ts`: 40/40 passed
+  - `tests/timetable_attendance_bridge.test.ts`: 26/26 passed
+- **Accurate Suite Classification:** These tests are strictly isolated unit, service-layer, fixture-based, mock-callback, in-memory SQLite, and static AST/algorithmic checks.
+- **Coverage Limitations:** These tests **do not establish automated browser DOM or end-to-end (E2E) coverage**. Stage 4C portal viewports were accepted by the owner with documented operational limitations.
+- **Assertion Modification Disclosure:** The replacement of hardcoded database hash assertions (`1330b5c3...`) with pre/post-test invariance assertions (`devDbBeforeHash === devDbAfterHash`) was an explicit assertion modification to support legitimate administrative usage without false test failures, not an unmodified pass.
+
+### 9.5 Scope Invariants
+- **Permanently Excluded Modules:** Hostel, Library, and Transport remain permanently excluded from the CampusOS ERP.
+- **Hospitality Internship Tracking:** Retained as a curriculum proposal requiring institutional approval before implementation.
+
+### 9.6 Pending Timetable Temporal Overlap Validation
+- **Recorded Timetable State:** Two active Monday entries are recorded in `prisma/dev.db`:
+  - Entry `3f3ee3c5-0865-4942-83e5-2c36a27e46df`: Monday 09:00–10:00 in Room 401 (Teaching Assignment `f6d97bec...`, Division `eaf009dd...`).
+  - Entry `8c7050e7-d940-4ce0-a717-ce34cece94b4`: Monday 08:00–10:00 in Room 403 (Teaching Assignment `37739280...`, Division `9c02a675...`).
+- **Observed Temporal Overlap:** An observed temporal overlap exists between 09:00 and 10:00. This is an observed temporal overlap across distinct rooms (Room 401 vs Room 403), not a confirmed faculty, division, or room collision.
+- **Validation Status:** Faculty, division, teaching assignment, and resource relationships have not yet been validated for this specific pair. A dedicated read-only collision audit is marked as **pending owner authorization**. Documentation reconciliation issues are addressed while this separate timetable validation remains pending.

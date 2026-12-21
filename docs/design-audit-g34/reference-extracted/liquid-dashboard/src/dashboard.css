@@ -1,0 +1,90 @@
+/* Liquid glass dashboard. Sizes are board px (1440 x 920 board, scaled to the window in Dashboard.jsx). */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body, #root { width: 100%; height: 100%; background: #14100c; overflow: hidden; }
+body { font-family: 'Poppins', system-ui, sans-serif; color: #fff; -webkit-font-smoothing: antialiased; }
+
+.dash { position: fixed; inset: 0; user-select: none; }
+
+/* the room behind the glass (oversized so the blur intro has no dark edge) */
+.room { position: absolute; inset: 0; overflow: hidden; background: #1a1410; }
+.room img { position: absolute; inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); object-fit: cover; object-position: 50% 46%; display: block; }
+.shade { position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(10,8,6,.42) 0%, rgba(10,8,6,.16) 22%, rgba(10,8,6,.10) 60%, rgba(10,8,6,.30) 100%); }
+
+.board { position: absolute; transform-origin: 0 0; }
+.layer { position: absolute; inset: 0; }
+.page { pointer-events: none; }
+.page .it { pointer-events: auto; }
+
+/* one surface: .it moves (never fades), .gl is the glass, .ct the content. See GlassCard.jsx */
+.it { position: absolute; will-change: transform; }
+.gl { position: absolute; inset: 0; border-radius: inherit; }
+.ct { position: absolute; inset: 0; border-radius: inherit; }
+
+/* glass tints: a light dark tint keeps white text readable over the room */
+.gl.panel { background: rgba(30, 25, 21, 0.36); box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22); }
+.gl.card  { background: rgba(30, 25, 21, 0.32); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.20); }
+.gl.btn   { background: rgba(30, 26, 22, 0.20); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16); }
+.gl.dark  { background: rgba(8, 8, 10, 0.62); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2); }
+.gl.blue  { background: rgba(52, 128, 255, 0.78); box-shadow: 0 6px 18px rgba(40, 110, 255, 0.35); }
+.gl.sub   { background: rgba(255, 255, 255, 0.06); }
+
+/* Safari / Firefox: no liquid glass there, so a frosted blur instead (the root has no "lg" class) */
+.dash:not(.lg) .gl { -webkit-backdrop-filter: blur(24px) saturate(140%); backdrop-filter: blur(24px) saturate(140%); }
+.dash:not(.lg) .gl.panel, .dash:not(.lg) .gl.card { background: rgba(30, 25, 21, 0.46); }
+
+/* specular rim + soft inner glow on every glass surface */
+.lg-rim, .lg-glow { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.lg-rim { padding: 1.3px;
+  background: linear-gradient(135deg, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.36) 18%, rgba(255,255,255,0.10) 40%,
+    rgba(255,255,255,0.06) 60%, rgba(255,255,255,0.26) 84%, rgba(255,255,255,0.55) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+.lg-glow { box-shadow: inset 0 0 14px rgba(255,255,255,0.06), inset 2px 3px 7px -4px rgba(255,255,255,0.40), inset -2px -3px 7px -5px rgba(255,255,255,0.18); }
+
+.ic { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.ts { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
+.c { display: flex; align-items: center; justify-content: center; }
+.abs { position: absolute; }
+
+/* chrome */
+.nav .ct { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 12.5px; font-weight: 500; }
+.badge { position: absolute; right: -2px; top: -3px; width: 13px; height: 13px; border-radius: 50%; background: #ff3b45; font-size: 8px; font-weight: 600; font-style: normal; }
+.avatar-me { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 4px 12px rgba(242,112,15,.35); }
+.dotg { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: #34d36a; border: 2px solid #1d1a17; }
+.rail-ic { position: absolute; left: 7px; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+  color: rgba(255,255,255,.82); background: none; border: 0; cursor: pointer; }
+.rail-ic.idle { cursor: default; }
+.rail-ic.on { color: #111; }
+.rail-ic:focus-visible { outline: 2px solid rgba(255,255,255,.8); outline-offset: 1px; }
+.rail-on, .rail-hov { position: absolute; left: 7px; width: 36px; height: 36px; border-radius: 50%; }
+.rail-on { background: #fff; box-shadow: 0 3px 10px rgba(0,0,0,.25); }
+.rail-hov { background: rgba(255,255,255,.16); }
+.tip { position: absolute; height: 21px; padding: 0 8px; border-radius: 6px; background: rgba(12, 12, 14, 0.82); font-size: 9px; font-weight: 500;
+  display: flex; align-items: center; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 10px rgba(0,0,0,.25); }
+
+/* page text */
+.h1 { position: absolute; font-size: 22px; font-weight: 600; letter-spacing: -0.2px; white-space: nowrap; }
+.sub1 { position: absolute; font-size: 10px; color: rgba(255,255,255,.62); white-space: nowrap; }
+.t13 { font-size: 13px; font-weight: 600; } .t10 { font-size: 10px; } .t9 { font-size: 9px; } .mut { color: rgba(255,255,255,.6); }
+.seg .ct { display: flex; align-items: center; padding: 0 4px; gap: 2px; font-size: 10px; color: rgba(255,255,255,.7); }
+.seg .o, .seg2 .o { flex: 1; height: 26px; border-radius: 13px; display: grid; place-items: center; font-style: normal; }
+.seg .o.on, .seg2 .o.on { background: #fff; color: #111; font-weight: 600; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+.seg2 { height: 32px; border-radius: 16px; background: rgba(255,255,255,.07); display: flex; align-items: center; padding: 0 3px; font-size: 10px; color: rgba(255,255,255,.7); }
+.pill { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 7px; border-radius: 8px; font-size: 8.5px; font-weight: 600; }
+.pill.g { background: rgba(52, 211, 106, 0.18); color: #5ef08f; border: 1px solid rgba(94, 240, 143, .25); }
+.pill.r { background: rgba(255, 80, 80, 0.18); color: #ff8a8a; border: 1px solid rgba(255, 138, 138, .25); }
+.chip { position: absolute; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; }
+.av { border-radius: 50%; display: grid; place-items: center; font-weight: 600; color: #fff; flex: none; position: relative; }
+.av .dotg { width: 8px; height: 8px; border-width: 1.5px; }
+.tag { right: 9px; bottom: 9px; height: 18px; padding: 0 9px; border-radius: 9px; background: rgba(255,255,255,.22); font-size: 8px; font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); display: flex; align-items: center; }
+
+/* messages */
+.bubble { inset: 0; border-radius: 12px; }
+.bubble.in { background: rgba(255,255,255,.13); border-bottom-left-radius: 4px; }
+.bubble.out { background: rgba(64,128,255,.82); border-bottom-right-radius: 4px; }
+.chipbtn { height: 24px; padding: 0 10px; border-radius: 12px; background: rgba(255,255,255,.09); display: flex; align-items: center; color: rgba(255,255,255,.85); }
+.composer { left: 12px; top: 620px; width: 540px; height: 42px; border-radius: 21px; background: rgba(255,255,255,.08); display: flex; align-items: center;
+  padding: 0 6px 0 14px; gap: 10px; font-size: 10px; color: rgba(255,255,255,.5); }
+.sendbtn { width: 30px; height: 30px; border-radius: 50%; background: #3b82f6; color: #fff; box-shadow: 0 0 12px rgba(59,130,246,.6); }
+

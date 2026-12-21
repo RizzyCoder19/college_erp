@@ -38,7 +38,7 @@ export function AnimatedLampLogin() {
   // Mode and form states
   const [currentMode, setCurrentMode] = useState<"signin" | "signup">("signin");
   const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("admin.local@sample.rpihm.ac.in");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
@@ -46,10 +46,10 @@ export function AnimatedLampLogin() {
 
   const [isShaking, setIsShaking] = useState(false);
 
-  // Lamp state (Turned on by default with warm theme for instant visibility & rendering)
-  const [isOn, setIsOn] = useState(true);
-  const [themeIndex, setThemeIndex] = useState(0); // 0 = Warm Gold
-  const [mobilePhase, setMobilePhase] = useState<"unlit" | "revealing" | "form-only">("form-only");
+  // Lamp state (Turned OFF by default; pulling cord turns on the lamp & reveals login card)
+  const [isOn, setIsOn] = useState(false);
+  const [themeIndex, setThemeIndex] = useState(-1);
+  const [mobilePhase, setMobilePhase] = useState<"unlit" | "revealing" | "form-only">("unlit");
 
   // Post-login cinematic welcome transition user state
   const [welcomeUser, setWelcomeUser] = useState<AuthenticatedUser | null>(null);
@@ -591,7 +591,15 @@ export function AnimatedLampLogin() {
           </svg>
 
           {/* Hint badge showing how to turn on the lamp (hidden when lamp is on) */}
-          <div className="pull-hint" aria-hidden="true">
+          <div
+            className="pull-hint"
+            aria-hidden="true"
+            onClick={() => {
+              triggerPullAction();
+              startSpringPhysics(0, 50);
+            }}
+            style={{ cursor: "pointer" }}
+          >
             <span>💡 Pull cord to turn on</span>
           </div>
 
@@ -606,6 +614,12 @@ export function AnimatedLampLogin() {
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
+            onClick={() => {
+              if (curYRef.current < 10) {
+                triggerPullAction();
+                startSpringPhysics(0, 45);
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
@@ -795,7 +809,7 @@ export function AnimatedLampLogin() {
 
             {/* Institutional Dev Note */}
             <div style={{ marginTop: "14px", textAlign: "center", fontSize: "11px", color: "#6e7681" }}>
-              <span>Protected Institutional System ? Pull lamp string to cycle light & themes</span>
+              <span>Protected Institutional System · Pull lamp string to cycle light &amp; themes</span>
             </div>
           </form>
 

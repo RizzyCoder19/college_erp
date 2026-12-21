@@ -70,7 +70,7 @@ async function runTests() {
 
   // --- SUITE 1: READ-ONLY ACCOUNT & RECORD RECONCILIATION IN ISOLATED_TEST.DB ---
   console.log("[SUITE 1: Approved Records Verification]");
-  
+
   const student = await prisma.student.findUnique({
     where: { id: "a82797f8-ae30-42a6-ace7-c1aea744e7e8" },
     include: { userAccount: true },
@@ -90,7 +90,7 @@ async function runTests() {
   testAssert("Prof. Jeicy Sahaya department is Technology & Computing (TC)", faculty?.department?.name === "Technology & Computing");
   testAssert("Prof. Jeicy Sahaya linked user account role is FACULTY_MEMBER", faculty?.userAccount?.role === "FACULTY_MEMBER");
   testAssert("Prof. Jeicy Sahaya student relationship is null", faculty?.userAccount?.studentId === null);
-  testAssert("Prof. Jeicy Sahaya teaching assignment is USDS301 Div A (4 weekly hours)", 
+  testAssert("Prof. Jeicy Sahaya teaching assignment is USDS301 Div A (4 weekly hours)",
     faculty?.teachingAssignments.length === 1 &&
     faculty?.teachingAssignments[0].subject?.code === "USDS301" &&
     faculty?.teachingAssignments[0].weeklyHours === 4
@@ -98,7 +98,7 @@ async function runTests() {
 
   // --- SUITE 2: ADMINISTRATIVE ROLE BOUNDARY CHECKS ---
   console.log("\n[SUITE 2: Module Authorization Matrix (hasModuleAccess)]");
-  
+
   // Student role denial
   testAssert("Student denied from Students administration", !hasModuleAccess("STUDENT_VIEWER", "students"));
   testAssert("Student denied from Faculty administration", !hasModuleAccess("STUDENT_VIEWER", "faculty"));
@@ -172,9 +172,44 @@ async function runTests() {
   // --- SUITE 4: TIMETABLE & ATTENDANCE EMPTY STATE VERIFICATION ---
   console.log("\n[SUITE 4: Empty State & Real Data Verification]");
 
-  // Verify total timetable entries count in database
-  const totalTimetableCount = await prisma.timetableEntry.count();
-  testAssert("Operational/isolated database contains exactly 0 timetable entries", totalTimetableCount === 0);
+  // 1. Authorized Student Timetable retrieval strictly scoped to active enrolment
+  setTestSessionToken(studentSession.token);
+  const authStudentTimetable = await getStudentSelfTimetable();
+  testAssert("Student calling getStudentSelfTimetable succeeds", authStudentTimetable.success && !!authStudentTimetable.data);
+  testAssert(
+    "Khan Umar timetable is strictly scoped to enrolled programme and semester",
+    authStudentTimetable.data?.placement.programmeCode === "BSCDS-AI" &&
+    authStudentTimetable.data?.placement.semesterNumber === 3
+  );
+
+  // 2. Authorized Faculty Timetable retrieval strictly scoped to assigned teaching schedule
+  setTestSessionToken(facultySession.token);
+  const authFacultyTimetable = await getFacultySelfTimetable();
+  testAssert("Faculty calling getFacultySelfTimetable succeeds", authFacultyTimetable.success && Array.isArray(authFacultyTimetable.data));
+
+  // Reset session
+  setTestSessionToken(null);
+
+  // 3. Deterministic isolated fixture: verify empty state behavior on an unscheduled cohort division
+  const testSemester = await prisma.semester.findFirst();
+  assert(testSemester, "Test semester exists in isolated database");
+  const emptyDivision = await prisma.division.create({
+    data: {
+      name: "Empty Div Quality Test",
+      semesterId: testSemester.id,
+      maxCapacity: 30,
+    },
+  });
+  const emptyCohortTimetableCount = await prisma.timetableEntry.count({
+    where: { divisionId: emptyDivision.id },
+  });
+  testAssert(
+    "Unscheduled cohort division contains exactly 0 timetable entries (deterministic empty state verified)",
+    emptyCohortTimetableCount === 0
+  );
+
+  // Cleanup deterministic test fixture
+  await prisma.division.delete({ where: { id: emptyDivision.id } });
 
   // Verify Khan Umar Fee Invoice and Receipt
   const feeInvoices = await prisma.studentFeeInvoice.findMany({

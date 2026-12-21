@@ -17,6 +17,10 @@ const suites = {
   test_notices_workflow: "scripts/test_notices_workflow.ts",
   test_stage_3a_actions: "scripts/test_stage_3a_actions.ts",
   test_stage_3b_portal_notices: "scripts/test_stage_3b_portal_notices.ts",
+  test_global_search_security: "scripts/test_global_search_security.ts",
+  test_deletion_request_workflow: "scripts/test_deletion_request_workflow.ts",
+  test_academic_calendar: "scripts/test_academic_calendar.ts",
+  test_portal_calendar_integration: "scripts/test_portal_calendar_integration.ts",
 };
 
 const requestedSuite = process.argv[2];

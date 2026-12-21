@@ -224,7 +224,8 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   };
 
-  // Filtered documents
+  // Filtered documents & explicit count semantics (active vs superseded history)
+  const supersededCount = documents.filter((doc) => doc.status === "SUPERSEDED").length;
   const filteredDocuments = documents.filter((doc) => {
     if (selectedCategory !== "ALL" && doc.category !== selectedCategory) return false;
     if (statusFilter !== "ALL" && doc.status !== statusFilter) return false;
@@ -275,16 +276,21 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
         </div>
       )}
 
-      {/* KPI Cards Row */}
+      {/* KPI Cards Row (Explicit active vs. superseded history semantics) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-4 rounded-xl bg-card-surface border border-comfort flex items-center justify-between shadow-2xs">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Total Documents
+              Active Documents
             </p>
             <p className="text-2xl font-bold text-slate-900 mt-1">{summary.totalCount}</p>
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              {supersededCount > 0
+                ? `${supersededCount} superseded in history (${documents.length} total rows)`
+                : "Current non-superseded records"}
+            </p>
           </div>
-          <div className="h-10 w-10 rounded-xl bg-blue-100 text-[#1657D9] flex items-center justify-center">
+          <div className="h-10 w-10 rounded-xl bg-blue-100 text-[#1657D9] flex items-center justify-center shrink-0">
             <Icon name="folder" className="h-5 w-5" />
           </div>
         </div>
@@ -340,7 +346,7 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
           </div>
           <span className="text-[11px] font-medium text-slate-600 shrink-0">
             {summary.categoriesBreakdown.filter((c) => c.isUploaded).length} of{" "}
-            {ALLOWED_DOCUMENT_CATEGORIES.length} Categories Provided
+            {ALLOWED_DOCUMENT_CATEGORIES.length} Categories With Files
           </span>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
@@ -364,7 +370,7 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10px] font-bold uppercase tracking-tight truncate">
+                  <span className="text-[10px] font-bold uppercase tracking-tight truncate" title={cat.label}>
                     {cat.label}
                   </span>
                   {cat.status === "VERIFIED" ? (
@@ -407,7 +413,7 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
             onChange={(e) => setSelectedCategory(e.target.value)}
             className="text-xs bg-card-surface border border-comfort text-slate-800 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
           >
-            <option value="ALL">All Categories ({documents.length})</option>
+            <option value="ALL">All Categories ({documents.length} rows incl. history)</option>
             {ALLOWED_DOCUMENT_CATEGORIES.map((catKey) => (
               <option key={catKey} value={catKey}>
                 {DOCUMENT_CATEGORY_LABELS[catKey]}
@@ -542,8 +548,11 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
                           <div className="h-8 w-8 rounded-lg bg-blue-50 text-[#1657D9] flex items-center justify-center shrink-0 mt-0.5">
                             <Icon name="document-text" className="h-4 w-4" />
                           </div>
-                          <div>
-                            <p className="font-semibold text-slate-900 leading-tight">
+                          <div className="min-w-0">
+                            <p
+                              className="font-semibold text-slate-900 leading-tight break-words max-w-[280px]"
+                              title={doc.originalFileName}
+                            >
                               {doc.originalFileName}
                             </p>
                             <p className="text-[11px] text-slate-500 mt-0.5">
@@ -564,8 +573,11 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
                       </td>
 
                       {/* Category */}
-                      <td className="py-3.5 px-3 whitespace-nowrap">
-                        <span className="font-medium text-slate-800 bg-slate-100 px-2 py-0.5 rounded text-[11px]">
+                      <td className="py-3.5 px-3">
+                        <span
+                          className="inline-block font-medium text-slate-800 bg-slate-100 px-2 py-0.5 rounded text-[11px] leading-snug max-w-[180px] break-words"
+                          title={doc.categoryLabel}
+                        >
                           {doc.categoryLabel}
                         </span>
                       </td>
@@ -633,8 +645,9 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
                           <a
                             href={`/api/students/${studentId}/documents/${doc.id}/download`}
                             download
-                            className="p-1.5 rounded-lg text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition-colors"
-                            title="Download Document"
+                            aria-label={`Download ${doc.originalFileName}`}
+                            className="p-1.5 rounded-lg text-slate-600 hover:text-blue-600 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors"
+                            title={`Download ${doc.originalFileName}`}
                           >
                             <Icon name="arrow-down-tray" className="h-4 w-4" />
                           </a>
@@ -643,8 +656,9 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
                           <button
                             id={`btn-history-${doc.id}`}
                             type="button"
+                            aria-label={`View verification trail for ${doc.originalFileName}`}
                             onClick={() => setDocForHistory(doc)}
-                            className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 transition-colors cursor-pointer"
                             title="View Verification Trail"
                           >
                             <Icon name="clock" className="h-4 w-4" />
@@ -655,6 +669,7 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
                             <button
                               id={`btn-replace-${doc.id}`}
                               type="button"
+                              aria-label={`Replace ${doc.originalFileName} with a new version`}
                               disabled={!isStorageAvailable}
                               onClick={() => {
                                 if (!isStorageAvailable) {
@@ -664,7 +679,7 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
                                 setDocToReplace(doc);
                                 setReplaceFile(null);
                               }}
-                              className={`p-1.5 rounded-lg transition-colors ${
+                              className={`p-1.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 transition-colors ${
                                 isStorageAvailable
                                   ? "text-slate-600 hover:text-amber-600 hover:bg-amber-50 cursor-pointer"
                                   : "text-slate-300 cursor-not-allowed"
@@ -680,12 +695,13 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({
                             <button
                               id={`btn-review-${doc.id}`}
                               type="button"
+                              aria-label={`Review or verify ${doc.originalFileName}`}
                               onClick={() => {
                                 setDocToVerify(doc);
                                 setVerifyDecision(doc.status === "VERIFIED" ? "REJECTED" : "VERIFIED");
                                 setVerifyReason("");
                               }}
-                              className="p-1.5 rounded-lg text-slate-600 hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer"
+                              className="p-1.5 rounded-lg text-slate-600 hover:text-emerald-600 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 transition-colors cursor-pointer"
                               title="Review / Verify Document"
                             >
                               <Icon name="check-circle" className="h-4 w-4" />

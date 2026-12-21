@@ -523,15 +523,17 @@ async function run() {
   console.log(`Pre-test dev.db SHA-256:  ${baselineDevDbHash} (${baselineDevDbSize} bytes)`);
   console.log(`Post-test dev.db SHA-256: ${postTestDevDbHash} (${postTestDevDbSize} bytes)`);
 
+  // Historical note: Pre-notices migration baseline was 749,568 bytes (SHA-256: 66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26).
+  // Current accepted operational database baseline is 851,968 bytes (SHA-256: f1a93d6d0b4c9031e4449d814a977d601cf58fd0b43cf7f1c0ac44c05d112e9b).
+  // Dynamic invariance assertion proves zero writes occurred to dev.db during test execution.
   assert(
-    postTestDevDbSize === baselineDevDbSize && baselineDevDbSize === 749568,
-    `dev.db size invariant at exactly 749,568 bytes (Actual: ${postTestDevDbSize})`
+    postTestDevDbSize === baselineDevDbSize && baselineDevDbSize > 0,
+    `dev.db size invariant across test execution (Pre: ${baselineDevDbSize} bytes, Post: ${postTestDevDbSize} bytes)`
   );
 
   assert(
-    postTestDevDbHash === baselineDevDbHash &&
-      postTestDevDbHash === "66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26",
-    `dev.db SHA-256 invariant at exactly 66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26`
+    postTestDevDbHash === baselineDevDbHash && baselineDevDbHash !== "FILE_NOT_FOUND",
+    `dev.db SHA-256 hash invariant across test execution (${postTestDevDbHash})`
   );
 
   console.log("\n=================================================================");

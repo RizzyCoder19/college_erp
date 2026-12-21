@@ -1,6 +1,7 @@
 import prisma from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { Result } from "./types";
+import { fromPaise, sumPaise, toPaise } from "@/lib/utils/money";
 
 export interface ReportFilterOptions {
   academicYears: Array<{ id: string; code: string; name: string; isCurrent: boolean }>;
@@ -16,6 +17,24 @@ export interface ReportFilterParams {
   semesterId?: string;
   divisionId?: string;
   examSessionId?: string;
+}
+
+export interface ReportAssignedPair {
+  subjectId: string;
+  divisionId: string | null;
+  semesterId: string;
+  programmeId: string;
+}
+
+export interface ReportAccessScope {
+  mode: "INSTITUTION_WIDE" | "FACULTY_SCOPED" | "STUDENT_SELF";
+  staffId?: string;
+  studentId?: string;
+  assignedPairs?: ReportAssignedPair[];
+  assignedDivisionIds?: string[];
+  assignedSemesterIds?: string[];
+  assignedProgrammeIds?: string[];
+  assignedSubjectIds?: string[];
 }
 
 export interface AttendanceSummaryItem {
@@ -182,17 +201,45 @@ export class ReportsRepository {
 
   /**
    * Generates Attendance Summary grouped by subject, cohort, and semester.
+   * Enforces server-derived access scope so faculty and students never see out-of-scope records.
    */
   static async getAttendanceSummaryReport(
-    filters: ReportFilterParams = {}
+    filters: ReportFilterParams = {},
+    scope: ReportAccessScope = { mode: "INSTITUTION_WIDE" }
   ): Promise<Result<AttendanceSummaryItem[]>> {
     try {
       const whereSession: Prisma.AttendanceSessionWhereInput = {};
+      if (filters.academicYearId && filters.academicYearId !== "all") {
+        whereSession.academicYearId = filters.academicYearId;
+      }
       if (filters.semesterId && filters.semesterId !== "all") {
         whereSession.semesterId = filters.semesterId;
       }
       if (filters.divisionId && filters.divisionId !== "all") {
         whereSession.divisionId = filters.divisionId;
+      }
+
+      if (scope.mode === "FACULTY_SCOPED") {
+        const pairs = scope.assignedPairs || [];
+        if (pairs.length === 0 && !scope.staffId) {
+          return { success: true, data: [] };
+        }
+        const pairOrConditions: Prisma.AttendanceSessionWhereInput[] = pairs.map((p) =>
+          p.divisionId
+            ? { subjectId: p.subjectId, divisionId: p.divisionId }
+            : { subjectId: p.subjectId }
+        );
+        if (scope.staffId) {
+          pairOrConditions.push({ facultyId: scope.staffId });
+        }
+        whereSession.OR = pairOrConditions;
+      } else if (scope.mode === "STUDENT_SELF") {
+        if (!scope.studentId) {
+          return { success: true, data: [] };
+        }
+        whereSession.attendanceRecords = {
+          some: { studentId: scope.studentId },
+        };
       }
 
       const sessions = await prisma.attendanceSession.findMany({
@@ -202,7 +249,10 @@ export class ReportsRepository {
           faculty: true,
           semester: { include: { programme: true } },
           division: true,
-          attendanceRecords: true,
+          attendanceRecords:
+            scope.mode === "STUDENT_SELF" && scope.studentId
+              ? { where: { studentId: scope.studentId } }
+              : true,
         },
         orderBy: { sessionDate: "desc" },
       });
@@ -273,12 +323,17 @@ export class ReportsRepository {
 
   /**
    * Generates Student Attendance Register with 75% University of Mumbai compliance status.
+   * Enforces server-derived access scope for faculty cohorts and student self-service.
    */
   static async getStudentAttendanceRegister(
-    filters: ReportFilterParams = {}
+    filters: ReportFilterParams = {},
+    scope: ReportAccessScope = { mode: "INSTITUTION_WIDE" }
   ): Promise<Result<StudentAttendanceRegisterItem[]>> {
     try {
       const whereEnrolment: Prisma.EnrolmentWhereInput = {};
+      if (filters.academicYearId && filters.academicYearId !== "all") {
+        whereEnrolment.academicYearId = filters.academicYearId;
+      }
       if (filters.programmeId && filters.programmeId !== "all") {
         whereEnrolment.programmeId = filters.programmeId;
       }
@@ -289,10 +344,31 @@ export class ReportsRepository {
         whereEnrolment.divisionId = filters.divisionId;
       }
 
+      const whereStudent: Prisma.StudentWhereInput = {
+        enrolments: { some: whereEnrolment },
+      };
+
+      if (scope.mode === "FACULTY_SCOPED") {
+        const divIds = scope.assignedDivisionIds || [];
+        if (divIds.length === 0) {
+          return { success: true, data: [] };
+        }
+        if (whereEnrolment.divisionId && typeof whereEnrolment.divisionId === "string") {
+          if (!divIds.includes(whereEnrolment.divisionId)) {
+            return { success: true, data: [] };
+          }
+        } else {
+          whereEnrolment.divisionId = { in: divIds };
+        }
+      } else if (scope.mode === "STUDENT_SELF") {
+        if (!scope.studentId) {
+          return { success: true, data: [] };
+        }
+        whereStudent.id = scope.studentId;
+      }
+
       const students = await prisma.student.findMany({
-        where: {
-          enrolments: { some: whereEnrolment },
-        },
+        where: whereStudent,
         include: {
           enrolments: {
             where: whereEnrolment,
@@ -310,9 +386,22 @@ export class ReportsRepository {
       const register: StudentAttendanceRegisterItem[] = students.map((s) => {
         const activeEnrolment = s.enrolments[0];
         // Scope attendance records to the active enrolment semester if available
-        const records = activeEnrolment
+        let records = activeEnrolment
           ? s.attendanceRecords.filter((r) => r.session.semesterId === activeEnrolment.semesterId)
           : s.attendanceRecords;
+
+        if (scope.mode === "FACULTY_SCOPED") {
+          const pairs = scope.assignedPairs || [];
+          records = records.filter(
+            (r) =>
+              r.session.facultyId === scope.staffId ||
+              pairs.some(
+                (p) =>
+                  p.subjectId === r.session.subjectId &&
+                  (!p.divisionId || p.divisionId === r.session.divisionId)
+              )
+          );
+        }
 
         const totalHeld = records.length;
         const present = records.filter((r) => r.status === "PRESENT").length;
@@ -355,17 +444,57 @@ export class ReportsRepository {
 
   /**
    * Generates Examination Marks & Results Report.
+   * Enforces published-only visibility and cohort/self scoping for faculty and students.
    */
   static async getExamResultsReport(
-    filters: ReportFilterParams = {}
+    filters: ReportFilterParams = {},
+    scope: ReportAccessScope = { mode: "INSTITUTION_WIDE" }
   ): Promise<Result<ExamResultReportItem[]>> {
     try {
       const where: Prisma.ExamResultSummaryWhereInput = {};
+      if (filters.academicYearId && filters.academicYearId !== "all") {
+        where.examSession = { academicYearId: filters.academicYearId };
+      }
       if (filters.examSessionId && filters.examSessionId !== "all") {
         where.examSessionId = filters.examSessionId;
       }
       if (filters.semesterId && filters.semesterId !== "all") {
         where.semesterId = filters.semesterId;
+      }
+
+      if (scope.mode === "FACULTY_SCOPED") {
+        const divIds = scope.assignedDivisionIds || [];
+        const semIds = scope.assignedSemesterIds || [];
+        if (divIds.length === 0 || semIds.length === 0) {
+          return { success: true, data: [] };
+        }
+        where.approvalStatus = "PUBLISHED";
+        if (where.semesterId && typeof where.semesterId === "string") {
+          if (!semIds.includes(where.semesterId)) {
+            return { success: true, data: [] };
+          }
+        } else {
+          where.semesterId = { in: semIds };
+        }
+        const targetDivIds =
+          filters.divisionId && filters.divisionId !== "all"
+            ? divIds.filter((d) => d === filters.divisionId)
+            : divIds;
+        if (targetDivIds.length === 0) {
+          return { success: true, data: [] };
+        }
+        where.enrolment = { divisionId: { in: targetDivIds } };
+      } else if (scope.mode === "STUDENT_SELF") {
+        if (!scope.studentId) {
+          return { success: true, data: [] };
+        }
+        where.studentId = scope.studentId;
+        where.approvalStatus = "PUBLISHED";
+        if (filters.divisionId && filters.divisionId !== "all") {
+          where.enrolment = { divisionId: filters.divisionId };
+        }
+      } else if (filters.divisionId && filters.divisionId !== "all") {
+        where.enrolment = { divisionId: filters.divisionId };
       }
 
       const results = await prisma.examResultSummary.findMany({
@@ -423,31 +552,44 @@ export class ReportsRepository {
         include: {
           student: true,
           enrolment: { include: { programme: true } },
+          feeStructure: { select: { academicYearId: true } },
           receipts: { orderBy: { paymentDate: "desc" } },
         },
         orderBy: { createdAt: "desc" },
       });
 
-      const filtered = filters.programmeId && filters.programmeId !== "all"
-        ? invoices.filter((i) => i.enrolment.programmeId === filters.programmeId)
-        : invoices;
+      const filtered = invoices.filter((i) => {
+        if (filters.programmeId && filters.programmeId !== "all" && i.enrolment.programmeId !== filters.programmeId) {
+          return false;
+        }
+        if (filters.academicYearId && filters.academicYearId !== "all" && i.feeStructure?.academicYearId !== filters.academicYearId) {
+          return false;
+        }
+        return true;
+      });
 
-      let totalDemand = 0;
-      let totalPaid = 0;
-      const paymentMethodMap = new Map<string, { count: number; total: number }>();
+      let totalDemandPaise = 0;
+      let totalPaidPaise = 0;
+      let totalOutstandingPaise = 0;
+      const paymentMethodMap = new Map<string, { count: number; totalPaise: number }>();
 
       const items: FinanceCollectionReportItem[] = filtered.map((inv) => {
-        const paid = inv.receipts.reduce((sum, r) => sum + r.amountPaid, 0);
-        const balance = Math.max(0, inv.totalDemand - paid);
-        totalDemand += inv.totalDemand;
-        totalPaid += paid;
+        const paidPaise = sumPaise(inv.receipts.map((r) => r.amountPaid));
+        const demandPaise = toPaise(inv.totalDemand);
+        const isCancelled = inv.status === "CANCELLED";
+        const balancePaise = isCancelled ? 0 : Math.max(0, demandPaise - paidPaise);
+        if (!isCancelled) {
+          totalDemandPaise += demandPaise;
+          totalOutstandingPaise += balancePaise;
+        }
+        totalPaidPaise += paidPaise;
 
         // Tally payment methods from receipts
         for (const rec of inv.receipts) {
           const method = rec.paymentMethod || "OTHER";
-          const current = paymentMethodMap.get(method) || { count: 0, total: 0 };
+          const current = paymentMethodMap.get(method) || { count: 0, totalPaise: 0 };
           current.count += 1;
-          current.total += rec.amountPaid;
+          current.totalPaise += toPaise(rec.amountPaid);
           paymentMethodMap.set(method, current);
         }
 
@@ -457,9 +599,9 @@ export class ReportsRepository {
           rollNumber: inv.student.rollNumber,
           studentName: inv.student.fullName,
           programmeCode: inv.enrolment.programme.code,
-          totalDemand: inv.totalDemand,
-          totalPaid: paid,
-          outstandingBalance: balance,
+          totalDemand: fromPaise(demandPaise),
+          totalPaid: fromPaise(paidPaise),
+          outstandingBalance: fromPaise(balancePaise),
           status: inv.status,
           dueDate: inv.dueDate,
           receiptCount: inv.receipts.length,
@@ -467,15 +609,17 @@ export class ReportsRepository {
         };
       });
 
-      const outstanding = Math.max(0, totalDemand - totalPaid);
-      const collectionRate = totalDemand > 0 ? Math.round((totalPaid / totalDemand) * 1000) / 10 : 0;
+      const totalDemand = fromPaise(totalDemandPaise);
+      const totalPaid = fromPaise(totalPaidPaise);
+      const outstanding = fromPaise(totalOutstandingPaise);
+      const collectionRate = totalDemandPaise > 0 ? Math.round((totalPaidPaise / totalDemandPaise) * 1000) / 10 : 0;
 
       const paymentMethodDistribution: PaymentMethodDistributionItem[] = Array.from(
         paymentMethodMap.entries()
       ).map(([method, data]) => ({
         paymentMethod: method,
         receiptCount: data.count,
-        totalCollected: data.total,
+        totalCollected: fromPaise(data.totalPaise),
       }));
 
       return {
@@ -516,31 +660,39 @@ export class ReportsRepository {
         include: {
           student: true,
           enrolment: { include: { programme: true, semester: true } },
+          feeStructure: { select: { academicYearId: true } },
           receipts: true,
         },
         orderBy: { totalDemand: "desc" },
       });
 
-      const filtered = filters.programmeId && filters.programmeId !== "all"
-        ? invoices.filter((i) => i.enrolment.programmeId === filters.programmeId)
-        : invoices;
+      const filtered = invoices.filter((i) => {
+        if (filters.programmeId && filters.programmeId !== "all" && i.enrolment.programmeId !== filters.programmeId) {
+          return false;
+        }
+        if (filters.academicYearId && filters.academicYearId !== "all" && i.feeStructure?.academicYearId !== filters.academicYearId) {
+          return false;
+        }
+        return true;
+      });
 
       const defaulters: DefaulterReportItem[] = [];
 
       for (const inv of filtered) {
-        const paid = inv.receipts.reduce((sum, r) => sum + r.amountPaid, 0);
-        const balance = inv.totalDemand - paid;
+        const paidPaise = sumPaise(inv.receipts.map((r) => r.amountPaid));
+        const demandPaise = toPaise(inv.totalDemand);
+        const balancePaise = demandPaise - paidPaise;
 
-        if (balance > 0) {
+        if (balancePaise > 0) {
           defaulters.push({
             studentId: inv.student.id,
             rollNumber: inv.student.rollNumber,
             fullName: inv.student.fullName,
             programmeCode: inv.enrolment.programme.code,
             semesterNumber: inv.enrolment.semester?.semesterNumber,
-            totalDemand: inv.totalDemand,
-            totalPaid: paid,
-            outstandingBalance: balance,
+            totalDemand: fromPaise(demandPaise),
+            totalPaid: fromPaise(paidPaise),
+            outstandingBalance: fromPaise(balancePaise),
             status: inv.status,
             guardianName: inv.student.guardianName,
             guardianPhone: inv.student.guardianPhone,

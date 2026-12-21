@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useTransition } from "react";
+import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 import {
   getReportFilterOptionsAction,
   getAttendanceSummaryReportAction,
@@ -96,6 +97,8 @@ function SvgIcon({ name, className = "w-4 h-4" }: { name: string; className?: st
 }
 
 export default function ReportsView() {
+  const { selectedYear } = useAcademicYear();
+  const selectedYearId = selectedYear?.id || "";
   const [selectedReport, setSelectedReport] = useState<ReportType>("ATTENDANCE_SUMMARY");
   const [isPending, startTransition] = useTransition();
 
@@ -104,7 +107,8 @@ export default function ReportsView() {
   const [semesterId, setSemesterId] = useState<string>("all");
   const [divisionId, setDivisionId] = useState<string>("all");
   const [examSessionId, setExamSessionId] = useState<string>("all");
-  const [academicYearId, setAcademicYearId] = useState<string>("");
+  const [localAcademicYearId, setLocalAcademicYearId] = useState<string>("");
+  const academicYearId = selectedYearId || localAcademicYearId;
 
   // Metadata filter options
   const [filterOptions, setFilterOptions] = useState<ReportFilterOptions | null>(null);
@@ -150,7 +154,7 @@ export default function ReportsView() {
           setFilterOptions(res.data);
           if (res.data.academicYears.length > 0) {
             const currentYear = res.data.academicYears.find((y) => y.isCurrent) || res.data.academicYears[0];
-            setAcademicYearId(currentYear.id);
+            setLocalAcademicYearId(currentYear.id);
           }
         }
       } catch (err: unknown) {

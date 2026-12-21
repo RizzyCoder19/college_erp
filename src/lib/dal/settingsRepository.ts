@@ -60,7 +60,21 @@ export interface TableCountItem {
   rowCount: number;
 }
 
+export type DatabaseProviderKind = "sqlite" | "postgresql" | "unknown";
+
+export function detectDatabaseProvider(databaseUrl?: string): DatabaseProviderKind {
+  const raw = (databaseUrl ?? process.env.DATABASE_URL ?? "").trim().toLowerCase();
+  if (raw.startsWith("postgresql://") || raw.startsWith("postgres://")) {
+    return "postgresql";
+  }
+  if (raw.startsWith("file:") || raw.endsWith(".db") || raw.includes("sqlite")) {
+    return "sqlite";
+  }
+  return "unknown";
+}
+
 export interface SystemHealthAndBackupInfo {
+  provider: DatabaseProviderKind;
   databasePath: string;
   fileSizeBytes: number;
   sha256Hash: string;
@@ -72,6 +86,8 @@ export interface SystemHealthAndBackupInfo {
   totalActiveSessions: number;
   tableCounts: TableCountItem[];
   backupSnapshots: BackupSnapshotItem[];
+  serverVersion?: string;
+  diagnosticsNote?: string;
 }
 
 export class SettingsRepository {
@@ -290,10 +306,69 @@ export class SettingsRepository {
   }
 
   /**
-   * Retrieves operational database health, SQLite PRAGMA telemetry, and backup snapshots.
+   * Retrieves database-provider-aware health telemetry and backup snapshots.
+   * SQLite runs PRAGMA diagnostics and local file hashing; PostgreSQL runs read-only
+   * catalog/size queries without exposing connection credentials or claiming SQLite PRAGMAs.
    */
   static async getSystemHealthAndBackups(): Promise<Result<SystemHealthAndBackupInfo>> {
     try {
+      const provider = detectDatabaseProvider();
+
+      // Active Sessions (provider-neutral Prisma query)
+      const totalActiveSessions = await prisma.session.count({
+        where: {
+          expiresAt: { gt: new Date() },
+          revokedAt: null,
+        },
+      });
+
+      if (provider === "postgresql") {
+        const metaRows = await prisma.$queryRawUnsafe<
+          Array<{ version: string; db_size_bytes: bigint | number | string }>
+        >(
+          "SELECT version() AS version, pg_database_size(current_database()) AS db_size_bytes;"
+        );
+        const serverVersion = metaRows[0]?.version || "PostgreSQL (version unavailable)";
+        const fileSizeBytes = Number(metaRows[0]?.db_size_bytes || 0);
+
+        const tableRows = await prisma.$queryRawUnsafe<Array<{ table_name: string }>>(
+          "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name NOT LIKE '_prisma%' ORDER BY table_name ASC;"
+        );
+
+        const tableCounts: TableCountItem[] = [];
+        for (const t of tableRows) {
+          const safeName = t.table_name.replace(/"/g, '""');
+          const countRows = await prisma.$queryRawUnsafe<Array<{ count: bigint | number | string }>>(
+            `SELECT count(*) AS count FROM "${safeName}";`
+          );
+          tableCounts.push({
+            tableName: t.table_name,
+            rowCount: Number(countRows[0]?.count || 0),
+          });
+        }
+
+        return {
+          success: true,
+          data: {
+            provider: "postgresql",
+            databasePath: "postgresql://<redacted>",
+            fileSizeBytes,
+            sha256Hash: "Not applicable (managed PostgreSQL server — no local database file).",
+            integrityCheck: "connected",
+            foreignKeyViolations: 0,
+            journalMode: "MVCC/WAL (PostgreSQL)",
+            pageSize: 8192,
+            pageCount: 0,
+            totalActiveSessions,
+            tableCounts,
+            backupSnapshots: [],
+            serverVersion,
+            diagnosticsNote:
+              "PostgreSQL enforces foreign keys continuously on write. SQLite PRAGMA integrity_check, local file SHA-256 hashing, and local .bak snapshots are not applicable to PostgreSQL.",
+          },
+        };
+      }
+
       const dbPath = path.resolve(process.cwd(), "prisma/dev.db");
       let fileSizeBytes = 0;
       let sha256Hash = "";
@@ -330,14 +405,6 @@ export class SettingsRepository {
         "PRAGMA page_size;"
       );
       const pageSize = Number(pageSizeRows[0]?.page_size || 4096);
-
-      // Active Sessions
-      const totalActiveSessions = await prisma.session.count({
-        where: {
-          expiresAt: { gt: new Date() },
-          revokedAt: null,
-        },
-      });
 
       // Table Row Counts
       const tableRows = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
@@ -386,6 +453,7 @@ export class SettingsRepository {
       return {
         success: true,
         data: {
+          provider,
           databasePath: "prisma/dev.db",
           fileSizeBytes,
           sha256Hash,

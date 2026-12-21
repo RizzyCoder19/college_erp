@@ -14,6 +14,10 @@ import {
   FeeStudentSearchResult,
   StructureEligibleStudent,
   ApplicableFeeStructureOption,
+  FinanceOverviewSummary,
+  InvoiceDirectoryItem,
+  ReceiptDirectoryItem,
+  PrintableReceiptData,
 } from "@/lib/dal/feeRepository";
 import { requireAuth, requirePermission } from "@/lib/auth/guards";
 import { Result } from "@/lib/dal/types";
@@ -25,22 +29,17 @@ export type {
   StructureEligibleStudent,
   ApplicableFeeStructureOption,
   UpdateFeeStructureDTO,
+  InvoiceDirectoryItem,
+  ReceiptDirectoryItem,
+  PrintableReceiptData,
 };
 
-export interface FinanceOverviewResult {
-  totalDemand: number;
-  totalCollected: number;
-  totalOutstanding: number;
-  collectionRate: number;
-  totalInvoices: number;
-  totalReceipts: number;
-  totalStructures: number;
-}
+export type FinanceOverviewResult = FinanceOverviewSummary;
 
 export async function getFinanceOverviewAction(): Promise<Result<FinanceOverviewResult>> {
   const guard = await requirePermission("MANAGE_FEES");
   if (!guard.success) return guard as Result<never>;
-  return FeeRepository.getFinanceOverview() as Promise<Result<FinanceOverviewResult>>;
+  return FeeRepository.getFinanceOverview();
 }
 
 export async function getFeeStructuresAction(
@@ -54,8 +53,11 @@ export async function getFeeStructuresAction(
 
 export async function createFeeStructureAction(dto: CreateFeeStructureDTO): Promise<Result<FeeStructureItem>> {
   const guard = await requirePermission("MANAGE_FEES");
-  if (!guard.success) return guard as Result<never>;
-  return FeeRepository.createFeeStructure(dto) as Promise<Result<FeeStructureItem>>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  return FeeRepository.createFeeStructure(dto, {
+    id: guard.data.id,
+    role: guard.data.role,
+  }) as Promise<Result<FeeStructureItem>>;
 }
 
 export async function updateFeeStructureAction(
@@ -63,8 +65,11 @@ export async function updateFeeStructureAction(
   dto: UpdateFeeStructureDTO
 ): Promise<Result<FeeStructureItem>> {
   const guard = await requirePermission("MANAGE_FEES");
-  if (!guard.success) return guard as Result<never>;
-  return FeeRepository.updateFeeStructure(id, dto);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  return FeeRepository.updateFeeStructure(id, dto, {
+    id: guard.data.id,
+    role: guard.data.role,
+  });
 }
 
 export async function getStructureEligibleStudentsAction(
@@ -88,10 +93,13 @@ export async function generateStudentInvoiceAction(
 ): Promise<Result<StudentFeeInvoiceItem>> {
   const guard = await requirePermission("MANAGE_FEES");
   if (!guard.success || !guard.data) return guard as Result<never>;
-  return FeeRepository.generateStudentInvoice({
-    ...dto,
-    generatedById: guard.data.id,
-  });
+  return FeeRepository.generateStudentInvoice(
+    {
+      ...dto,
+      generatedById: guard.data.id,
+    },
+    { id: guard.data.id, role: guard.data.role }
+  );
 }
 
 export async function generateBatchInvoicesAction(dto: {
@@ -100,9 +108,24 @@ export async function generateBatchInvoicesAction(dto: {
 }): Promise<Result<{ generatedCount: number; skippedCount: number }>> {
   const guard = await requirePermission("MANAGE_FEES");
   if (!guard.success || !guard.data) return guard as Result<never>;
-  return FeeRepository.generateBatchInvoices({
-    ...dto,
-    generatedById: guard.data.id,
+  return FeeRepository.generateBatchInvoices(
+    {
+      ...dto,
+      generatedById: guard.data.id,
+    },
+    { id: guard.data.id, role: guard.data.role }
+  );
+}
+
+export async function cancelStudentInvoiceAction(
+  invoiceId: string,
+  reason: string
+): Promise<Result<{ invoiceId: string; invoiceNumber: string; status: string }>> {
+  const guard = await requirePermission("MANAGE_FEES");
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  return FeeRepository.cancelStudentInvoice(invoiceId, reason, {
+    id: guard.data.id,
+    role: guard.data.role,
   });
 }
 
@@ -111,10 +134,13 @@ export async function recordFeePaymentAction(
 ): Promise<Result<PaymentReceiptResult>> {
   const guard = await requirePermission("COLLECT_FEES");
   if (!guard.success || !guard.data) return guard as Result<never>;
-  return FeeRepository.recordFeePayment({
-    ...dto,
-    collectedById: guard.data.id,
-  });
+  return FeeRepository.recordFeePayment(
+    {
+      ...dto,
+      collectedById: guard.data.id,
+    },
+    { id: guard.data.id, role: guard.data.role }
+  );
 }
 
 export async function getStudentFeeLedgerAction(
@@ -161,4 +187,63 @@ export async function getDefaulterListAction(filters?: {
   const guard = await requirePermission("MANAGE_FEES");
   if (!guard.success) return guard as Result<never>;
   return FeeRepository.getDefaulterList(filters);
+}
+
+export async function getFinanceInvoicesAction(filters?: {
+  search?: string;
+  academicYearId?: string;
+  status?: string;
+}): Promise<Result<InvoiceDirectoryItem[]>> {
+  const guard = await requirePermission("MANAGE_FEES");
+  if (!guard.success) return guard as Result<never>;
+  return FeeRepository.getInvoicesDirectory(filters);
+}
+
+export async function getFinanceReceiptsAction(filters?: {
+  search?: string;
+  paymentMethod?: string;
+}): Promise<Result<ReceiptDirectoryItem[]>> {
+  const guard = await requirePermission("MANAGE_FEES");
+  if (!guard.success) return guard as Result<never>;
+  return FeeRepository.getReceiptsDirectory(filters);
+}
+
+export async function getPrintableReceiptAction(
+  receiptId: string
+): Promise<Result<PrintableReceiptData>> {
+  const guard = await requireAuth();
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const user = guard.data;
+
+  if (user.role === "FACULTY_MEMBER") {
+    return {
+      success: false,
+      error: "Access denied. Faculty members do not hold fee receipt authorization.",
+      code: "FORBIDDEN",
+    };
+  }
+
+  const res = await FeeRepository.getReceiptById(receiptId);
+  if (!res.success || !res.data) {
+    return res;
+  }
+
+  if (user.role === "STUDENT_VIEWER") {
+    if (!user.studentId) {
+      return {
+        success: false,
+        error: "Your user account is not linked to a student record.",
+        code: "UNLINKED_STUDENT",
+      };
+    }
+    if (res.data.student.id !== user.studentId) {
+      return {
+        success: false,
+        error: "Access denied. You may only view your own fee payment receipts.",
+        code: "FORBIDDEN",
+      };
+    }
+  }
+
+  return res;
 }

@@ -1,8 +1,13 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import prisma from "@/lib/db";
 import { verifyPassword, hashPassword, validatePasswordStrength } from "@/lib/auth/password";
+import {
+  checkLoginRateLimit,
+  recordFailedLoginAttempt,
+  clearLoginRateLimit,
+} from "@/lib/auth/rateLimit";
 import {
   createSession,
   revokeSessionToken,
@@ -59,6 +64,35 @@ export async function loginAction(dto: LoginDTO): Promise<Result<LoginResponse>>
 
   const normalizedEmail = dto.email.trim().toLowerCase();
 
+  let clientIp = "non-http";
+  try {
+    const reqHeaders = await headers();
+    const forwardedFor = reqHeaders.get("x-forwarded-for");
+    const realIp = reqHeaders.get("x-real-ip");
+    const rawIp = forwardedFor?.split(",")[0]?.trim() || realIp?.trim();
+    if (rawIp) {
+      clientIp = rawIp;
+    }
+  } catch {
+    // Non-HTTP server-action invocation (e.g. isolated unit tests)
+  }
+
+  const rateLimitKeys = [`email:${normalizedEmail}`];
+  if (clientIp !== "non-http") {
+    rateLimitKeys.push(`ip:${clientIp}`);
+  }
+
+  const rateStatus = checkLoginRateLimit(rateLimitKeys);
+  if (!rateStatus.allowed) {
+    // Preserve timing equalization even on rate-limited requests
+    verifyPassword(dto.password, DUMMY_HASH, DUMMY_SALT);
+    return {
+      success: false,
+      error: "Too many sign-in attempts. Please wait a few minutes before trying again.",
+      code: "RATE_LIMITED",
+    };
+  }
+
   try {
     const user = await prisma.userAccount.findUnique({
       where: { email: normalizedEmail },
@@ -75,6 +109,7 @@ export async function loginAction(dto: LoginDTO): Promise<Result<LoginResponse>>
     // execute dummy scrypt computation so external response time is indistinguishable.
     if (!user || !user.isActive) {
       verifyPassword(dto.password, DUMMY_HASH, DUMMY_SALT);
+      recordFailedLoginAttempt(rateLimitKeys);
       return {
         success: false,
         error: "Invalid email address or password.",
@@ -84,12 +119,15 @@ export async function loginAction(dto: LoginDTO): Promise<Result<LoginResponse>>
 
     const isValid = verifyPassword(dto.password, user.passwordHash, user.salt);
     if (!isValid) {
+      recordFailedLoginAttempt(rateLimitKeys);
       return {
         success: false,
         error: "Invalid email address or password.",
         code: "INVALID_CREDENTIALS",
       };
     }
+
+    clearLoginRateLimit([`email:${normalizedEmail}`]);
 
     // Capture if this is the account's first login before updating timestamp
     const isFirstLogin = user.lastLoginAt === null;

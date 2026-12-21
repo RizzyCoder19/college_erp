@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import Link from "next/link";
@@ -13,6 +13,8 @@ import {
   SearchFacultyResult,
   SearchProgrammeResult,
 } from "@/lib/actions/search";
+import { getCurrentUserAction } from "@/lib/actions/auth";
+import { AuthenticatedUser } from "@/lib/auth/session";
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -27,6 +29,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AuthenticatedUser | null>(null);
 
   const [dbStudents, setDbStudents] = useState<SearchStudentResult[]>([]);
   const [dbFaculty, setDbFaculty] = useState<SearchFacultyResult[]>([]);
@@ -34,6 +37,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
+
+  const isStudent = currentUser?.role === "STUDENT_VIEWER";
 
   const handleClose = useCallback(() => {
     setQuery("");
@@ -47,6 +52,11 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      getCurrentUserAction().then((res) => {
+        if (res.success && res.data) {
+          setCurrentUser(res.data);
+        }
+      });
       const timer = setTimeout(() => inputRef.current?.focus(), 50);
       document.body.style.overflow = "hidden";
       return () => {
@@ -107,12 +117,18 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     return [
       ...dbStudents.map((s) => ({
         type: "student" as const,
-        href: `/modules/students?studentId=${s.id}&prn=${encodeURIComponent(s.prn)}`,
+        href: isStudent
+          ? "/portal/student"
+          : `/modules/students?studentId=${s.id}&prn=${encodeURIComponent(s.prn)}`,
         id: s.id,
       })),
       ...dbFaculty.map((f) => ({
         type: "faculty" as const,
-        href: `/modules/faculty?staffId=${f.id}&employeeId=${encodeURIComponent(f.employeeId)}`,
+        href: isStudent
+          ? "#"
+          : currentUser?.role === "FACULTY_MEMBER" && f.id === currentUser?.staffId
+          ? "/portal/faculty"
+          : `/modules/faculty?staffId=${f.id}&employeeId=${encodeURIComponent(f.employeeId)}`,
         id: f.id,
       })),
       ...dbProgrammes.map((p) => ({
@@ -126,7 +142,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         id: m.slug,
       })),
     ];
-  }, [dbStudents, dbFaculty, dbProgrammes, matchingModules]);
+  }, [dbStudents, dbFaculty, dbProgrammes, matchingModules, isStudent, currentUser]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -190,7 +206,11 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             id="global-search-input"
             type="text"
             className="w-full bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none text-base"
-            placeholder="Search students (name, PRN, roll), faculty, programmes, modules..."
+            placeholder={
+              isStudent
+                ? "Search your academic profile, faculty directory, programmes..."
+                : "Search students (name, PRN, roll), faculty, programmes, modules..."
+            }
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -244,17 +264,20 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           {dbStudents.length > 0 && (
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2 px-2 flex items-center justify-between">
-                <span>Students Directory ({dbStudents.length})</span>
+                <span>{isStudent ? "My Academic Profile" : `Students Directory (${dbStudents.length})`}</span>
                 <span className="text-[10px] text-emerald-600 font-semibold">Live SQLite Records</span>
               </div>
               <div className="space-y-1">
                 {dbStudents.map((s, idx) => {
                   const globalIdx = idx;
                   const isSelected = selectedIndex === globalIdx;
+                  const targetHref = isStudent
+                    ? "/portal/student"
+                    : `/modules/students?studentId=${s.id}&prn=${encodeURIComponent(s.prn)}`;
                   return (
                     <Link
                       key={s.id}
-                      href={`/modules/students?studentId=${s.id}&prn=${encodeURIComponent(s.prn)}`}
+                      href={targetHref}
                       onClick={handleClose}
                       className={`flex items-center justify-between rounded-xl p-2.5 transition-colors border ${
                         isSelected
@@ -280,7 +303,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                           {s.rollNumber}
                         </span>
                         <span className="text-[11px] text-[#1657D9] hidden sm:inline-flex">
-                          View Dossier →
+                          {isStudent ? "View My Portal →" : "View Dossier →"}
                         </span>
                       </div>
                     </Link>

@@ -11,7 +11,8 @@ import {
   CohortProgressionPreviewData,
 } from "@/lib/dal/studentRepository";
 import { AcademicProgrammeDTO } from "@/lib/dal/academicRepository";
-import { getCurrentAcademicYearAction, getProgrammeDetailsAction } from "@/lib/actions/academics";
+import { getAcademicYearsAction, getProgrammeDetailsAction } from "@/lib/actions/academics";
+import { resolveCohortAcademicYearSelection } from "@/lib/utils/cohortAcademicYear";
 
 interface CohortProgressionModalProps {
   isOpen: boolean;
@@ -26,11 +27,12 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const [selectedProgrammeId, setSelectedProgrammeId] = useState<string>(
-    programmes.length > 0 ? programmes[0].id : ""
-  );
+  const [selectedProgrammeId, setSelectedProgrammeId] = useState<string>("");
   const [academicYearId, setAcademicYearId] = useState<string>("");
-  const [academicYears, setAcademicYears] = useState<Array<{ id: string; code: string; name: string }>>([]);
+  const [academicYears, setAcademicYears] = useState<
+    Array<{ id: string; code: string; name: string; isCurrent: boolean }>
+  >([]);
+  const [ayWarning, setAyWarning] = useState<string | null>(null);
   const [sourceSemesterNumber, setSourceSemesterNumber] = useState<number>(1);
   const [sourceDivisionId, setSourceDivisionId] = useState<string>("ALL");
 
@@ -61,25 +63,34 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
     failed: number;
     semesterNumber: number;
     divisionName: string;
+    failedRecords: Array<{
+      id: string;
+      fullName?: string;
+      rollNumber?: string;
+      prn?: string;
+      code?: string;
+      reason: string;
+      guidance?: string;
+    }>;
   } | null>(null);
   const [isConfirmStep, setIsConfirmStep] = useState(false);
-
-  // Sync initial programme
-  useEffect(() => {
-    if (programmes.length > 0 && !selectedProgrammeId) {
-      setSelectedProgrammeId(programmes[0].id);
-    }
-  }, [programmes, selectedProgrammeId]);
 
   // Load detailed programme structure whenever selectedProgrammeId changes
   useEffect(() => {
     let active = true;
     async function loadProgDetails() {
-      if (!selectedProgrammeId) return;
+      if (!selectedProgrammeId) {
+        setProgrammeDetails(null);
+        return;
+      }
       try {
         const res = await getProgrammeDetailsAction(selectedProgrammeId);
         if (active && res.success && res.data) {
           setProgrammeDetails(res.data);
+          if (res.data.semesters.length > 0) {
+            setSourceSemesterNumber(res.data.semesters[0].semesterNumber);
+          }
+          setSourceDivisionId("ALL");
         }
       } catch (err) {
         console.error("Failed to load programme structure", err);
@@ -91,17 +102,31 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
     };
   }, [selectedProgrammeId]);
 
-  // Load current academic year on mount
+  // Load available academic years on mount / modal open
   useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
     async function loadAY() {
-      const res = await getCurrentAcademicYearAction();
+      const res = await getAcademicYearsAction();
+      if (!active) return;
       if (res.success && res.data) {
-        setAcademicYearId(res.data.id);
-        setAcademicYears([{ id: res.data.id, code: res.data.code, name: res.data.name }]);
+        const mapped = res.data.map((y) => ({
+          id: y.id,
+          code: y.code,
+          name: y.name,
+          isCurrent: y.isCurrent,
+        }));
+        setAcademicYears(mapped);
+        const resolution = resolveCohortAcademicYearSelection(mapped);
+        setAcademicYearId(resolution.defaultAcademicYearId);
+        setAyWarning(resolution.warning);
       }
     }
     loadAY();
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
 
   // Reset preview on filter change
   useEffect(() => {
@@ -193,6 +218,10 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
       setExecutionError("Destination term parameters incomplete.");
       return;
     }
+    if (previewData.sourceAcademicYear.id !== academicYearId) {
+      setExecutionError("Academic year selection changed after preview. Please re-inspect candidates.");
+      return;
+    }
     if (!targetDivisionId) {
       setExecutionError("Please select a target destination division.");
       return;
@@ -209,6 +238,7 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
       const res = await executeCohortProgressionAction({
         studentIds: Array.from(selectedStudentIds),
         sourceSemesterId: previewData.sourceSemester.id,
+        sourceAcademicYearId: previewData.sourceAcademicYear.id,
         destinationAcademicYearId: previewData.destinationAcademicYear.id,
         destinationSemesterId: previewData.destinationSemester.id,
         destinationDivisionId: targetDivisionId,
@@ -223,6 +253,15 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
           failed: res.data.failedRecords.length,
           semesterNumber: res.data.destinationSemesterNumber,
           divisionName: res.data.destinationDivisionName,
+          failedRecords: (res.data.failedRecords || []) as unknown as Array<{
+            id: string;
+            fullName?: string;
+            rollNumber?: string;
+            prn?: string;
+            code?: string;
+            reason: string;
+            guidance?: string;
+          }>,
         });
         setIsConfirmStep(false);
       }
@@ -268,28 +307,134 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
         <div className="p-6 overflow-y-auto space-y-6 flex-1">
           {executionResult ? (
             /* Post-execution Summary */
-            <div className="p-8 text-center space-y-4">
-              <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center mx-auto">
-                <Icon name="check-circle" className="h-8 w-8" />
+            <div className="space-y-6">
+              <div className="p-6 text-center space-y-3">
+                {executionResult.successful > 0 && executionResult.failed === 0 ? (
+                  <>
+                    <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center mx-auto">
+                      <Icon name="check-circle" className="h-8 w-8" />
+                    </div>
+                    <h4 className="text-lg font-bold text-slate-900">Cohort Progression Complete</h4>
+                    <p className="text-sm text-slate-600 max-w-lg mx-auto">
+                      Successfully advanced <strong>{executionResult.successful}</strong> student(s) to{" "}
+                      <strong>Semester {executionResult.semesterNumber}</strong> (
+                      {executionResult.divisionName}). All prior enrolments have been archived as COMPLETED.
+                    </p>
+                  </>
+                ) : executionResult.successful > 0 && executionResult.failed > 0 ? (
+                  <>
+                    <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center mx-auto">
+                      <Icon name="clock" className="h-8 w-8" />
+                    </div>
+                    <h4 className="text-lg font-bold text-slate-900">Partial Cohort Progression Completed</h4>
+                    <p className="text-sm text-slate-600 max-w-lg mx-auto">
+                      Advanced <strong>{executionResult.successful}</strong> eligible student(s) to{" "}
+                      <strong>Semester {executionResult.semesterNumber}</strong> ({executionResult.divisionName}).{" "}
+                      <strong className="text-amber-700">{executionResult.failed}</strong> student(s) could not be progressed due to academic or administrative prerequisites.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="w-16 h-16 rounded-2xl bg-rose-50 text-[#D92534] border border-rose-200 flex items-center justify-center mx-auto">
+                      <Icon name="shield-check" className="h-8 w-8" />
+                    </div>
+                    <h4 className="text-lg font-bold text-slate-900">Cohort Progression Blocked</h4>
+                    <p className="text-sm text-slate-600 max-w-lg mx-auto">
+                      <strong>0</strong> students advanced. Selected candidate(s) could not be progressed because mandatory academic prerequisites have not been satisfied.
+                    </p>
+                  </>
+                )}
               </div>
-              <h4 className="text-lg font-bold text-slate-900">Cohort Progression Complete</h4>
-              <p className="text-sm text-slate-600 max-w-md mx-auto">
-                Successfully advanced <strong>{executionResult.successful}</strong> student(s) to{" "}
-                <strong>Semester {executionResult.semesterNumber}</strong> (
-                {executionResult.divisionName}). All prior enrolments have been archived as COMPLETED.
-              </p>
-              {executionResult.failed > 0 && (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 max-w-md mx-auto">
-                  {executionResult.failed} record(s) could not be progressed due to database conflicts or invalid standing.
+
+              {/* Detailed Breakdown of Ineligible / Blocked Records */}
+              {executionResult.failedRecords && executionResult.failedRecords.length > 0 && (
+                <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center space-x-1.5">
+                      <Icon name="exclamation-circle" className="w-4 h-4 text-amber-600" />
+                      <span>Progression Review & Restriction Breakdown ({executionResult.failedRecords.length})</span>
+                    </h5>
+                    <span className="text-[11px] text-slate-500 font-medium">Academic Committee & Registrar Clearance Required</span>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-100 text-slate-600 font-semibold uppercase text-[10px] tracking-wider border-b border-slate-200">
+                        <tr>
+                          <th className="py-2.5 px-3">Candidate</th>
+                          <th className="py-2.5 px-3">Roll / PRN</th>
+                          <th className="py-2.5 px-3">Requirement</th>
+                          <th className="py-2.5 px-3">Academic Reason & Guidance</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {executionResult.failedRecords.map((fail, idx) => {
+                          const badge =
+                            fail.code === "RESULTS_PENDING"
+                              ? { bg: "bg-amber-50 text-amber-800 border-amber-200", label: "Results Pending" }
+                              : fail.code === "NO_RESULT_RECORD"
+                              ? { bg: "bg-slate-100 text-slate-700 border-slate-200", label: "No Result Record" }
+                              : fail.code === "POLICY_BLOCKED"
+                              ? { bg: "bg-purple-50 text-purple-800 border-purple-200", label: "Pending Policy (ATKT)" }
+                              : fail.code === "RESULT_WITHHELD"
+                              ? { bg: "bg-indigo-50 text-indigo-800 border-indigo-200", label: "Result Withheld" }
+                              : fail.code === "ALREADY_ENROLLED"
+                              ? { bg: "bg-blue-50 text-blue-800 border-blue-200", label: "Already Enrolled" }
+                              : fail.code === "STUDENT_STATUS_RESTRICTED"
+                              ? { bg: "bg-rose-50 text-[#D92534] border-rose-200", label: "Administrative Hold" }
+                              : { bg: "bg-slate-100 text-slate-700 border-slate-200", label: fail.code || "Restricted" };
+
+                          return (
+                            <tr key={fail.id || idx} className="hover:bg-slate-50/60">
+                              <td className="py-2.5 px-3 font-semibold text-slate-900">
+                                {fail.fullName || fail.id}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600">
+                                {fail.rollNumber || fail.prn || "—"}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <span className={`inline-block px-2 py-0.5 text-[10px] font-bold rounded-full border ${badge.bg}`}>
+                                  {badge.label}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 space-y-1">
+                                <div className="text-slate-800 font-medium">{fail.reason}</div>
+                                {fail.guidance && (
+                                  <div className="text-[11px] text-blue-700 flex items-start space-x-1">
+                                    <span className="font-bold shrink-0">Action:</span>
+                                    <span>{fail.guidance}</span>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
-              <div className="pt-4">
+
+              <div className="pt-2 flex items-center justify-center space-x-3">
+                {executionResult.successful === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExecutionResult(null);
+                    }}
+                    className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-all cursor-pointer"
+                  >
+                    Adjust Candidate Selection
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
-                    onSuccess(
-                      `Successfully progressed ${executionResult.successful} students to Semester ${executionResult.semesterNumber}.`
-                    );
+                    if (executionResult.successful > 0) {
+                      onSuccess(
+                        `Successfully progressed ${executionResult.successful} students to Semester ${executionResult.semesterNumber}.`
+                      );
+                    }
                     onClose();
                   }}
                   className="px-6 py-2.5 bg-blue-600 text-white font-semibold rounded-xl text-xs hover:bg-blue-700 transition-all cursor-pointer shadow-sm"
@@ -302,10 +447,50 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
             <>
               {/* Filter Row / Cohort Selector */}
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  1. Select Source Cohort
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    1. Select Source Cohort
+                  </div>
+                  {programmeDetails && (
+                    <div className="text-[11px] font-medium text-slate-600 bg-white px-2.5 py-1 rounded-lg border border-slate-200">
+                      Configured Semesters:{" "}
+                      <strong className="text-slate-900">{programmeDetails.semesters.length}</strong>
+                      {programmeDetails.semesters.length > 0 && (
+                        <span className="text-slate-500 ml-1">
+                          ({programmeDetails.semesters.map((s) => `Sem ${s.semesterNumber}`).join(", ")})
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+
+                {ayWarning && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start space-x-2">
+                    <Icon name="exclamation-triangle" className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>{ayWarning}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Academic Year
+                    </label>
+                    <select
+                      value={academicYearId}
+                      onChange={(e) => setAcademicYearId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    >
+                      <option value="">— Select Academic Year —</option>
+                      {academicYears.map((ay) => (
+                        <option key={ay.id} value={ay.id}>
+                          {ay.code} — {ay.name}
+                          {ay.isCurrent ? " (Current)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       Programme
@@ -315,6 +500,7 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
                       onChange={(e) => setSelectedProgrammeId(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-600"
                     >
+                      <option value="">— Select Programme —</option>
                       {programmes.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.code} — {p.name}
@@ -329,14 +515,19 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
                     </label>
                     <select
                       value={sourceSemesterNumber}
+                      disabled={!programmeDetails || programmeDetails.semesters.length === 0}
                       onChange={(e) => setSourceSemesterNumber(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-400"
                     >
-                      {programmeDetails?.semesters.map((s: { id: string; semesterNumber: number }) => (
-                        <option key={s.id} value={s.semesterNumber}>
-                          Semester {s.semesterNumber}
-                        </option>
-                      ))}
+                      {!programmeDetails || programmeDetails.semesters.length === 0 ? (
+                        <option value={sourceSemesterNumber}>No semesters configured</option>
+                      ) : (
+                        programmeDetails.semesters.map((s: { id: string; semesterNumber: number }) => (
+                          <option key={s.id} value={s.semesterNumber}>
+                            Semester {s.semesterNumber}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
 
@@ -346,8 +537,9 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
                     </label>
                     <select
                       value={sourceDivisionId}
+                      disabled={!programmeDetails || programmeDetails.semesters.length === 0}
                       onChange={(e) => setSourceDivisionId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-400"
                     >
                       <option value="ALL">All Divisions</option>
                       {programmeDetails?.semesters
@@ -364,8 +556,14 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
                     <button
                       type="button"
                       onClick={handleLoadPreview}
-                      disabled={isPreviewLoading}
-                      className="w-full px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-xs transition-all cursor-pointer shadow-xs disabled:opacity-50"
+                      disabled={
+                        isPreviewLoading ||
+                        !selectedProgrammeId ||
+                        !academicYearId ||
+                        !programmeDetails ||
+                        programmeDetails.semesters.length === 0
+                      }
+                      className="w-full px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-xs transition-all cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {isPreviewLoading ? "Inspecting..." : "Inspect Candidates"}
                     </button>
@@ -392,7 +590,10 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
                       <div className="text-blue-700 mt-0.5">
                         {previewData.isFinalSemester ? (
                           <span className="font-semibold text-amber-800">
-                            Final Curriculum Semester reached. Candidates must undergo Graduation Clearance.
+                            No subsequent semester (Semester {previewData.sourceSemester.semesterNumber + 1}) is configured for{" "}
+                            {previewData.sourceProgramme.code} (
+                            {previewData.sourceProgramme.semesterCount ?? programmeDetails?.semesters.length ?? 0} configured semester(s)).
+                            Automated progression cannot proceed without a configured destination semester.
                           </span>
                         ) : (
                           <span>
@@ -529,10 +730,31 @@ export const CohortProgressionModal: React.FC<CohortProgressionModalProps> = ({
                                   </span>
                                 </td>
                                 <td className="py-2.5 px-3 text-right">
-                                  {c.isEligible ? (
+                                  {c.workflowStatus === "ELIGIBLE" || (c.isEligible && !c.workflowStatus) ? (
                                     <span className="inline-flex items-center space-x-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                                       <Icon name="check-circle" className="h-3 w-3" />
                                       <span>Eligible</span>
+                                    </span>
+                                  ) : c.workflowStatus === "AWAITING_POLICY" ? (
+                                    <span
+                                      className="inline-flex items-center space-x-1 text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200"
+                                      title={c.ineligibilityReason || "Pending Academic Council ratification of ATKT policy"}
+                                    >
+                                      <Icon name="clock" className="h-3 w-3" />
+                                      <span>Pending Policy (ATKT)</span>
+                                    </span>
+                                  ) : c.workflowStatus === "AWAITING_DECISION" ? (
+                                    <span
+                                      className="inline-flex items-center space-x-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200"
+                                      title={c.ineligibilityReason || "Examination results pending publication"}
+                                    >
+                                      <Icon name="clock" className="h-3 w-3" />
+                                      <span>Awaiting Results</span>
+                                    </span>
+                                  ) : c.workflowStatus === "COMPLETED" ? (
+                                    <span className="inline-flex items-center space-x-1 text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                                      <Icon name="check" className="h-3 w-3" />
+                                      <span>Already Enrolled</span>
                                     </span>
                                   ) : (
                                     <span

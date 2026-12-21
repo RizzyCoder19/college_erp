@@ -1,8 +1,10 @@
 import prisma from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { Result } from "./types";
+import { assertWritableAcademicYear } from "@/lib/auth/academicYearContext";
 
 export interface CreateTimetableEntryDTO {
+  academicYearId?: string | null;
   semesterId: string;
   divisionId?: string | null;
   subjectId: string;
@@ -28,6 +30,7 @@ export interface UpdateTimetableEntryDTO {
 }
 
 export interface TimetableFilter {
+  academicYearId?: string | null;
   programmeId?: string;
   semesterId?: string;
   divisionId?: string | null;
@@ -56,6 +59,10 @@ export class TimetableRepository {
 
       if (!filter.includeCancelled) {
         where.status = { not: "CANCELLED" };
+      }
+
+      if (filter.academicYearId !== undefined && filter.academicYearId !== "") {
+        where.academicYearId = filter.academicYearId;
       }
 
       if (filter.semesterId) {
@@ -278,6 +285,15 @@ export class TimetableRepository {
    */
   static async createTimetableEntry(dto: CreateTimetableEntryDTO): Promise<Result<unknown>> {
     try {
+      const ayGuard = await assertWritableAcademicYear(dto.academicYearId);
+      if (!ayGuard.success || !ayGuard.data) {
+        return {
+          success: false,
+          error: ayGuard.error || "Cannot create timetable entry outside the official current academic year.",
+          code: ayGuard.code || "HISTORICAL_YEAR_READ_ONLY",
+        };
+      }
+
       const validation = await this.validateAndCheckConflicts(dto);
       if (!validation.valid) {
         return {
@@ -289,6 +305,7 @@ export class TimetableRepository {
 
       const entry = await prisma.timetableEntry.create({
         data: {
+          academicYearId: ayGuard.data.id,
           semesterId: dto.semesterId,
           divisionId: dto.divisionId || null,
           subjectId: dto.subjectId,

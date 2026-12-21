@@ -1,6 +1,7 @@
 import prisma from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { Result } from "./types";
+import { assertWritableAcademicYear } from "@/lib/auth/academicYearContext";
 
 export interface AttendanceRecordInput {
   studentId: string;
@@ -10,6 +11,7 @@ export interface AttendanceRecordInput {
 }
 
 export interface RecordAttendanceSessionDTO {
+  academicYearId?: string | null;
   timetableEntryId?: string | null;
   semesterId: string;
   divisionId?: string | null;
@@ -26,6 +28,7 @@ export interface RecordAttendanceSessionDTO {
 }
 
 export interface AttendanceFilter {
+  academicYearId?: string | null;
   semesterId?: string;
   divisionId?: string | null;
   subjectId?: string;
@@ -235,8 +238,17 @@ export class AttendanceRepository {
             },
           });
         } else {
+          const ayGuard = await assertWritableAcademicYear(dto.academicYearId);
+          if (!ayGuard.success || !ayGuard.data) {
+            throw new Error(
+              ayGuard.code === "HISTORICAL_YEAR_READ_ONLY"
+                ? `HISTORICAL_YEAR_READ_ONLY:${ayGuard.error}`
+                : ayGuard.error || "NO_CURRENT_ACADEMIC_YEAR"
+            );
+          }
           session = await tx.attendanceSession.create({
             data: {
+              academicYearId: ayGuard.data.id,
               timetableEntryId: dto.timetableEntryId || null,
               semesterId: dto.semesterId,
               divisionId: dto.divisionId || null,
@@ -454,6 +466,9 @@ export class AttendanceRepository {
     try {
       const where: Prisma.AttendanceSessionWhereInput = {};
 
+      if (filter.academicYearId !== undefined && filter.academicYearId !== "") {
+        where.academicYearId = filter.academicYearId;
+      }
       if (filter.semesterId) where.semesterId = filter.semesterId;
       if (filter.divisionId !== undefined) {
         where.divisionId = filter.divisionId === null ? null : filter.divisionId;
@@ -606,6 +621,9 @@ export class AttendanceRepository {
         whereSession.divisionId = filter.divisionId === null ? null : filter.divisionId;
       }
       if (filter.subjectId) whereSession.subjectId = filter.subjectId;
+      if (filter.academicYearId !== undefined && filter.academicYearId !== "") {
+        whereSession.academicYearId = filter.academicYearId;
+      }
 
       const totalConductedSessions = await prisma.attendanceSession.count({
         where: whereSession,

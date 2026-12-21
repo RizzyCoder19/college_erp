@@ -4,7 +4,15 @@ import React, { useState, useEffect, useCallback, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
+import { IdentityPhoto } from "@/components/common/IdentityPhoto";
+import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 import { getStudentDossierAction, updateStudentAction } from "@/lib/actions/students";
+import {
+  getStudentProfilePhotoStateAction,
+  uploadStudentProfilePhotoAction,
+  verifyStudentProfilePhotoAction,
+} from "@/lib/actions/profilePhotos";
+import type { ProfilePhotoStateDTO } from "@/lib/dal/profilePhotoRepository";
 import { getCurrentUserAction } from "@/lib/actions/auth";
 import { getProgrammesAction, getProgrammeDetailsAction, getCurrentAcademicYearAction } from "@/lib/actions/academics";
 import { StudentDossier360Data } from "@/lib/dal/studentRepository";
@@ -21,9 +29,15 @@ type DossierTab = "overview" | "academics" | "attendance" | "fees" | "examinatio
 
 export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentId }) => {
   const router = useRouter();
+  const { selectedYearCode, currentYear } = useAcademicYear();
   const [, startTransition] = useTransition();
 
   const [dossier, setDossier] = useState<StudentDossier360Data | null>(null);
+  const [photoState, setPhotoState] = useState<ProfilePhotoStateDTO | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoReviewBusy, setPhotoReviewBusy] = useState(false);
+  const [photoRejectReason, setPhotoRejectReason] = useState("");
+  const [photoMessage, setPhotoMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<DossierTab>("overview");
 
   useEffect(() => {
@@ -57,7 +71,7 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
     setErrorMessage(null);
     try {
       const [dossierRes, userRes, progRes] = await Promise.all([
-        getStudentDossierAction(studentId),
+        getStudentDossierAction(studentId, selectedYearCode || undefined),
         getCurrentUserAction(),
         getProgrammesAction(),
       ]);
@@ -75,8 +89,14 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
         setErrorCode(dossierRes.code || "LOAD_ERROR");
         setErrorMessage(dossierRes.error || "Unable to retrieve student record from institutional database.");
         setDossier(null);
+        setPhotoState(null);
       } else {
         setDossier(dossierRes.data);
+        getStudentProfilePhotoStateAction(dossierRes.data.student.id)
+          .then((pRes) => {
+            if (pRes.success && pRes.data) setPhotoState(pRes.data);
+          })
+          .catch(() => {});
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Network error contacting campus database";
@@ -85,7 +105,63 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
     } finally {
       setIsLoading(false);
     }
-  }, [studentId]);
+  }, [studentId, selectedYearCode]);
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !dossier) return;
+    setPhotoUploading(true);
+    setPhotoMessage(null);
+    try {
+      const fd = new FormData();
+      fd.set("file", file);
+      const res = await uploadStudentProfilePhotoAction(dossier.student.id, fd);
+      if (res.success) {
+        setPhotoMessage({ type: "success", text: "Photograph uploaded and placed in Pending Review queue." });
+        const stateRes = await getStudentProfilePhotoStateAction(dossier.student.id);
+        if (stateRes.success && stateRes.data) setPhotoState(stateRes.data);
+      } else {
+        setPhotoMessage({ type: "error", text: res.error || "Photograph upload failed." });
+      }
+    } catch {
+      setPhotoMessage({ type: "error", text: "Network error uploading photograph." });
+    } finally {
+      setPhotoUploading(false);
+    }
+  };
+
+  const handlePhotoDecision = async (decision: "VERIFIED" | "REJECTED") => {
+    if (!dossier || !photoState?.latestPhotoId) return;
+    if (decision === "REJECTED" && photoRejectReason.trim().length < 3) {
+      setPhotoMessage({ type: "error", text: "Please provide a brief rejection reason (at least 3 characters)." });
+      return;
+    }
+    setPhotoReviewBusy(true);
+    setPhotoMessage(null);
+    try {
+      const res = await verifyStudentProfilePhotoAction(
+        photoState.latestPhotoId,
+        decision,
+        decision === "REJECTED" ? photoRejectReason.trim() : undefined
+      );
+      if (res.success) {
+        setPhotoRejectReason("");
+        setPhotoMessage({
+          type: "success",
+          text: decision === "VERIFIED" ? "Photograph verified as the official profile photo." : "Photograph rejected.",
+        });
+        const stateRes = await getStudentProfilePhotoStateAction(dossier.student.id);
+        if (stateRes.success && stateRes.data) setPhotoState(stateRes.data);
+      } else {
+        setPhotoMessage({ type: "error", text: res.error || "Unable to update photograph status." });
+      }
+    } catch {
+      setPhotoMessage({ type: "error", text: "Network error updating photograph status." });
+    } finally {
+      setPhotoReviewBusy(false);
+    }
+  };
 
   useEffect(() => {
     loadDossier();
@@ -311,13 +387,6 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
 
   const { student, activePlacement, enrolments, attendance, finance, examinations, documentsSummary } = dossier;
 
-  const initials = student.fullName
-    .split(" ")
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((n) => n[0].toUpperCase())
-    .join("");
-
   return (
     <div className="space-y-6">
       {/* Toast Notification */}
@@ -356,14 +425,24 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           {/* Avatar and Identity */}
           <div className="flex items-start sm:items-center space-x-4">
-            <div className="h-16 w-16 sm:h-18 sm:w-18 rounded-2xl bg-[#1657D9] text-white flex items-center justify-center font-bold text-xl sm:text-2xl shadow-xs shrink-0 tracking-wider">
-              {initials || "ST"}
-            </div>
+            <IdentityPhoto
+              fullName={student.fullName}
+              photoUrl={photoState?.verifiedPhotoUrl ?? null}
+              status={photoState?.status ?? "NONE"}
+              size="lg"
+              showStatusPill={Boolean(photoState && photoState.status !== "NONE")}
+            />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
                   {student.fullName}
                 </h1>
+                {selectedYearCode && (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                    Viewing AY {selectedYearCode}
+                    {currentYear && currentYear.code === selectedYearCode ? " (Current)" : ""}
+                  </span>
+                )}
                 <span
                   className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
                     student.status === "ACTIVE"
@@ -385,9 +464,18 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
 
               {/* Badges strip */}
               <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
-                <span className="font-mono font-semibold px-2.5 py-0.5 rounded-md bg-blue-50 text-[#1657D9] border border-blue-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(student.prn);
+                    showToast(`Copied PRN: ${student.prn}`);
+                  }}
+                  title="Click to copy PRN"
+                  aria-label={`Copy PRN ${student.prn}`}
+                  className="font-mono font-semibold px-2.5 py-0.5 rounded-md bg-blue-50 text-[#1657D9] border border-blue-200 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors cursor-pointer"
+                >
                   PRN: {student.prn}
-                </span>
+                </button>
                 {student.rollNumber && (
                   <span className="font-mono text-slate-600 px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-200">
                     Roll: {student.rollNumber}
@@ -408,14 +496,29 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
             </div>
           </div>
 
-          {/* Quick Header Actions */}
-          <div className="flex items-center space-x-2 shrink-0 self-start md:self-center">
+          {/* Quick Header Actions (Primary: Upload/Replace Photo; Secondary: Placement, Edit, Refresh) */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-center">
             {canWrite && (
               <>
+                <label
+                  title="Upload a JPEG or PNG photograph (max 2 MB). Newly uploaded photos require verification."
+                  className="inline-flex items-center space-x-1.5 rounded-xl bg-[#0F2447] text-white px-3.5 py-2 text-xs font-semibold shadow-xs hover:bg-[#1a3461] focus-within:ring-2 focus-within:ring-blue-500 transition-colors cursor-pointer"
+                >
+                  <Icon name="arrow-up-tray" className="h-3.5 w-3.5" />
+                  <span>{photoUploading ? "Uploading..." : photoState?.status === "VERIFIED" ? "Replace Photo" : "Upload Photo"}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                    aria-label={photoState?.status === "VERIFIED" ? "Replace student photograph" : "Upload student photograph"}
+                    className="sr-only"
+                    disabled={photoUploading}
+                    onChange={handlePhotoUpload}
+                  />
+                </label>
                 <button
                   type="button"
                   onClick={() => setIsEditModalOpen(true)}
-                  className="inline-flex items-center space-x-1.5 rounded-xl bg-blue-600 text-white px-3.5 py-2 text-xs font-semibold shadow-xs hover:bg-blue-700 transition-colors cursor-pointer"
+                  className="inline-flex items-center space-x-1.5 rounded-xl border border-slate-200 bg-white text-slate-800 px-3 py-2 text-xs font-semibold hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors cursor-pointer"
                 >
                   <Icon name="arrow-path" className="h-3.5 w-3.5" />
                   <span>Progress Placement</span>
@@ -442,6 +545,66 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
             </button>
           </div>
         </div>
+
+        {/* Profile Photograph Verification & Feedback Bar (Admin Only) */}
+        {canWrite && (photoMessage || photoState?.status === "PENDING_VERIFICATION" || photoState?.status === "REJECTED") && (
+          <div className="mt-4 pt-4 border-t border-slate-100 space-y-2">
+            {photoMessage && (
+              <div
+                className={`rounded-xl border px-3 py-2 text-xs font-medium ${
+                  photoMessage.type === "success"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : "bg-rose-50 border-rose-200 text-rose-800"
+                }`}
+              >
+                {photoMessage.text}
+              </div>
+            )}
+
+            {photoState?.status === "PENDING_VERIFICATION" && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                <div>
+                  <div className="font-bold">Profile photograph pending verification (v{photoState.version})</div>
+                  <div className="text-[11px] text-amber-800 mt-0.5">
+                    Pending photographs are never displayed as official until verified by an authorized administrator.
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <input
+                    type="text"
+                    value={photoRejectReason}
+                    onChange={(e) => setPhotoRejectReason(e.target.value)}
+                    placeholder="Rejection reason (if rejecting)"
+                    className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={photoReviewBusy}
+                    onClick={() => handlePhotoDecision("VERIFIED")}
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    Verify Photo
+                  </button>
+                  <button
+                    type="button"
+                    disabled={photoReviewBusy}
+                    onClick={() => handlePhotoDecision("REJECTED")}
+                    className="rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {photoState?.status === "REJECTED" && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
+                <span className="font-bold">Latest photograph rejected:</span>{" "}
+                {photoState.rejectionReason || "No reason recorded."} Upload a new JPEG or PNG image (max 2 MB) to resubmit.
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Anomaly Notice Banner (if active placement is corrupted) */}
         {activePlacement?.hasAnomaly && (
@@ -1188,6 +1351,7 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                         <th className="py-3 px-4">Payment Method</th>
                         <th className="py-3 px-4">Transaction / UTR Reference</th>
                         <th className="py-3 px-4 text-right">Payment Date</th>
+                        <th className="py-3 px-4 text-right">Receipt</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -1216,6 +1380,14 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                               month: "short",
                               year: "numeric",
                             })}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <Link
+                              href={`/modules/finance/receipts/${rec.id}`}
+                              className="inline-flex items-center px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-[#0F2447] hover:bg-slate-50 transition-colors whitespace-nowrap"
+                            >
+                              Print A4
+                            </Link>
                           </td>
                         </tr>
                       ))}

@@ -1,6 +1,10 @@
 import prisma from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { Result } from "./types";
+import {
+  ResultCompilationService,
+  ResultCompilationPolicy,
+} from "@/lib/services/resultCompilationService";
 
 export interface CreateExamSessionDTO {
   academicYearId: string;
@@ -50,6 +54,7 @@ export interface AmendPublishedMarkDTO {
   newScore: number;
   reason: string;
   revisedById: string;
+  policy?: ResultCompilationPolicy;
 }
 
 // 10-point Mumbai University CBCS conversion helper
@@ -150,7 +155,7 @@ export class ExamRepository {
   /**
    * Creates an examination session.
    */
-  static async createExamSession(dto: CreateExamSessionDTO): Promise<Result<{ id: string; [key: string]: unknown }>> {
+  static async createExamSession(dto: CreateExamSessionDTO): Promise<Result<{ id: string;[key: string]: unknown }>> {
     try {
       if (!dto.name || !dto.sessionCode || !dto.academicYearId) {
         return { success: false, error: "Name, session code, and academic year are required" };
@@ -206,7 +211,7 @@ export class ExamRepository {
   /**
    * Creates an assessment component for a subject in a session.
    */
-  static async createAssessmentComponent(dto: CreateAssessmentComponentDTO): Promise<Result<{ id: string; [key: string]: unknown }>> {
+  static async createAssessmentComponent(dto: CreateAssessmentComponentDTO): Promise<Result<{ id: string;[key: string]: unknown }>> {
     try {
       if (dto.maxMarks <= 0) {
         return { success: false, error: "Maximum marks must be greater than zero" };
@@ -533,236 +538,61 @@ export class ExamRepository {
    * Aggregates subject assessment components for enrolled students in a semester,
    * calculates subject grades using 10-point CBCS scale, computes SGPA = sum(C_i * GP_i) / sum(C_i),
    * and saves provisional ExamResultSummary and SubjectResultEntry records.
+   * Gated strictly by division submission status (APPROVED).
    */
-  static async calculateSessionResults(examSessionId: string, semesterId: string): Promise<Result<{ studentsCalculated: number; summaries: CalculatedSummary[] }>> {
+  static async calculateSessionResults(
+    examSessionId: string,
+    semesterId: string,
+    policy?: ResultCompilationPolicy,
+    actorUserId?: string,
+    allowProvisionalUnapproved?: boolean
+  ): Promise<Result<{ studentsCalculated: number; summaries: CalculatedSummary[] }>> {
     try {
-      const session = await prisma.examSession.findUnique({
-        where: { id: examSessionId },
-      });
-      if (!session) {
-        return { success: false, error: "Exam session not found", code: "NOT_FOUND" };
+      if (!policy) {
+        return {
+          success: false,
+          error: "POLICY_UNCONFIGURED: Institutional calculation policy is missing or unconfigured. An explicit institutional policy configuration must be provided; technical defaults cannot authorize official result compilation.",
+          code: "POLICY_UNCONFIGURED",
+        };
       }
-
-      // Get subjects for this semester
-      const subjects = await prisma.subject.findMany({
-        where: { semesterId },
-        include: {
-          assessmentComponents: {
-            where: { examSessionId },
-          },
-        },
+      const res = await ResultCompilationService.compileSessionResults({
+        examSessionId,
+        semesterId,
+        policy,
+        actorUserId: actorUserId || "SYSTEM_CALCULATOR",
+        allowProvisionalUnapproved,
       });
 
-      if (subjects.length === 0) {
-        return { success: false, error: "No subjects found for this semester" };
+      if (!res.success || !res.data) {
+        return { success: false, error: res.error, code: res.code };
       }
 
-      // Get all enrolled students for this semester and session academic year
-      const enrolments = await prisma.enrolment.findMany({
-        where: {
-          semesterId,
-          academicYearId: session.academicYearId,
-          status: "ENROLLED",
-        },
-        include: { student: true },
-      });
-
-      if (enrolments.length === 0) {
-        return { success: false, error: "No active student enrolments found for this semester" };
-      }
-
-      // Collect all component IDs for this session & semester subjects
-      const componentIds = subjects.flatMap((s) => s.assessmentComponents.map((c) => c.id));
-
-      const entries = await prisma.studentAssessmentEntry.findMany({
-        where: {
-          componentId: { in: componentIds },
-        },
-        include: { component: true },
-      });
-
-      // Group entries by studentId -> subjectId -> list of component entries
-      const studentMap = new Map<string, Map<string, typeof entries>>();
-      for (const entry of entries) {
-        if (!studentMap.has(entry.studentId)) {
-          studentMap.set(entry.studentId, new Map());
-        }
-        const subjMap = studentMap.get(entry.studentId)!;
-        const subId = entry.component.subjectId;
-        if (!subjMap.has(subId)) {
-          subjMap.set(subId, []);
-        }
-        subjMap.get(subId)!.push(entry);
-      }
-
-      const calculatedSummaries: CalculatedSummary[] = [];
-
-      for (const enr of enrolments) {
-        const studentId = enr.student.id;
-        const subjMap = studentMap.get(studentId) || new Map();
-
-        let totalSemesterMax = 0;
-        let totalSemesterObtained = 0;
-        let totalCredits = 0;
-        let weightedGradePoints = 0;
-        let failCount = 0;
-        let hasPendingMarks = false;
-
-        const subjectResultsToSave: CalculatedSubjectResult[] = [];
-
-        for (const subj of subjects) {
-          const compEntries = subjMap.get(subj.id) || [];
-          let subjectMax = 0;
-          let subjectObtained = 0;
-          let subjectStatus = "PASS";
-          let anyEntered = false;
-
-          for (const comp of subj.assessmentComponents) {
-            subjectMax += comp.maxMarks;
-            type CompItem = { componentId: string; marksObtained: number | null; moderatedMarks: number | null; entryStatus: string };
-            const entry = (compEntries as CompItem[]).find((e: CompItem) => e.componentId === comp.id);
-            if (entry) {
-              const effectiveMark = entry.moderatedMarks ?? entry.marksObtained;
-              if (effectiveMark !== null) {
-                subjectObtained += effectiveMark;
-                anyEntered = true;
-              } else if (entry.entryStatus === "ABSENT") {
-                subjectStatus = "ABSENT";
-              } else if (entry.entryStatus === "WITHHELD") {
-                subjectStatus = "WITHHELD";
-              } else {
-                hasPendingMarks = true;
-              }
-            } else {
-              hasPendingMarks = true;
-            }
-          }
-
-          if (subjectMax === 0) {
-            // Default max marks if components not yet configured
-            subjectMax = 100;
-          }
-
-          totalSemesterMax += subjectMax;
-          totalSemesterObtained += subjectObtained;
-
-          const subjectPercentage = subjectMax > 0 ? (subjectObtained / subjectMax) * 100 : 0;
-          const { gradePoint, letterGrade } = computeGradePoint(subjectPercentage);
-
-          if (subjectPercentage < 40 && subjectStatus === "PASS") {
-            subjectStatus = "FAIL";
-            failCount++;
-          } else if (subjectStatus === "ABSENT" || subjectStatus === "WITHHELD") {
-            failCount++;
-          }
-
-          const credits = subj.credits || 4.0;
-          totalCredits += credits;
-          weightedGradePoints += credits * gradePoint;
-
-          subjectResultsToSave.push({
-            subjectId: subj.id,
-            totalMaxMarks: subjectMax,
-            totalMarksObtained: anyEntered ? subjectObtained : null,
-            credits,
-            gradePoint,
-            letterGrade,
-            status: subjectStatus,
-          });
-        }
-
-        // SGPA Calculation: zero-safe
-        const sgpa = totalCredits > 0 ? Number((weightedGradePoints / totalCredits).toFixed(2)) : 0.0;
-        const semesterPercentage = totalSemesterMax > 0 ? Number(((totalSemesterObtained / totalSemesterMax) * 100).toFixed(2)) : 0.0;
-        const { letterGrade: overallGrade } = computeGradePoint(semesterPercentage);
-
-        let resultStatus = "PROVISIONAL";
-        if (hasPendingMarks) {
-          resultStatus = "INCOMPLETE";
-        } else if (failCount === 0) {
-          resultStatus = "PASSED";
-        } else if (failCount <= 2) {
-          resultStatus = "ATKT";
-        } else {
-          resultStatus = "FAILED";
-        }
-
-        calculatedSummaries.push({
-          enrolmentId: enr.id,
-          studentId: enr.student.id,
-          semesterId,
-          totalMaxMarks: totalSemesterMax,
-          totalMarksObtained: totalSemesterObtained,
-          percentage: semesterPercentage,
-          sgpa,
-          letterGrade: overallGrade,
-          resultStatus,
-          subjectResults: subjectResultsToSave,
-        });
-      }
-
-      // Save summaries and subject results in transaction
-      await prisma.$transaction(async (tx) => {
-        for (const item of calculatedSummaries) {
-          const summary = await tx.examResultSummary.upsert({
-            where: {
-              examSessionId_studentId_semesterId: {
-                examSessionId,
-                studentId: item.studentId,
-                semesterId: item.semesterId,
-              },
-            },
-            create: {
-              examSessionId,
-              studentId: item.studentId,
-              enrolmentId: item.enrolmentId,
-              semesterId: item.semesterId,
-              totalMaxMarks: item.totalMaxMarks,
-              totalMarksObtained: item.totalMarksObtained,
-              percentage: item.percentage,
-              sgpa: item.sgpa,
-              letterGrade: item.letterGrade,
-              resultStatus: item.resultStatus,
-              approvalStatus: "DRAFT",
-            },
-            update: {
-              totalMaxMarks: item.totalMaxMarks,
-              totalMarksObtained: item.totalMarksObtained,
-              percentage: item.percentage,
-              sgpa: item.sgpa,
-              letterGrade: item.letterGrade,
-              resultStatus: item.resultStatus,
-            },
-          });
-
-          // Delete existing subject results for clean recalculation
-          await tx.subjectResultEntry.deleteMany({
-            where: { resultSummaryId: summary.id },
-          });
-
-          // Create new subject results
-          for (const sr of item.subjectResults) {
-            await tx.subjectResultEntry.create({
-              data: {
-                resultSummaryId: summary.id,
-                subjectId: sr.subjectId,
-                totalMaxMarks: sr.totalMaxMarks,
-                totalMarksObtained: sr.totalMarksObtained,
-                credits: sr.credits,
-                gradePoint: sr.gradePoint,
-                letterGrade: sr.letterGrade,
-                status: sr.status,
-              },
-            });
-          }
-        }
-      });
+      const summaries: CalculatedSummary[] = res.data.summaries.map((s) => ({
+        enrolmentId: s.enrolmentId,
+        studentId: s.studentId,
+        semesterId,
+        totalMaxMarks: s.totalMaxMarks,
+        totalMarksObtained: s.totalMarksObtained,
+        percentage: s.percentage,
+        sgpa: s.sgpa,
+        letterGrade: s.letterGrade,
+        resultStatus: s.resultStatus,
+        subjectResults: s.subjectResults.map((sr) => ({
+          subjectId: sr.subjectId,
+          totalMaxMarks: sr.totalMaxMarks,
+          totalMarksObtained: sr.totalMarksObtained,
+          credits: sr.credits,
+          gradePoint: sr.gradePoint,
+          letterGrade: sr.letterGrade,
+          status: sr.status,
+        })),
+      }));
 
       return {
         success: true,
         data: {
-          studentsCalculated: calculatedSummaries.length,
-          summaries: calculatedSummaries,
+          studentsCalculated: res.data.studentsCalculated,
+          summaries,
         },
       };
     } catch (error) {
@@ -816,13 +646,22 @@ export class ExamRepository {
     examSessionId?: string;
     studentId?: string;
     semesterId?: string;
+    programmeId?: string;
+    subjectId?: string;
     isStudentViewer?: boolean;
-  }): Promise<Result<Array<{ id: string; [key: string]: unknown }>>> {
+  }): Promise<Result<Array<{ id: string;[key: string]: unknown }>>> {
     try {
       const where: Prisma.ExamResultSummaryWhereInput = {};
       if (filters.examSessionId) where.examSessionId = filters.examSessionId;
       if (filters.studentId) where.studentId = filters.studentId;
-      if (filters.semesterId) where.semesterId = filters.semesterId;
+      if (filters.semesterId) {
+        where.semesterId = filters.semesterId;
+      } else if (filters.programmeId) {
+        where.semester = { programmeId: filters.programmeId };
+      }
+      if (filters.subjectId) {
+        where.subjectResults = { some: { subjectId: filters.subjectId } };
+      }
 
       if (filters.isStudentViewer) {
         where.approvalStatus = "PUBLISHED";
@@ -835,6 +674,7 @@ export class ExamRepository {
           semester: { include: { programme: true } },
           examSession: true,
           subjectResults: {
+            where: filters.subjectId ? { subjectId: filters.subjectId } : undefined,
             include: { subject: true },
             orderBy: { subject: { code: "asc" } },
           },
@@ -904,11 +744,16 @@ export class ExamRepository {
         });
       });
 
-      // Recalculate results for that student
-      await ExamRepository.calculateSessionResults(
-        entry.component.examSessionId,
-        entry.component.subject.semesterId
-      );
+      // Recalculate results for that student if explicit policy provided
+      if (dto.policy) {
+        await ExamRepository.calculateSessionResults(
+          entry.component.examSessionId,
+          entry.component.subject.semesterId,
+          dto.policy,
+          dto.revisedById,
+          true
+        );
+      }
 
       return { success: true, data: updated };
     } catch (error) {

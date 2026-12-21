@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useTransition, useCallback, useRef } from "react";
+import Link from "next/link";
 import {
   getFinanceOverviewAction,
   getFeeStructuresAction,
@@ -18,9 +19,14 @@ import {
   DefaulterItem,
   FeeStudentSearchResult,
   StructureEligibleStudent,
+  InvoiceDirectoryItem,
 } from "@/lib/actions/fees";
 import { getProgrammesAction, getAcademicYearsAction } from "@/lib/actions/academics";
 import { StudentFeeLedgerSummary } from "@/lib/dal/feeRepository";
+import { formatInr } from "@/lib/utils/money";
+import { FinanceInvoicesTab } from "./FinanceInvoicesTab";
+import { FinancePaymentsTab } from "./FinancePaymentsTab";
+import { FinanceReportsTab } from "./FinanceReportsTab";
 
 interface ProgrammeOption {
   id: string;
@@ -34,8 +40,18 @@ interface AcademicYearOption {
   code: string;
 }
 
+type FinanceTab =
+  | "overview"
+  | "structures"
+  | "invoices"
+  | "payments"
+  | "ledgers"
+  | "defaulters"
+  | "reports";
+
 export function FinanceView() {
-  const [activeTab, setActiveTab] = useState<"overview" | "structures" | "defaulters">("overview");
+  const [activeTab, setActiveTab] = useState<FinanceTab>("overview");
+  const [preselectedInvoiceId, setPreselectedInvoiceId] = useState<string | undefined>(undefined);
   const [overview, setOverview] = useState<FinanceOverviewResult | null>(null);
   const [structures, setStructures] = useState<FeeStructureActionItem[]>([]);
   const [defaulters, setDefaulters] = useState<DefaulterItem[]>([]);
@@ -133,12 +149,26 @@ export function FinanceView() {
     loadData();
   }, [loadData]);
 
-  // Handle URL query param: ?studentId=... (cross-module deep linking)
+  // Handle URL query params: ?tab=... and ?studentId=... (cross-module deep linking)
   useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get("tab") as FinanceTab | null;
+      const validTabs: FinanceTab[] = [
+        "overview",
+        "structures",
+        "invoices",
+        "payments",
+        "ledgers",
+        "defaulters",
+        "reports",
+      ];
+      if (tabParam && validTabs.includes(tabParam)) {
+        setActiveTab(tabParam);
+      }
       const studentIdParam = params.get("studentId");
       if (studentIdParam) {
+        setActiveTab("ledgers");
         setSearchQuery(studentIdParam);
         startTransition(async () => {
           const res = await getStudentFeeLedgerAction(studentIdParam);
@@ -191,11 +221,20 @@ export function FinanceView() {
     setShowSearchDropdown(false);
     setLastReceipt(null);
 
-    // If student has invoices, pick the first with dues
+    // If student has invoices, pick the first active invoice with dues
     if (ledger.invoices.length > 0) {
-      const firstUnpaid = ledger.invoices.find((i) => i.outstandingBalance > 0) || ledger.invoices[0];
+      const firstUnpaid =
+        ledger.invoices.find(
+          (i) => i.status !== "CANCELLED" && i.status !== "PAID" && i.outstandingBalance > 0
+        ) ||
+        ledger.invoices.find((i) => i.status !== "CANCELLED") ||
+        ledger.invoices[0];
       setSelectedInvoiceId(firstUnpaid.invoiceId);
-      setPaymentAmount(firstUnpaid.outstandingBalance);
+      setPaymentAmount(
+        firstUnpaid.status === "CANCELLED" || firstUnpaid.status === "PAID"
+          ? 0
+          : firstUnpaid.outstandingBalance
+      );
     } else {
       setSelectedInvoiceId("");
       setPaymentAmount(0);
@@ -429,11 +468,10 @@ export function FinanceView() {
       {/* Alert Messaging */}
       {message && (
         <div
-          className={`p-4 rounded-xl text-sm font-medium border flex items-center justify-between ${
-            message.type === "success"
-              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-              : "bg-rose-50 text-rose-800 border-rose-200"
-          }`}
+          className={`p-4 rounded-xl text-sm font-medium border flex items-center justify-between ${message.type === "success"
+            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+            : "bg-rose-50 text-rose-800 border-rose-200"
+            }`}
         >
           <span>{message.text}</span>
           <button onClick={() => setMessage(null)} className="text-slate-400 hover:text-slate-600 text-xs cursor-pointer">
@@ -468,42 +506,172 @@ export function FinanceView() {
         </div>
       )}
 
-      {/* Tab Navigation */}
-      <div className="flex border-b border-slate-200 space-x-6 text-sm font-semibold">
-        <button
-          onClick={() => setActiveTab("overview")}
-          className={`pb-3 transition border-b-2 cursor-pointer ${
-            activeTab === "overview"
-              ? "border-blue-600 text-blue-600"
-              : "border-transparent text-slate-500 hover:text-slate-800"
-          }`}
-        >
-          Fee Collection & Cashier POS
-        </button>
-        <button
-          onClick={() => setActiveTab("structures")}
-          className={`pb-3 transition border-b-2 cursor-pointer ${
-            activeTab === "structures"
-              ? "border-blue-600 text-blue-600"
-              : "border-transparent text-slate-500 hover:text-slate-800"
-          }`}
-        >
-          Fee Structures ({structures.length})
-        </button>
-        <button
-          onClick={() => setActiveTab("defaulters")}
-          className={`pb-3 transition border-b-2 cursor-pointer ${
-            activeTab === "defaulters"
-              ? "border-blue-600 text-blue-600"
-              : "border-transparent text-slate-500 hover:text-slate-800"
-          }`}
-        >
-          Outstanding Defaulters ({defaulters.length})
-        </button>
+      {/* 7-Section Finance Workspace Navigation */}
+      <div
+        role="tablist"
+        aria-label="Finance workspace sections"
+        className="flex overflow-x-auto border-b border-slate-200 gap-1 sm:gap-2 text-xs sm:text-sm font-semibold"
+      >
+        {(
+          [
+            { id: "overview", label: "Finance Overview" },
+            { id: "structures", label: `Fee Structures (${structures.length})` },
+            { id: "invoices", label: "Student Invoices" },
+            { id: "payments", label: "Payments & Receipts" },
+            { id: "ledgers", label: "Student Ledgers" },
+            { id: "defaulters", label: `Defaulters (${defaulters.length})` },
+            { id: "reports", label: "Finance Reports" },
+          ] as Array<{ id: FinanceTab; label: string }>
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            role="tab"
+            type="button"
+            aria-selected={activeTab === tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`px-3 py-3 whitespace-nowrap transition border-b-2 cursor-pointer ${
+              activeTab === tab.id
+                ? "border-[#1657D9] text-[#1657D9]"
+                : "border-transparent text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
-      {/* TAB 1: Fee Collection & Student Ledger */}
+      {/* TAB 1: Executive Finance Overview */}
       {activeTab === "overview" && (
+        <div className="space-y-6">
+          <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-[#0B1528]">Invoice Lifecycle Summary</h2>
+                <p className="text-xs text-slate-500">
+                  Cancelled invoices are excluded from active demand and outstanding balances; historical receipts remain preserved in collections.
+                </p>
+              </div>
+            </div>
+
+            {overview ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-4">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-700">
+                    Pending
+                  </span>
+                  <div className="text-2xl font-mono font-bold text-[#0B1528] mt-1">
+                    {overview.pendingInvoices}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-4">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-800">
+                    Partially Paid
+                  </span>
+                  <div className="text-2xl font-mono font-bold text-amber-900 mt-1">
+                    {overview.partiallyPaidInvoices}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-4">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+                    Fully Paid
+                  </span>
+                  <div className="text-2xl font-mono font-bold text-emerald-800 mt-1">
+                    {overview.paidInvoices}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-rose-200 bg-rose-50/50 p-4">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-700">
+                    Overdue
+                  </span>
+                  <div className="text-2xl font-mono font-bold text-rose-800 mt-1">
+                    {overview.overdueInvoices}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-300 bg-slate-100 p-4">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                    Cancelled
+                  </span>
+                  <div className="text-2xl font-mono font-bold text-slate-700 mt-1">
+                    {overview.cancelledInvoices}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500">Loading financial overview...</p>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab("invoices")}
+                className="text-left p-4 rounded-xl border border-slate-200 hover:border-[#1657D9] hover:bg-blue-50/30 transition cursor-pointer"
+              >
+                <div className="text-sm font-bold text-[#0B1528]">Manage Student Invoices</div>
+                <div className="text-xs text-slate-500 mt-1">
+                  Search, filter by AY/status, inspect fee heads, or cancel unpaid invoices.
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("payments")}
+                className="text-left p-4 rounded-xl border border-slate-200 hover:border-[#1657D9] hover:bg-blue-50/30 transition cursor-pointer"
+              >
+                <div className="text-sm font-bold text-[#0B1528]">Payments &amp; Receipts</div>
+                <div className="text-xs text-slate-500 mt-1">
+                  Record validated payments and open A4 printable receipts.
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("ledgers")}
+                className="text-left p-4 rounded-xl border border-slate-200 hover:border-[#1657D9] hover:bg-blue-50/30 transition cursor-pointer"
+              >
+                <div className="text-sm font-bold text-[#0B1528]">Student Ledgers</div>
+                <div className="text-xs text-slate-500 mt-1">
+                  Look up individual student demand, receipts, and clearance status.
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("reports")}
+                className="text-left p-4 rounded-xl border border-slate-200 hover:border-[#1657D9] hover:bg-blue-50/30 transition cursor-pointer"
+              >
+                <div className="text-sm font-bold text-[#0B1528]">Finance Reports</div>
+                <div className="text-xs text-slate-500 mt-1">
+                  Programme collection breakdown, payment methods, and CSV export.
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: Student Invoices Directory */}
+      {activeTab === "invoices" && (
+        <FinanceInvoicesTab
+          academicYears={academicYears}
+          onRecordPaymentForInvoice={(inv: InvoiceDirectoryItem) => {
+            setPreselectedInvoiceId(inv.id);
+            setActiveTab("payments");
+          }}
+          onDataChanged={loadData}
+        />
+      )}
+
+      {/* TAB: Payments & Receipts */}
+      {activeTab === "payments" && (
+        <FinancePaymentsTab
+          preselectedInvoiceId={preselectedInvoiceId}
+          onClearPreselected={() => setPreselectedInvoiceId(undefined)}
+          onDataChanged={loadData}
+        />
+      )}
+
+      {/* TAB: Finance Reports */}
+      {activeTab === "reports" && <FinanceReportsTab programmes={programmes} />}
+
+      {/* TAB: Student Ledgers & Cashier POS */}
+      {activeTab === "ledgers" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left Column: Search & Collection Form */}
           <div className="lg:col-span-1 space-y-6">
@@ -549,15 +717,14 @@ export function FinanceView() {
                         >
                           <div className="flex items-center justify-between">
                             <span className="font-bold text-slate-900 text-sm">{std.fullName}</span>
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                              std.feeClearanceStatus === "CLEARED"
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                : std.feeClearanceStatus === "PARTIALLY_CLEARED"
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${std.feeClearanceStatus === "CLEARED"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : std.feeClearanceStatus === "PARTIALLY_CLEARED"
                                 ? "bg-amber-50 text-amber-700 border-amber-200"
                                 : std.feeClearanceStatus === "PENDING_DUES"
-                                ? "bg-rose-50 text-rose-700 border-rose-200"
-                                : "bg-slate-100 text-slate-600 border-slate-200"
-                            }`}>
+                                  ? "bg-rose-50 text-rose-700 border-rose-200"
+                                  : "bg-slate-100 text-slate-600 border-slate-200"
+                              }`}>
                               {std.feeClearanceStatus === "NOT_INVOICED" ? "Not Invoiced" : std.feeClearanceStatus.replace("_", " ")}
                             </span>
                           </div>
@@ -629,13 +796,28 @@ export function FinanceView() {
                       onChange={(e) => {
                         setSelectedInvoiceId(e.target.value);
                         const inv = activeStudentLedger.invoices.find((i) => i.invoiceId === e.target.value);
-                        if (inv) setPaymentAmount(inv.outstandingBalance);
+                        if (inv) {
+                          setPaymentAmount(
+                            inv.status === "CANCELLED" || inv.status === "PAID"
+                              ? 0
+                              : inv.outstandingBalance
+                          );
+                        }
                       }}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                     >
                       {activeStudentLedger.invoices.map((inv) => (
-                        <option key={inv.invoiceId} value={inv.invoiceId}>
-                          {inv.invoiceNumber} ({inv.structureName}) - Due: ₹{inv.outstandingBalance.toLocaleString()}
+                        <option
+                          key={inv.invoiceId}
+                          value={inv.invoiceId}
+                          disabled={inv.status === "CANCELLED" || inv.status === "PAID"}
+                        >
+                          {inv.invoiceNumber} ({inv.structureName}) -{" "}
+                          {inv.status === "CANCELLED"
+                            ? "CANCELLED (Payments Blocked)"
+                            : inv.status === "PAID"
+                              ? "PAID"
+                              : `Due: ₹${inv.outstandingBalance.toLocaleString()}`}
                         </option>
                       ))}
                     </select>
@@ -645,12 +827,17 @@ export function FinanceView() {
                     <label className="block font-medium text-slate-700 mb-1">Amount to Collect (₹)</label>
                     <input
                       type="number"
-                      min={1}
+                      min={0.01}
+                      step="0.01"
                       max={activeStudentLedger.invoices.find((i) => i.invoiceId === selectedInvoiceId)?.outstandingBalance || undefined}
                       value={paymentAmount || ""}
                       onChange={(e) => setPaymentAmount(Number(e.target.value))}
                       required
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold text-slate-900 text-xs"
+                      disabled={(() => {
+                        const inv = activeStudentLedger.invoices.find((i) => i.invoiceId === selectedInvoiceId);
+                        return !inv || inv.status === "CANCELLED" || inv.status === "PAID";
+                      })()}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold text-slate-900 text-xs disabled:bg-slate-100 disabled:text-slate-400"
                     />
                   </div>
 
@@ -704,13 +891,26 @@ export function FinanceView() {
                     />
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={isPending}
-                    className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg transition shadow-xs cursor-pointer"
-                  >
-                    {isPending ? "Processing Collection..." : "Record Payment & Issue Receipt"}
-                  </button>
+                  {(() => {
+                    const selectedInv = activeStudentLedger.invoices.find((i) => i.invoiceId === selectedInvoiceId);
+                    const isBlocked = !selectedInv || selectedInv.status === "CANCELLED" || selectedInv.status === "PAID";
+                    return (
+                      <>
+                        {selectedInv?.status === "CANCELLED" && (
+                          <div className="p-2.5 rounded-lg bg-slate-100 border border-slate-300 text-slate-700 text-xs">
+                            This invoice is <strong>CANCELLED</strong> and cannot accept payments.
+                          </div>
+                        )}
+                        <button
+                          type="submit"
+                          disabled={isPending || isBlocked}
+                          className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition shadow-xs cursor-pointer"
+                        >
+                          {isPending ? "Processing Collection..." : "Record Payment & Issue Receipt"}
+                        </button>
+                      </>
+                    );
+                  })()}
                 </form>
               </div>
             )}
@@ -734,15 +934,14 @@ export function FinanceView() {
                   </div>
                   <div>
                     <span
-                      className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                        activeStudentLedger.feeClearanceStatus === "CLEARED"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : activeStudentLedger.feeClearanceStatus === "PARTIALLY_CLEARED"
+                      className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${activeStudentLedger.feeClearanceStatus === "CLEARED"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : activeStudentLedger.feeClearanceStatus === "PARTIALLY_CLEARED"
                           ? "bg-amber-100 text-amber-800"
                           : activeStudentLedger.feeClearanceStatus === "NOT_INVOICED"
-                          ? "bg-slate-100 text-slate-700"
-                          : "bg-rose-100 text-rose-800"
-                      }`}
+                            ? "bg-slate-100 text-slate-700"
+                            : "bg-rose-100 text-rose-800"
+                        }`}
                     >
                       {activeStudentLedger.feeClearanceStatus === "NOT_INVOICED"
                         ? "NOT INVOICED"
@@ -785,13 +984,14 @@ export function FinanceView() {
                             <span className="text-xs text-slate-500 ml-2">({inv.structureName})</span>
                           </div>
                           <span
-                            className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                              inv.status === "PAID"
-                                ? "bg-emerald-100 text-emerald-800"
-                                : inv.status === "PARTIALLY_PAID"
+                            className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${inv.status === "PAID"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : inv.status === "PARTIALLY_PAID"
                                 ? "bg-amber-100 text-amber-800"
-                                : "bg-rose-100 text-rose-800"
-                            }`}
+                                : inv.status === "CANCELLED"
+                                  ? "bg-slate-200 text-slate-700 line-through"
+                                  : "bg-rose-100 text-rose-800"
+                              }`}
                           >
                             {inv.status}
                           </span>
@@ -831,8 +1031,16 @@ export function FinanceView() {
                                       {r.collectedByName ? ` • Cashier: ${r.collectedByName}` : ""}
                                     </div>
                                   </div>
-                                  <div className="font-mono font-bold text-emerald-700 text-sm">
-                                    ₹{r.amountPaid.toLocaleString()}
+                                  <div className="flex items-center gap-3">
+                                    <div className="font-mono font-bold text-emerald-700 text-sm">
+                                      {formatInr(r.amountPaid)}
+                                    </div>
+                                    <Link
+                                      href={`/modules/finance/receipts/${r.id}`}
+                                      className="px-2.5 py-1 rounded border border-slate-300 bg-white text-[11px] font-semibold text-[#1657D9] hover:bg-blue-50 whitespace-nowrap"
+                                    >
+                                      Print Receipt
+                                    </Link>
                                   </div>
                                 </div>
                               ))}
@@ -946,11 +1154,10 @@ export function FinanceView() {
                   <div>
                     <div className="flex items-center space-x-2">
                       <h3 className="font-bold text-base text-slate-900">{st.name}</h3>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                        st.isActive
-                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                          : "bg-slate-100 text-slate-500 border-slate-200"
-                      }`}>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${st.isActive
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-slate-100 text-slate-500 border-slate-200"
+                        }`}>
                         {st.isActive ? "Active" : "Inactive"}
                       </span>
                     </div>
@@ -1002,11 +1209,10 @@ export function FinanceView() {
                     </button>
                     <button
                       onClick={() => handleToggleActiveStructure(st)}
-                      className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
-                        st.isActive
-                          ? "bg-rose-50 text-rose-700 hover:bg-rose-100"
-                          : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                      }`}
+                      className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${st.isActive
+                        ? "bg-rose-50 text-rose-700 hover:bg-rose-100"
+                        : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                        }`}
                     >
                       {st.isActive ? "Deactivate" : "Activate"}
                     </button>

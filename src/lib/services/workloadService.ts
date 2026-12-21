@@ -130,6 +130,7 @@ export interface DepartmentWorkloadDTO {
 
 export interface WorkloadCalculationOptions {
   authoritativeCompleteness?: boolean;
+  academicYearId?: string | null;
 }
 
 // ============================================================================
@@ -313,6 +314,7 @@ export class WorkloadService {
       // 3. Check Timetable Completeness State for Semester
       const activeTimetableEntriesCount = await prisma.timetableEntry.count({
         where: {
+          ...(options.academicYearId ? { academicYearId: options.academicYearId } : {}),
           semesterId,
           status: { not: "CANCELLED" },
         },
@@ -331,6 +333,7 @@ export class WorkloadService {
         include: {
           department: true,
           teachingAssignments: {
+            ...(options.academicYearId ? { where: { academicYearId: options.academicYearId } } : {}),
             include: {
               subject: {
                 include: {
@@ -342,7 +345,9 @@ export class WorkloadService {
                 },
               },
               division: true,
-              TimetableEntry: true,
+              TimetableEntry: options.academicYearId
+                ? { where: { academicYearId: options.academicYearId } }
+                : true,
             },
           },
         },

@@ -14,8 +14,18 @@ import type {
   AcademicYearItem,
   UserAccountAdminItem,
 } from "@/lib/dal/settingsRepository";
+import { DeletionRequestsManagementPanel } from "./DeletionRequestsManagementPanel";
+import { AcademicPoliciesPanel } from "./AcademicPoliciesPanel";
+import { AcademicCouncilGovernancePanel } from "./AcademicCouncilGovernancePanel";
 
-type SettingsTab = "HEALTH" | "AUDIT_LOGS" | "ACADEMIC_YEARS" | "USERS";
+type SettingsTab =
+  | "HEALTH"
+  | "AUDIT_LOGS"
+  | "ACADEMIC_YEARS"
+  | "ACADEMIC_POLICIES"
+  | "ACADEMIC_COUNCIL"
+  | "USERS"
+  | "DELETION_REQUESTS";
 
 function SvgIcon({ name, className = "w-4 h-4" }: { name: string; className?: string }) {
   switch (name) {
@@ -214,6 +224,28 @@ export default function SettingsView() {
             <SvgIcon name="calendar" className="w-3.5 h-3.5" />
             Academic Calendar Matrix
           </button>
+          <button
+            onClick={() => setActiveTab("ACADEMIC_POLICIES")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+              activeTab === "ACADEMIC_POLICIES"
+                ? "bg-[#071322] text-white shadow-xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+            }`}
+          >
+            <SvgIcon name="shield-check" className="w-3.5 h-3.5" />
+            Academic Council &amp; Policies
+          </button>
+          <button
+            onClick={() => setActiveTab("ACADEMIC_COUNCIL")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+              activeTab === "ACADEMIC_COUNCIL"
+                ? "bg-[#071322] text-white shadow-xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+            }`}
+          >
+            <SvgIcon name="users" className="w-3.5 h-3.5" />
+            Council Meetings &amp; Resolutions
+          </button>
           {userRole === "SYSTEM_ADMIN" && (
             <button
               onClick={() => setActiveTab("USERS")}
@@ -227,6 +259,17 @@ export default function SettingsView() {
               User Roles & Identity
             </button>
           )}
+          <button
+            onClick={() => setActiveTab("DELETION_REQUESTS")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+              activeTab === "DELETION_REQUESTS"
+                ? "bg-[#071322] text-white shadow-xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+            }`}
+          >
+            <SvgIcon name="shield-check" className="w-3.5 h-3.5" />
+            {userRole === "SYSTEM_ADMIN" ? "Deletion Authorizations" : "My Deletion Requests"}
+          </button>
         </div>
       </div>
 
@@ -268,11 +311,13 @@ export default function SettingsView() {
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
               <div className="text-[11px] font-semibold text-slate-500 uppercase">Database Integrity</div>
               <div className="mt-2 flex items-center gap-2">
-                <span className={`w-2.5 h-2.5 rounded-full ${healthInfo.integrityCheck === "ok" ? "bg-emerald-500" : "bg-red-500"}`}></span>
+                <span className={`w-2.5 h-2.5 rounded-full ${healthInfo.integrityCheck === "ok" || healthInfo.integrityCheck === "connected" ? "bg-emerald-500" : "bg-red-500"}`}></span>
                 <span className="text-lg font-bold text-slate-900 uppercase">{healthInfo.integrityCheck}</span>
               </div>
               <div className="text-xs text-slate-500 mt-1 font-mono">
-                FK Violations: {healthInfo.foreignKeyViolations}
+                {healthInfo.provider === "postgresql"
+                  ? "Provider: PostgreSQL (FK enforced on write)"
+                  : `FK Violations: ${healthInfo.foreignKeyViolations}`}
               </div>
             </div>
 
@@ -327,8 +372,15 @@ export default function SettingsView() {
               Prisma Relational Domain Tables ({healthInfo.tableCounts.length} Tables)
             </h2>
             <p className="text-xs text-slate-500 mb-4">
-              Direct row counts queried via read-only SQLite PRAGMA telemetries.
+              {healthInfo.provider === "postgresql"
+                ? "Direct row counts queried via read-only PostgreSQL information_schema catalog."
+                : "Direct row counts queried via read-only SQLite PRAGMA telemetries."}
             </p>
+            {healthInfo.diagnosticsNote && (
+              <div className="mb-4 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                {healthInfo.diagnosticsNote}
+              </div>
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
               {healthInfo.tableCounts.map((t) => (
                 <div key={t.tableName} className="p-3 bg-slate-50/80 rounded-lg border border-slate-200">
@@ -606,6 +658,21 @@ export default function SettingsView() {
             </table>
           </div>
         </div>
+      )}
+
+      {/* 5. ACADEMIC COUNCIL & POLICIES TAB */}
+      {activeTab === "ACADEMIC_POLICIES" && (
+        <AcademicPoliciesPanel userRole={userRole} />
+      )}
+
+      {/* 5.5 COUNCIL MEETINGS & RESOLUTIONS TAB */}
+      {activeTab === "ACADEMIC_COUNCIL" && (
+        <AcademicCouncilGovernancePanel userRole={userRole} />
+      )}
+
+      {/* 6. DELETION REQUESTS TAB */}
+      {activeTab === "DELETION_REQUESTS" && (
+        <DeletionRequestsManagementPanel userRole={userRole} />
       )}
     </div>
   );

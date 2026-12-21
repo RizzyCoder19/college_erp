@@ -109,8 +109,12 @@ export async function GET(
       },
     });
   } catch (err) {
+    console.error(
+      "[DOCUMENT_DOWNLOAD_ERROR]",
+      err instanceof Error ? err.message : "Unknown document retrieval error"
+    );
     return NextResponse.json(
-      { error: `Internal server error: ${err instanceof Error ? err.message : String(err)}` },
+      { error: "Unable to retrieve the requested document at this time." },
       { status: 500 }
     );
   }

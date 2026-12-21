@@ -48,6 +48,27 @@ export interface DiagnosticReport {
   }>;
 }
 
+export interface OperationalPulse {
+  totalInvoiced: number;
+  totalCollected: number;
+  pendingInvoicesCount: number;
+  examSubmissions: {
+    draft: number;
+    submitted: number;
+    moderated: number;
+    approved: number;
+  };
+  publishedResultsCount: number;
+  pendingDeletionsCount: number;
+  attendanceSessionsCount: number;
+  publishedNoticesCount: number;
+  policySummary: {
+    ratified: number;
+    provisional: number;
+    proposed: number;
+  };
+}
+
 export interface ExecutiveOverviewProps {
   initialMetrics?: {
     studentCount: number;
@@ -67,6 +88,7 @@ export interface ExecutiveOverviewProps {
   }>;
   diagnosticReport?: DiagnosticReport;
   enrolmentBreakdown?: EnrolmentBreakdownSummary;
+  operationalPulse?: OperationalPulse;
   currentUser?: {
     fullName: string;
     email: string;
@@ -80,8 +102,10 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
   integrityAnomalies,
   diagnosticReport,
   enrolmentBreakdown,
+  operationalPulse,
   currentUser,
 }) => {
+  const isPrincipal = currentUser?.role === "SYSTEM_ADMIN";
   const summaryMetrics = [
     {
       id: "students-enrolled",
@@ -434,6 +458,106 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
         </div>
       </AnimatedReveal>
 
+      {/* 2.75 Role-Tailored Institutional Operations Pulse */}
+      {operationalPulse && (
+        <AnimatedReveal delay={175}>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+            {/* Finance Collection */}
+            <Link
+              href="/modules/finance"
+              className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs hover:border-[#1657D9]/40 transition-all group"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Fee Collection Pulse
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-[#1657D9]">
+                  {operationalPulse.totalInvoiced > 0
+                    ? `${Math.round((operationalPulse.totalCollected / operationalPulse.totalInvoiced) * 100)}%`
+                    : "0%"}
+                </span>
+              </div>
+              <div className="mt-2 text-lg font-bold text-[#0B192C]">
+                ₹{operationalPulse.totalCollected.toLocaleString("en-IN")}
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                of ₹{operationalPulse.totalInvoiced.toLocaleString("en-IN")} invoiced •{" "}
+                {operationalPulse.pendingInvoicesCount} pending/overdue
+              </p>
+            </Link>
+
+            {/* Examination Moderation & Publication */}
+            <Link
+              href="/modules/examinations"
+              className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs hover:border-[#1657D9]/40 transition-all group"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Examination Pipeline
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                  {operationalPulse.examSubmissions.approved} Approved
+                </span>
+              </div>
+              <div className="mt-2 text-lg font-bold text-[#0B192C]">
+                {operationalPulse.examSubmissions.submitted + operationalPulse.examSubmissions.moderated} Pending Review
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {operationalPulse.examSubmissions.draft} draft • {operationalPulse.publishedResultsCount} published dossiers
+              </p>
+            </Link>
+
+            {/* Academic Council Policy & Governance */}
+            <Link
+              href="/modules/settings"
+              className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs hover:border-[#1657D9]/40 transition-all group"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  {isPrincipal ? "Principal Governance Gate" : "Academic Policy & Requests"}
+                </span>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    operationalPulse.policySummary.ratified > 0
+                      ? "bg-emerald-50 text-emerald-700"
+                      : "bg-amber-50 text-amber-800"
+                  }`}
+                >
+                  {operationalPulse.policySummary.ratified > 0 ? "Ratified" : "UNRATIFIED-PROTOTYPE"}
+                </span>
+              </div>
+              <div className="mt-2 text-lg font-bold text-[#0B192C]">
+                {operationalPulse.pendingDeletionsCount} Deletion Request{operationalPulse.pendingDeletionsCount === 1 ? "" : "s"}
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {operationalPulse.policySummary.provisional} provisional • {operationalPulse.policySummary.proposed} proposed policies
+              </p>
+            </Link>
+
+            {/* Attendance & Campus Notices */}
+            <Link
+              href="/modules/attendance"
+              className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs hover:border-[#1657D9]/40 transition-all group"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Daily Operations
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                  Live Telemetry
+                </span>
+              </div>
+              <div className="mt-2 text-lg font-bold text-[#0B192C]">
+                {operationalPulse.attendanceSessionsCount} Attendance Sessions
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {operationalPulse.publishedNoticesCount} active published institutional notices
+              </p>
+            </Link>
+          </div>
+        </AnimatedReveal>
+      )}
+
       {/* 3. Middle 3-Column Section: Academic Standing, System Architecture, Institutional Notices */}
       <AnimatedReveal delay={200}>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -560,21 +684,76 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 </Link>
               </div>
 
-              <div className="mt-4 p-6 rounded-xl bg-slate-50/80 border border-slate-100 text-center space-y-2">
-                <div className="inline-flex p-2.5 rounded-full bg-slate-100 text-slate-400">
+              <div className="mt-4 p-5 rounded-xl bg-slate-50/80 border border-slate-100 text-center space-y-2">
+                <div className="inline-flex p-2.5 rounded-full bg-blue-50 text-[#1657D9]">
                   <Icon name="bell" className="h-5 w-5" />
                 </div>
-                <div className="text-xs font-bold text-slate-700">Notice Integration Pending</div>
+                <div className="text-lg font-extrabold text-[#0F172A]">
+                  {operationalPulse ? operationalPulse.publishedNoticesCount.toLocaleString("en-IN") : "—"}
+                </div>
+                <div className="text-xs font-bold text-slate-700">
+                  {operationalPulse && operationalPulse.publishedNoticesCount > 0
+                    ? "Published Institutional Notices"
+                    : "No Published Notices Yet"}
+                </div>
                 <p className="text-[11px] text-slate-500 leading-relaxed max-w-xs mx-auto">
-                  Campus broadcast feed is not connected to an external circular source. Official notifications will display when configured.
+                  {operationalPulse && operationalPulse.publishedNoticesCount > 0
+                    ? "Live count from the Institutional Notices registry. Open View All to read circulars, acknowledgements, and targeting."
+                    : "Create and publish campus-wide, department, or programme circulars from the Notices workspace."}
                 </p>
               </div>
             </div>
 
             <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
-              <span>Registrar / Examination Cell</span>
-              <span className="text-amber-700 font-semibold bg-amber-50 px-2 py-0.5 rounded">Feed Unavailable</span>
+              <span>Institutional Notices Registry</span>
+              <span className="text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/60">
+                Live DB
+              </span>
             </div>
+          </div>
+        </div>
+      </AnimatedReveal>
+
+      {/* Reference-inspired Quick Actions Grid (All real routes, role-appropriate) */}
+      <AnimatedReveal delay={250}>
+        <div className="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <div>
+              <h3 className="text-[15px] font-bold text-slate-900">Quick Actions</h3>
+              <p className="text-xs text-slate-500">
+                Direct shortcuts to active institutional workflows
+              </p>
+            </div>
+            <Link
+              href="/modules/help"
+              className="text-xs font-semibold text-[#1657D9] hover:underline flex items-center gap-1"
+            >
+              <Icon name="question-mark-circle" className="h-3.5 w-3.5" />
+              <span>Help &amp; Support Center</span>
+            </Link>
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            {[
+              { label: "Students", desc: "Directory & dossiers", href: "/modules/students", icon: "users" },
+              { label: "Take Attendance", desc: "Sessions & register", href: "/modules/attendance", icon: "check-circle" },
+              { label: "Finance & Fees", desc: "Invoices & receipts", href: "/modules/finance", icon: "currency-rupee" },
+              { label: "Examinations", desc: "Marks & moderation", href: "/modules/examinations", icon: "document-text" },
+              { label: "Reports", desc: "Analytics & CSV", href: "/modules/reports", icon: "chart-bar" },
+              { label: "Academic Calendar", desc: "Terms & events", href: "/modules/calendar", icon: "calendar" },
+            ].map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="group flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-center hover:border-[#0F2447]/30 hover:bg-white hover:shadow-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F2447]/30"
+              >
+                <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-white text-[#1657D9] border border-slate-200/80 group-hover:bg-[#0F2447] group-hover:text-white group-hover:border-[#0F2447] transition-colors">
+                  <Icon name={item.icon} className="h-5 w-5" />
+                </div>
+                <span className="text-xs font-bold text-slate-900">{item.label}</span>
+                <span className="text-[11px] text-slate-500 mt-0.5">{item.desc}</span>
+              </Link>
+            ))}
           </div>
         </div>
       </AnimatedReveal>

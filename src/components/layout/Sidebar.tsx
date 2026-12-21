@@ -102,6 +102,7 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
               { id: "examinations", href: "/portal/student?tab=examinations", label: "Examinations", icon: "award" },
               { id: "fees", href: "/portal/student?tab=fees", label: "Fee Ledger", icon: "currency-rupee" },
               { id: "documents", href: "/portal/student?tab=documents", label: "Compliance Documents", icon: "document-duplicate" },
+              { id: "calendar", href: "/portal/student?tab=calendar", label: "Events & Calendar", icon: "calendar" },
             ].map((item) => {
               const isActive = pathname.startsWith("/portal/student") && currentTab === item.id;
               return (
@@ -146,6 +147,7 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
               { id: "roster", href: "/portal/faculty?tab=roster", label: "Class Rosters", icon: "user-group" },
               { id: "attendance", href: "/portal/faculty?tab=attendance", label: "Attendance History", icon: "clipboard-check" },
               { id: "curriculum", href: "/portal/faculty?tab=curriculum", label: "Course Curriculum", icon: "academic-cap" },
+              { id: "calendar", href: "/portal/faculty?tab=calendar", label: "Events & Calendar", icon: "calendar" },
             ].map((item) => {
               const isActive = pathname.startsWith("/portal/faculty") && currentTab === item.id;
               return (
@@ -234,16 +236,23 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
               SUPPORT
             </div>
             <nav className="space-y-1">
-              <button
-                onClick={() => {
-                  if (onOpenHelp) onOpenHelp();
-                  if (onNavigate) onNavigate();
-                }}
-                className="w-full text-left flex items-center space-x-3 rounded-lg px-3.5 py-2 text-slate-300 hover:bg-[#13223E] hover:text-white transition-all cursor-pointer"
+              <Link
+                href="/modules/help"
+                onClick={onNavigate}
+                className={`magic-nav-item flex items-center space-x-3 rounded-lg px-3.5 py-2 transition-all ${
+                  pathname === "/modules/help"
+                    ? "magic-nav-active bg-[#1657D9] text-white font-semibold shadow-md"
+                    : "text-slate-300 hover:bg-[#13223E] hover:text-white"
+                }`}
               >
-                <Icon name="question-mark-circle" className="h-5 w-5 shrink-0 text-slate-400" />
+                <Icon
+                  name="question-mark-circle"
+                  className={`h-5 w-5 shrink-0 ${
+                    pathname === "/modules/help" ? "text-white" : "text-slate-400"
+                  }`}
+                />
                 <span>Help & Support</span>
-              </button>
+              </Link>
             </nav>
           </div>
         ) : (
@@ -276,16 +285,23 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
                 );
               })}
 
-              <button
-                onClick={() => {
-                  if (onOpenHelp) onOpenHelp();
-                  if (onNavigate) onNavigate();
-                }}
-                className="w-full text-left flex items-center space-x-3 rounded-lg px-3.5 py-2 text-slate-300 hover:bg-[#13223E] hover:text-white transition-all cursor-pointer"
+              <Link
+                href="/modules/help"
+                onClick={onNavigate}
+                className={`magic-nav-item flex items-center space-x-3 rounded-lg px-3.5 py-2 transition-all ${
+                  pathname === "/modules/help"
+                    ? "magic-nav-active bg-[#1657D9] text-white font-semibold shadow-md"
+                    : "text-slate-300 hover:bg-[#13223E] hover:text-white"
+                }`}
               >
-                <Icon name="question-mark-circle" className="h-5 w-5 shrink-0 text-slate-400" />
+                <Icon
+                  name="question-mark-circle"
+                  className={`h-5 w-5 shrink-0 ${
+                    pathname === "/modules/help" ? "text-white" : "text-slate-400"
+                  }`}
+                />
                 <span>Help & Support</span>
-              </button>
+              </Link>
             </nav>
           </div>
         )}

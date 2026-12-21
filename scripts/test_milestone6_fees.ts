@@ -1,19 +1,111 @@
-import { PrismaClient } from "@prisma/client";
-import { FeeRepository } from "@/lib/dal/feeRepository";
-import { hasPermission } from "@/lib/auth/roles";
-import {
-  createFeeStructureAction,
-  recordFeePaymentAction,
-  getDefaulterListAction,
-  getStudentFeeLedgerAction,
-} from "@/lib/actions/fees";
+import fs from "fs";
+import path from "path";
+import crypto from "crypto";
+import { execSync } from "child_process";
 
-const prisma = new PrismaClient();
+const disposableDbPath = path.resolve("G:/rpihm-campusos/prisma/disposable_m6_fees.db");
+if (fs.existsSync(disposableDbPath)) fs.unlinkSync(disposableDbPath);
+process.env.DATABASE_URL = `file:${disposableDbPath.replace(/\\/g, "/")}`;
+
+import { PrismaClient } from "@prisma/client";
+import { hasPermission } from "@/lib/auth/roles";
+
+const prisma = new PrismaClient({
+  datasources: { db: { url: process.env.DATABASE_URL } },
+});
+
+function sha256(filePath: string): string {
+  return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex").toUpperCase();
+}
 
 async function runMilestone6Suite() {
+  execSync("npx prisma migrate deploy", {
+    cwd: "G:/rpihm-campusos",
+    env: { ...process.env, DATABASE_URL: process.env.DATABASE_URL },
+    stdio: "pipe",
+  });
+
+  const { FeeRepository } = await import("@/lib/dal/feeRepository");
+  const {
+    createFeeStructureAction,
+    recordFeePaymentAction,
+    getDefaulterListAction,
+    getStudentFeeLedgerAction,
+  } = await import("@/lib/actions/fees");
+
+  const devDbPath = path.resolve("G:/rpihm-campusos/prisma/dev.db");
+  const devHashBefore = sha256(devDbPath);
+
+  // Seed minimal isolated cohort on disposable DB
+  const ay = await prisma.academicYear.create({
+    data: {
+      code: "2026-27",
+      name: "Academic Year 2026-27",
+      startDate: new Date("2026-07-01"),
+      endDate: new Date("2027-05-31"),
+      isCurrent: true,
+      status: "ACTIVE",
+    },
+  });
+  const dept = await prisma.department.create({
+    data: { code: "CUL", name: "Culinary Arts", status: "ACTIVE" },
+  });
+  const prog = await prisma.programme.create({
+    data: {
+      code: "BA-CUL",
+      name: "B.A. Culinary Arts",
+      departmentId: dept.id,
+      durationYears: 3,
+      degreeLevel: "UG",
+      status: "ACTIVE",
+    },
+  });
+  const sem = await prisma.semester.create({
+    data: {
+      programmeId: prog.id,
+      semesterNumber: 1,
+      termType: "ODD",
+      status: "ACTIVE",
+    },
+  });
+  const div = await prisma.division.create({
+    data: { name: "Division A", semesterId: sem.id, maxCapacity: 60, status: "ACTIVE" },
+  });
+  const stu = await prisma.student.create({
+    data: {
+      rollNumber: "RPIHM-M6-001",
+      prn: "202601640001001",
+      fullName: "Synthetic M6 Student",
+      email: "m6.student@example.invalid",
+      phone: "9999000001",
+      dob: new Date("2005-01-01"),
+      status: "ACTIVE",
+    },
+  });
+  await prisma.enrolment.create({
+    data: {
+      studentId: stu.id,
+      academicYearId: ay.id,
+      programmeId: prog.id,
+      semesterId: sem.id,
+      divisionId: div.id,
+      status: "ENROLLED",
+    },
+  });
+  await prisma.userAccount.create({
+    data: {
+      email: "m6.admin@example.invalid",
+      passwordHash: "synthetic-hash",
+      salt: "synthetic-salt",
+      fullName: "M6 Test Admin",
+      role: "SYSTEM_ADMIN",
+      isActive: true,
+    },
+  });
+
   console.log("==================================================================");
-  console.log("CAMPUSOS ERP: MILESTONE 6 AUTOMATED VERIFICATION SUITE");
-  console.log("Student Fee Ledgers, Double-Entry Balance Engine & Receipts");
+  console.log("CAMPUSOS ERP: MILESTONE 6 AUTOMATED VERIFICATION SUITE (ISOLATED)");
+  console.log("Target Database: prisma/disposable_m6_fees.db");
   console.log("==================================================================\n");
 
   let passed = 0;
@@ -43,10 +135,10 @@ async function runMilestone6Suite() {
   const baseInvoices = await prisma.studentFeeInvoice.count();
   const baseReceipts = await prisma.feeReceipt.count();
 
-  assert(baseStudents === 13, `Baseline students count = 13 (found ${baseStudents})`);
-  assert(baseStaff === 13, `Baseline staff count = 13 (found ${baseStaff})`);
-  assert(baseProgrammes === 7, `Baseline programmes count = 7 (found ${baseProgrammes})`);
-  assert(baseEnrolments === 14, `Baseline enrolments count = 14 (found ${baseEnrolments})`);
+  assert(baseStudents === 1, `Isolated baseline students count = 1 (found ${baseStudents})`);
+  assert(baseStaff === 0, `Isolated baseline staff count = 0 (found ${baseStaff})`);
+  assert(baseProgrammes === 1, `Isolated baseline programmes count = 1 (found ${baseProgrammes})`);
+  assert(baseEnrolments === 1, `Isolated baseline enrolments count = 1 (found ${baseEnrolments})`);
   assert(baseStructures === 0, `Preflight fee structures count = 0 (found ${baseStructures})`);
   assert(baseInvoices === 0, `Preflight fee invoices count = 0 (found ${baseInvoices})`);
   assert(baseReceipts === 0, `Preflight fee receipts count = 0 (found ${baseReceipts})`);
@@ -358,6 +450,7 @@ async function runMilestone6Suite() {
     assert(postStructures === 0, `Fee structures count preserved at 0: ${postStructures}`);
     assert(postInvoices === 0, `Fee invoices count preserved at 0: ${postInvoices}`);
     assert(postReceipts === 0, `Fee receipts count preserved at 0: ${postReceipts}`);
+    assert(sha256(devDbPath) === devHashBefore, "Operational prisma/dev.db remained 100% invariant");
   }
 
   console.log("\n==================================================================");
@@ -374,4 +467,13 @@ runMilestone6Suite()
     console.error("FATAL ERROR in Milestone 6 Suite:", err);
     process.exit(1);
   })
-  .finally(() => prisma.$disconnect());
+  .finally(async () => {
+    await prisma.$disconnect();
+    try {
+      const { default: appPrisma } = await import("@/lib/db");
+      await appPrisma.$disconnect();
+    } catch { /* ignore */ }
+    try {
+      if (fs.existsSync(disposableDbPath)) fs.unlinkSync(disposableDbPath);
+    } catch { /* Windows SQLite lock release */ }
+  });

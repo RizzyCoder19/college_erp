@@ -2,28 +2,38 @@
 
 import React, { useState, useEffect } from "react";
 import { Icon } from "@/components/common/Icon";
+import { IdentityPhoto } from "@/components/common/IdentityPhoto";
 import { NotificationPopover } from "@/components/common/NotificationPopover";
 import { ProfileModal } from "@/components/common/ProfileModal";
 import { GlobalSearchModal } from "@/components/common/GlobalSearchModal";
 import { getCurrentUserAction } from "@/lib/actions/auth";
 import { getRecipientNoticesAction } from "@/lib/actions/notices";
 import { NoticeDTO } from "@/lib/dal/noticesRepository";
+import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 
 interface TopBarProps {
   onToggleMobileSidebar: () => void;
-  academicYear: string;
-  onYearChange: (year: string) => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({
-  onToggleMobileSidebar,
-  academicYear,
-  onYearChange,
-}) => {
+export const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
+  const {
+    academicYears,
+    selectedYearCode,
+    isViewingHistorical,
+    loading: yearsLoading,
+    error: yearsError,
+    setSelectedYearCode,
+  } = useAcademicYear();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
-  const [currentUser, setCurrentUser] = useState<{ fullName: string; role: string; designation?: string | null } | null>(null);
+  const [currentUser, setCurrentUser] = useState<{
+    fullName: string;
+    role: string;
+    designation?: string | null;
+    photoUrl?: string | null;
+    photoStatus?: "VERIFIED" | "NONE";
+  } | null>(null);
   const [notices, setNotices] = useState<NoticeDTO[]>([]);
 
   const fetchNotices = React.useCallback(() => {
@@ -189,24 +199,50 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Right: Academic Year, Notifications & Profile */}
         <div className="flex items-center space-x-2 sm:space-x-4">
-          {/* Academic Year Selector */}
-          <div className="hidden md:flex items-center space-x-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 shadow-2xs">
-            <Icon name="calendar" className="h-4 w-4 text-[#1657D9]" />
+          {/* Live Database-Driven Viewing Academic-Year Selector */}
+          <div
+            className={`hidden md:flex items-center space-x-2 border rounded-lg px-3 py-1.5 shadow-2xs ${
+              isViewingHistorical
+                ? "bg-amber-50 border-amber-300"
+                : "bg-slate-50 border-slate-200"
+            }`}
+          >
+            <Icon
+              name="calendar"
+              className={`h-4 w-4 ${isViewingHistorical ? "text-amber-700" : "text-[#1657D9]"}`}
+            />
             <div className="text-left leading-none">
               <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">
-                Academic Year
+                {isViewingHistorical ? "Viewing Year (Historical)" : "Academic Year"}
               </span>
-              <select
-                id="academic-year-select"
-                value={academicYear}
-                onChange={(e) => onYearChange(e.target.value)}
-                className="text-xs font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
-                aria-label="Select Academic Year"
-              >
-                <option value="2026 – 27">2026 – 27</option>
-                <option value="2025 – 26">2025 – 26</option>
-                <option value="2024 – 25">2024 – 25</option>
-              </select>
+              {yearsLoading ? (
+                <span className="text-xs font-medium text-slate-400">Loading...</span>
+              ) : yearsError || academicYears.length === 0 ? (
+                <span className="text-xs font-medium text-slate-500">
+                  {yearsError ? "Unavailable" : "No years configured"}
+                </span>
+              ) : (
+                <select
+                  id="academic-year-select"
+                  value={selectedYearCode}
+                  onChange={(e) => setSelectedYearCode(e.target.value)}
+                  className="text-xs font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+                  aria-label="Select Viewing Academic Year"
+                >
+                  {academicYears.map((ay) => (
+                    <option key={ay.id} value={ay.code}>
+                      {ay.code}
+                      {ay.isCurrent
+                        ? " (Current)"
+                        : ay.status === "ARCHIVED"
+                          ? " (Archived)"
+                          : ay.status === "INACTIVE"
+                            ? " (Inactive)"
+                            : " (Historical)"}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
 
@@ -248,17 +284,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="flex items-center space-x-3 p-1.5 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer text-left"
             aria-label="Open profile modal"
           >
-            <div className="w-9 h-9 rounded-full bg-[#0B1528] text-white font-bold text-xs flex items-center justify-center shadow-xs border border-slate-200">
-              {currentUser
-                ? currentUser.fullName
-                    .split(" ")
-                    .filter(Boolean)
-                    .map((n) => n[0])
-                    .slice(0, 2)
-                    .join("")
-                    .toUpperCase()
-                : "GU"}
-            </div>
+            <IdentityPhoto
+              fullName={currentUser ? currentUser.fullName : "Guest User"}
+              photoUrl={currentUser?.photoUrl ?? null}
+              status={currentUser?.photoStatus ?? "NONE"}
+              size="sm"
+              className="rounded-full overflow-hidden"
+            />
             <div className="hidden xl:block">
               <div className="text-[13px] font-bold text-slate-800 leading-tight">
                 {currentUser ? currentUser.fullName : "Guest Session"}

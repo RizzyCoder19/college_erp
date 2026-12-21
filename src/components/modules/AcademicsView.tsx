@@ -27,8 +27,15 @@ import {
   AcademicYearWithTerms,
   ProgrammeSubjectWithRelations,
 } from "@/lib/dal/academicRepository";
+import { DeletionRequestModal } from "@/components/common/DeletionRequestModal";
+import {
+  AcademicMasterDataPanels,
+  MasterDataTab,
+} from "@/components/modules/academics/AcademicMasterDataPanels";
+import { AcademicAuditPanel } from "@/components/modules/academics/AcademicAuditPanel";
 
 type DegreeFilter = "all" | "UNDERGRADUATE" | "DIPLOMA" | "CERTIFICATE";
+type AcademicsTab = "overview" | MasterDataTab | "audit-history";
 
 export const AcademicsView: React.FC = () => {
   const [programmes, setProgrammes] = useState<AcademicProgrammeDTO[]>([]);
@@ -38,6 +45,7 @@ export const AcademicsView: React.FC = () => {
   const [serverError, setServerError] = useState<string | null>(null);
 
   const [degreeFilter, setDegreeFilter] = useState<DegreeFilter>("all");
+  const [activeTab, setActiveTab] = useState<AcademicsTab>("overview");
   const [departmentFilter, setDepartmentFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -86,6 +94,9 @@ export const AcademicsView: React.FC = () => {
 
   // User Role & Administrative Permission State
   const [canManageAcademics, setCanManageAcademics] = useState<boolean>(false);
+  const [canDeleteAcademics, setCanDeleteAcademics] = useState<boolean>(false);
+  const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
+  const [requestDeleteDivision, setRequestDeleteDivision] = useState<{ id: string; name: string; semNum: number } | null>(null);
 
   // Load live programmes and departments from SQLite
   const loadData = useCallback(async () => {
@@ -101,7 +112,9 @@ export const AcademicsView: React.FC = () => {
       ]);
 
       if (userRes.success && userRes.data) {
+        setCurrentUserRole(userRes.data.role);
         setCanManageAcademics(hasPermission(userRes.data.role, "MANAGE_ACADEMICS"));
+        setCanDeleteAcademics(hasPermission(userRes.data.role, "DELETE_ACADEMICS"));
       }
 
       if (staffRes.success && staffRes.data) {
@@ -563,6 +576,51 @@ export const AcademicsView: React.FC = () => {
           </div>
         </div>
       </AnimatedReveal>
+
+      {/* Master-Data Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-2xs">
+        {(
+          [
+            ["overview", "Overview & Curriculum"],
+            ["academic-years", "Academic Years"],
+            ["departments", "Departments"],
+            ["programmes", "Programmes"],
+            ["semesters", "Semesters"],
+            ["subjects", "Subjects"],
+            ["divisions", "Divisions"],
+            ...(canManageAcademics ? ([["audit-history", "Audit History"]] as Array<[AcademicsTab, string]>) : []),
+          ] as Array<[AcademicsTab, string]>
+        ).map(([tabKey, label]) => (
+          <button
+            key={tabKey}
+            type="button"
+            onClick={() => setActiveTab(tabKey)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              activeTab === tabKey
+                ? "bg-[#0B1528] text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "audit-history" ? (
+        <AcademicAuditPanel />
+      ) : activeTab !== "overview" ? (
+        <AcademicMasterDataPanels
+          activeTab={activeTab}
+          canManage={canManageAcademics}
+          canDelete={canDeleteAcademics}
+          onDataChanged={loadData}
+          onInspectProgramme={(progId) => {
+            setActiveTab("overview");
+            handleInspectProgramme(progId);
+          }}
+        />
+      ) : (
+        <>
 
       {/* Database Connection Error Alert */}
       {serverError && (
@@ -1111,7 +1169,7 @@ export const AcademicsView: React.FC = () => {
                                         </div>
                                       </div>
                                       <div>
-                                        {canManageAcademics && isDeletable ? (
+                                        {canDeleteAcademics && isDeletable ? (
                                           <button
                                             type="button"
                                             onClick={() => handleDeleteDivision(div.id, div.name, activeSem.semesterNumber)}
@@ -1119,6 +1177,16 @@ export const AcademicsView: React.FC = () => {
                                             title="Delete unused division"
                                           >
                                             Delete
+                                          </button>
+                                        ) : currentUserRole === "ACADEMIC_ADMIN" && isDeletable ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => setRequestDeleteDivision({ id: div.id, name: div.name, semNum: activeSem.semesterNumber })}
+                                            className="px-2 py-1 rounded text-[10px] font-medium text-amber-600 bg-amber-50 border border-amber-200 hover:bg-amber-100 transition-colors cursor-pointer flex items-center gap-1"
+                                            title="Request Deletion (Principal Approval Required)"
+                                          >
+                                            <Icon name="shield-check" className="w-3 h-3" />
+                                            Request Deletion
                                           </button>
                                         ) : (
                                           <span className="text-[10px] text-slate-400 font-medium px-2 py-0.5 bg-slate-50 rounded border border-slate-200/60" title="Cannot delete division with active enrolments or teaching assignments">
@@ -2054,6 +2122,25 @@ export const AcademicsView: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Deletion Request Modal for Division */}
+      <DeletionRequestModal
+        isOpen={!!requestDeleteDivision}
+        onClose={() => setRequestDeleteDivision(null)}
+        entityType="DIVISION"
+        targetRecordId={requestDeleteDivision?.id || ""}
+        targetRecordSummary={
+          requestDeleteDivision
+            ? `Division ${requestDeleteDivision.name} (Semester ${requestDeleteDivision.semNum})`
+            : undefined
+        }
+        onSubmitted={() => {
+          setActionSuccessToast("Deletion request submitted for Principal review.");
+          setTimeout(() => setActionSuccessToast(null), 4000);
+        }}
+      />
+        </>
       )}
     </div>
   );

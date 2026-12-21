@@ -16,6 +16,10 @@ import {
 } from "@/lib/dal/studentRepository";
 import { requirePermission } from "@/lib/auth/guards";
 import { Result } from "@/lib/dal/types";
+import {
+  AcademicProgressionService,
+  StudentSelfProgressionDTO,
+} from "@/lib/services/academicProgressionService";
 
 export async function getStudentsAction(params?: StudentFilterParams) {
   const guard = await requirePermission("READ_STUDENTS");
@@ -126,7 +130,10 @@ export async function getStudentByIdAction(id: string) {
   return StudentRepository.getStudentById(id);
 }
 
-export async function getStudentDossierAction(id: string): Promise<Result<StudentDossier360Data>> {
+export async function getStudentDossierAction(
+  id: string,
+  academicYearCode?: string
+): Promise<Result<StudentDossier360Data>> {
   const guard = await requirePermission("READ_STUDENTS");
   if (!guard.success || !guard.data) return guard as Result<never>;
   const user = guard.data;
@@ -156,7 +163,7 @@ export async function getStudentDossierAction(id: string): Promise<Result<Studen
   const resolvedId = student.id;
 
   // Record-level authorization enforcement:
-  // 1. STUDENT_VIEWER: Can ONLY view their own dossier
+  // 1. STUDENT_VIEWER: Can ONLY view their own dossier and PUBLISHED exam results only
   if (user.role === "STUDENT_VIEWER") {
     if (!user.studentId || user.studentId !== resolvedId) {
       return {
@@ -165,10 +172,13 @@ export async function getStudentDossierAction(id: string): Promise<Result<Studen
         code: "FORBIDDEN",
       };
     }
-    return StudentRepository.getStudentDossier360(resolvedId);
+    return StudentRepository.getStudentDossier360(resolvedId, {
+      academicYearCode,
+      publishedExamsOnly: true,
+    });
   }
 
-  // 2. FACULTY_MEMBER: Can ONLY view students enrolled in assigned cohorts
+  // 2. FACULTY_MEMBER: Can ONLY view students enrolled in assigned cohorts (and published exams only)
   if (user.role === "FACULTY_MEMBER") {
     if (!user.staffId) {
       return {
@@ -199,11 +209,14 @@ export async function getStudentDossierAction(id: string): Promise<Result<Studen
         code: "FORBIDDEN",
       };
     }
-    return StudentRepository.getStudentDossier360(resolvedId);
+    return StudentRepository.getStudentDossier360(resolvedId, {
+      academicYearCode,
+      publishedExamsOnly: true,
+    });
   }
 
   // 3. ACADEMIC_ADMIN and SYSTEM_ADMIN: Full institutional access
-  return StudentRepository.getStudentDossier360(resolvedId);
+  return StudentRepository.getStudentDossier360(resolvedId, { academicYearCode });
 }
 
 
@@ -295,5 +308,50 @@ export async function progressSingleStudentAction(params: {
   }
 
   return StudentRepository.progressSingleStudent(params);
+}
+
+export async function transferStudentDivisionAction(params: {
+  enrolmentId: string;
+  targetDivisionId: string;
+  reason: string;
+}): Promise<Result<{ enrolmentId: string; newDivisionName: string }>> {
+  const guard = await requirePermission("WRITE_STUDENTS");
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const user = guard.data;
+
+  if (user.role !== "SYSTEM_ADMIN" && user.role !== "ACADEMIC_ADMIN") {
+    return {
+      success: false,
+      error: "Access denied. Division transfers require administrative authority.",
+      code: "FORBIDDEN",
+    };
+  }
+
+  return AcademicProgressionService.transferStudentDivision({
+    enrolmentId: params.enrolmentId,
+    targetDivisionId: params.targetDivisionId,
+    actorUserId: user.id,
+    actorRole: user.role,
+    reason: params.reason,
+  });
+}
+
+export async function getStudentProgressionStatusAction(
+  studentId: string
+): Promise<Result<StudentSelfProgressionDTO>> {
+  const guard = await requirePermission("READ_STUDENTS");
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const user = guard.data;
+
+  // Student viewers may only inspect their own progression status
+  if (user.role === "STUDENT_VIEWER" && user.studentId !== studentId) {
+    return {
+      success: false,
+      error: "Access denied. You may only view your own progression status.",
+      code: "FORBIDDEN",
+    };
+  }
+
+  return AcademicProgressionService.getStudentSelfProgression(studentId);
 }
 

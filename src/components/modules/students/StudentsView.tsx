@@ -19,12 +19,15 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
+import { IdentityPhoto } from "@/components/common/IdentityPhoto";
+import { buildCsvDocument } from "@/lib/utils/csv";
 import { AnimatedReveal } from "@/components/common/AnimatedReveal";
 import { StudentRecord, StudentStatus, FeeStatus } from "@/types/student";
 import { ACADEMIC_PROGRAMMES } from "@/data/mockData";
 import { StudentDetailModal } from "./StudentDetailModal";
 import { StudentFormModal } from "./StudentFormModal";
 import { DeleteConfirmModal } from "./DeleteConfirmModal";
+import { DeletionRequestModal } from "@/components/common/DeletionRequestModal";
 import { CohortProgressionModal } from "./CohortProgressionModal";
 
 const STORAGE_KEY = "rpihm_student_records_v1";
@@ -50,6 +53,7 @@ export const StudentsView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProgramme, setSelectedProgramme] = useState("all");
   const [selectedSemester, setSelectedSemester] = useState("all");
+  const [selectedDivision, setSelectedDivision] = useState("all");
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [selectedFee, setSelectedFee] = useState("all");
   const [detailStudent, setDetailStudent] = useState<StudentRecord | null>(null);
@@ -62,6 +66,8 @@ export const StudentsView: React.FC = () => {
   // User Permissions State
   const [canWrite, setCanWrite] = useState<boolean>(true);
   const [canDelete, setCanDelete] = useState<boolean>(true);
+  const [userRole, setUserRole] = useState<string>("");
+  const [requestDeleteStudent, setRequestDeleteStudent] = useState<StudentRecord | null>(null);
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
@@ -103,6 +109,7 @@ export const StudentsView: React.FC = () => {
     getCurrentUserAction().then((res) => {
       if (res.success && res.data) {
         const r = res.data.role;
+        setUserRole(r);
         setCanWrite(hasPermission(r, "WRITE_STUDENTS"));
         setCanDelete(hasPermission(r, "DELETE_STUDENTS"));
       }
@@ -340,6 +347,9 @@ export const StudentsView: React.FC = () => {
       const matchesSemester =
         selectedSemester === "all" || String(std.semester) === selectedSemester;
 
+      const matchesDivision =
+        selectedDivision === "all" || std.division === selectedDivision;
+
       const matchesStatus =
         selectedStatus === "all" || std.enrollmentStatus === selectedStatus;
 
@@ -354,6 +364,7 @@ export const StudentsView: React.FC = () => {
         matchesSearch &&
         matchesProgramme &&
         matchesSemester &&
+        matchesDivision &&
         matchesStatus &&
         matchesFee
       );
@@ -364,6 +375,7 @@ export const StudentsView: React.FC = () => {
     searchQuery,
     selectedProgramme,
     selectedSemester,
+    selectedDivision,
     selectedStatus,
     selectedFee,
   ]);
@@ -624,6 +636,7 @@ export const StudentsView: React.FC = () => {
     setSearchQuery("");
     setSelectedProgramme("all");
     setSelectedSemester("all");
+    setSelectedDivision("all");
     setSelectedStatus("all");
     setSelectedFee("all");
   };
@@ -632,8 +645,35 @@ export const StudentsView: React.FC = () => {
     searchQuery.trim() !== "" ||
     selectedProgramme !== "all" ||
     selectedSemester !== "all" ||
+    selectedDivision !== "all" ||
     selectedStatus !== "all" ||
     selectedFee !== "all";
+
+  const handleExportCSV = () => {
+    const csvContent = buildCsvDocument(
+      ["PRN", "Roll No", "Full Name", "Email", "Programme", "Semester", "Division", "Status", "Fee Status"],
+      filteredStudents.map((s) => [
+        s.prn,
+        s.rollNumber,
+        s.fullName,
+        s.email,
+        s.programmeName,
+        `Sem ${s.semester}`,
+        s.division,
+        s.enrollmentStatus,
+        s.feeStatus,
+      ])
+    );
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `CampusOS_Students_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   const getStatusBadge = (status: StudentStatus) => {
     switch (status) {
@@ -928,6 +968,22 @@ export const StudentsView: React.FC = () => {
 
             <div>
               <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                Division
+              </label>
+              <select
+                value={selectedDivision}
+                onChange={(e) => setSelectedDivision(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#1657D9] cursor-pointer"
+              >
+                <option value="all">All Divisions</option>
+                <option value="Div A">Div A</option>
+                <option value="Div B">Div B</option>
+                <option value="Div C">Div C</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
                 Enrolment Status
               </label>
               <select
@@ -963,13 +1019,22 @@ export const StudentsView: React.FC = () => {
         </div>
 
         {/* Results Counter Strip */}
-        <div className="px-5 py-2.5 bg-slate-50/80 border-b border-slate-100 flex items-center justify-between text-xs text-slate-500">
+        <div className="px-5 py-2.5 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <div>
             Showing <strong className="text-slate-800">{filteredStudents.length}</strong> of{" "}
             <strong className="text-slate-800">{students.length}</strong> students in register
           </div>
-          <div className="text-[11px] text-slate-400">
-            Fictional Demonstration Records • Prototype Console
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Export CSV
+            </button>
+            <span className="text-[11px] text-slate-400 hidden sm:inline">
+              Demonstration Records
+            </span>
           </div>
         </div>
 
@@ -1004,14 +1069,10 @@ export const StudentsView: React.FC = () => {
                     <div className="flex items-center space-x-3">
                       <Link
                         href={`/modules/students/${std.id}`}
-                        className="w-8 h-8 rounded-full bg-blue-50 text-[#1657D9] font-bold text-xs flex items-center justify-center border border-blue-100 shrink-0 hover:bg-[#1657D9] hover:text-white transition-colors"
+                        className="shrink-0"
                         title="Open 360° Student Dossier"
                       >
-                        {std.fullName
-                          .split(" ")
-                          .map((n) => n[0])
-                          .slice(0, 2)
-                          .join("")}
+                        <IdentityPhoto fullName={std.fullName} status="NONE" size="sm" />
                       </Link>
                       <div>
                         <Link
@@ -1121,7 +1182,7 @@ export const StudentsView: React.FC = () => {
                           <Icon name="pencil" className="h-4 w-4" />
                         </button>
                       )}
-                      {canDelete && (
+                      {canDelete ? (
                         <button
                           type="button"
                           onClick={() => setDeleteStudent(std)}
@@ -1130,7 +1191,16 @@ export const StudentsView: React.FC = () => {
                         >
                           <Icon name="trash" className="h-4 w-4" />
                         </button>
-                      )}
+                      ) : userRole === "ACADEMIC_ADMIN" ? (
+                        <button
+                          type="button"
+                          onClick={() => setRequestDeleteStudent(std)}
+                          className="p-1.5 rounded-lg text-amber-600 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                          title="Request Deletion (Principal Approval Required)"
+                        >
+                          <Icon name="shield-check" className="h-4 w-4" />
+                        </button>
+                      ) : null}
                     </div>
                   </td>
                 </tr>
@@ -1216,13 +1286,25 @@ export const StudentsView: React.FC = () => {
                   >
                     Edit
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteStudent(std)}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-[#D92534] cursor-pointer"
-                  >
-                    <Icon name="trash" className="h-4 w-4" />
-                  </button>
+                  {canDelete ? (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteStudent(std)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-[#D92534] cursor-pointer"
+                      title="Delete Record"
+                    >
+                      <Icon name="trash" className="h-4 w-4" />
+                    </button>
+                  ) : userRole === "ACADEMIC_ADMIN" ? (
+                    <button
+                      type="button"
+                      onClick={() => setRequestDeleteStudent(std)}
+                      className="p-1.5 rounded-lg text-amber-600 hover:text-amber-700 cursor-pointer"
+                      title="Request Deletion (Principal Approval Required)"
+                    >
+                      <Icon name="shield-check" className="h-4 w-4" />
+                    </button>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -1301,6 +1383,21 @@ export const StudentsView: React.FC = () => {
         isOpen={!!deleteStudent}
         onClose={() => setDeleteStudent(null)}
         onConfirm={handleDeleteStudent}
+      />
+
+      <DeletionRequestModal
+        isOpen={!!requestDeleteStudent}
+        onClose={() => setRequestDeleteStudent(null)}
+        entityType="STUDENT"
+        targetRecordId={requestDeleteStudent?.id || ""}
+        targetRecordSummary={
+          requestDeleteStudent
+            ? `${requestDeleteStudent.fullName} (PRN: ${requestDeleteStudent.prn || "N/A"})`
+            : undefined
+        }
+        onSubmitted={() => {
+          showToast("Deletion request submitted for Principal review.");
+        }}
       />
 
       {/* Prototype Data Reconciliation Modal */}

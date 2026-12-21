@@ -1,4 +1,4 @@
-﻿// scripts/seed.js - Phase 1 Relational Seed Script
+// scripts/seed.js - Phase 1 Relational Seed Script
 // Populates foundational academic and administrative demo records for RPIHM CampusOS
 
 const { PrismaClient } = require('@prisma/client');
@@ -289,22 +289,24 @@ async function main() {
     const div = divMap[a.divKey];
 
     if (staff && subj && div) {
-      await prisma.teachingAssignment.upsert({
+      const existingTa = await prisma.teachingAssignment.findFirst({
         where: {
-          staffId_subjectId_divisionId: {
-            staffId: staff.id,
-            subjectId: subj.id,
-            divisionId: div.id,
-          },
-        },
-        update: {},
-        create: {
           staffId: staff.id,
           subjectId: subj.id,
           divisionId: div.id,
-          weeklyHours: a.hours,
+          academicYearId: null,
         },
       });
+      if (!existingTa) {
+        await prisma.teachingAssignment.create({
+          data: {
+            staffId: staff.id,
+            subjectId: subj.id,
+            divisionId: div.id,
+            weeklyHours: a.hours,
+          },
+        });
+      }
     }
   }
   console.log('  + Teaching Assignments: 4 teaching assignments created');

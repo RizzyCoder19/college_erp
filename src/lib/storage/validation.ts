@@ -179,3 +179,132 @@ export function validateDocumentFile(
 export function isValidDocumentCategory(category: string): category is DocumentCategory {
   return ALLOWED_DOCUMENT_CATEGORIES.includes(category as DocumentCategory);
 }
+
+export const MAX_PROFILE_PHOTO_SIZE = 2 * 1024 * 1024; // 2 MB
+
+const ALLOWED_PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png"] as const;
+const ALLOWED_PHOTO_MIMES = ["image/jpeg", "image/png"] as const;
+
+/**
+ * Validates an uploaded student or faculty profile photograph.
+ * - Accepts ONLY JPEG and PNG (rejects PDF, SVG, WebP, scripts, HTML).
+ * - Enforces a 2 MB maximum size.
+ * - Verifies actual binary magic bytes (file signature), not just extension.
+ * - Rejects spoofed MIME headers if reportedMimeType is provided.
+ */
+export function validateProfilePhotoFile(
+  buffer: Buffer,
+  originalFileName: string,
+  reportedMimeType?: string
+): FileValidationResult {
+  if (!buffer || buffer.length === 0) {
+    return {
+      isValid: false,
+      error: "The uploaded photograph is empty (0 bytes). Please choose a valid JPEG or PNG image.",
+      code: "EMPTY_FILE",
+    };
+  }
+
+  if (buffer.length > MAX_PROFILE_PHOTO_SIZE) {
+    const sizeMb = (buffer.length / (1024 * 1024)).toFixed(2);
+    return {
+      isValid: false,
+      error: `Photograph size exceeds the 2 MB limit (${sizeMb} MB detected). Please upload a smaller image.`,
+      code: "FILE_TOO_LARGE",
+    };
+  }
+
+  if (!originalFileName || typeof originalFileName !== "string") {
+    return {
+      isValid: false,
+      error: "Invalid or missing photograph filename.",
+      code: "INVALID_FILENAME",
+    };
+  }
+
+  const rawExt = path.extname(originalFileName).toLowerCase();
+  if (!(ALLOWED_PHOTO_EXTENSIONS as readonly string[]).includes(rawExt)) {
+    return {
+      isValid: false,
+      error: `Unsupported photograph format '${rawExt || "unknown"}'. Only JPEG (.jpg, .jpeg) and PNG (.png) images are accepted.`,
+      code: "UNSUPPORTED_FORMAT",
+    };
+  }
+
+  const baseName = path.basename(originalFileName, rawExt).slice(0, 100);
+  const sanitizedOriginalName = `${baseName.replace(/[^a-zA-Z0-9_\-.\s]/g, "_")}${rawExt}`.trim();
+
+  let detectedMime = "";
+  let canonicalExt = "";
+
+  // JPEG magic bytes: FF D8 FF
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    detectedMime = "image/jpeg";
+    canonicalExt = rawExt === ".jpeg" ? ".jpeg" : ".jpg";
+  }
+  // PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A
+  else if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    detectedMime = "image/png";
+    canonicalExt = ".png";
+  } else {
+    return {
+      isValid: false,
+      error: "Invalid image content. The file bytes do not match a genuine JPEG or PNG photograph.",
+      code: "INVALID_FILE_SIGNATURE",
+    };
+  }
+
+  if ((rawExt === ".jpg" || rawExt === ".jpeg") && detectedMime !== "image/jpeg") {
+    return {
+      isValid: false,
+      error: "MIME mismatch detected. File extension is JPEG but content is not a valid JPEG image.",
+      code: "MIME_SPOOFING_DETECTED",
+    };
+  }
+
+  if (rawExt === ".png" && detectedMime !== "image/png") {
+    return {
+      isValid: false,
+      error: "MIME mismatch detected. File extension is PNG but content is not a valid PNG image.",
+      code: "MIME_SPOOFING_DETECTED",
+    };
+  }
+
+  if (reportedMimeType && reportedMimeType.trim() !== "") {
+    const normalizedReported = reportedMimeType.trim().toLowerCase();
+    if (!(ALLOWED_PHOTO_MIMES as readonly string[]).includes(normalizedReported)) {
+      return {
+        isValid: false,
+        error: `Unsupported declared MIME type '${normalizedReported}'. Only image/jpeg and image/png are accepted.`,
+        code: "MIME_SPOOFING_DETECTED",
+      };
+    }
+    if (normalizedReported !== detectedMime) {
+      return {
+        isValid: false,
+        error: `Declared MIME type '${normalizedReported}' does not match actual image content '${detectedMime}'.`,
+        code: "MIME_SPOOFING_DETECTED",
+      };
+    }
+  }
+
+  const checksum = crypto.createHash("sha256").update(buffer).digest("hex");
+
+  return {
+    isValid: true,
+    mimeType: detectedMime,
+    sanitizedOriginalName,
+    checksum,
+    extension: canonicalExt,
+  };
+}

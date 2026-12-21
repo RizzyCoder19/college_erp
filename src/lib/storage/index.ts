@@ -410,8 +410,11 @@ export class SupabasePrivateStorageProvider implements DocumentStorageProvider {
       });
 
     if (error) {
-      // Sanitize error message to prevent leaking headers or credentials
-      throw new Error(`Supabase Storage upload failed: ${error.message}`);
+      // Preserve safe cause code (e.g. ENOTFOUND) without leaking headers, tokens, or credentials
+      const errWithCause = error as unknown as { statusCode?: string | number; cause?: { code?: string } };
+      const causeTag = errWithCause.cause?.code ? ` [cause:${errWithCause.cause.code}]` : "";
+      const statusTag = errWithCause.statusCode ? ` [status:${errWithCause.statusCode}]` : "";
+      throw new Error(`Supabase Storage upload failed: ${error.message}${statusTag}${causeTag}`);
     }
   }
 
@@ -642,6 +645,9 @@ export function getDocumentStorageProvider(): DocumentStorageProvider {
  * based on the document's stored storageProvider metadata.
  */
 export function getStorageProviderFor(providerType?: string | null): DocumentStorageProvider {
+  if (activeProvider && activeProvider !== cachedLocalProvider && activeProvider !== cachedSupabaseProvider) {
+    return activeProvider;
+  }
   const norm = (providerType || "").toUpperCase();
   if (norm === "LOCAL_PRIVATE" || norm === "LOCAL") {
     const isProduction =
@@ -691,4 +697,21 @@ export function generateSafeStorageKey(
   const timestamp = Date.now();
 
   return `students/${sanitizedStudentId}/${sanitizedCategory}_${timestamp}_${randomToken}${ext}`;
+}
+
+/**
+ * Generates an unpredictable, sanitized internal storage key for a staff profile photograph.
+ * Format: staff/{staffId}/photo_{timestamp}_{randomHex}{extension}
+ * Never embeds original user filenames in storage paths.
+ */
+export function generateSafeStaffPhotoStorageKey(
+  staffId: string,
+  canonicalExtension: string
+): string {
+  const sanitizedStaffId = staffId.replace(/[^a-zA-Z0-9_\-]/g, "");
+  const ext = canonicalExtension.startsWith(".") ? canonicalExtension : `.${canonicalExtension}`;
+  const randomToken = crypto.randomBytes(8).toString("hex");
+  const timestamp = Date.now();
+
+  return `staff/${sanitizedStaffId}/photo_${timestamp}_${randomToken}${ext}`;
 }

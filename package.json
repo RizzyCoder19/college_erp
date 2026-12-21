@@ -14,7 +14,13 @@
     "test:targeted-correction": "node scripts/run_isolated_regression_suite.mjs test_targeted_correction_pass",
     "test:faculty-attendance": "node scripts/run_isolated_regression_suite.mjs test_faculty_attendance_workflow",
     "test:timetable": "node scripts/run_isolated_regression_suite.mjs test_timetable_workflow",
-    "test:timetable-workflow": "node scripts/run_isolated_regression_suite.mjs test_timetable_workflow"
+    "test:timetable-workflow": "node scripts/run_isolated_regression_suite.mjs test_timetable_workflow",
+    "db:verify": "node scripts/db_safety_guard.mjs verify",
+    "db:migrate:isolated": "node scripts/db_safety_guard.mjs migrate-deploy",
+    "db:push:isolated": "node scripts/db_safety_guard.mjs db-push",
+    "db:seed:isolated": "node scripts/db_safety_guard.mjs seed",
+    "db:reset:isolated": "node scripts/db_safety_guard.mjs reset",
+    "db:test-guard": "node scripts/test_db_safety_guard.mjs"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

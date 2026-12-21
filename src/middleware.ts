@@ -33,6 +33,11 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
+  // Allow all authenticated roles to access the Help & Support Center (/modules/help)
+  if (pathname === "/modules/help") {
+    return NextResponse.next();
+  }
+
   // 1. Enforce pre-stream authorization and 404/403 semantics for /modules/*
   if (pathname.startsWith("/modules/")) {
     const parts = pathname.split("/").filter(Boolean);

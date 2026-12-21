@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
+import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 import {
   FacultySelfProfileDTO,
   FacultyTeachingAssignmentDTO,
@@ -22,6 +23,8 @@ import { NoticeDTO } from "@/lib/dal/noticesRepository";
 import { getRecipientNoticesAction } from "@/lib/actions/notices";
 import { RecipientNoticeDetailModal } from "@/components/modules/portal/RecipientNoticeDetailModal";
 import { FacultyWeeklyTimetableMatrix } from "@/components/modules/portal/FacultyWeeklyTimetableMatrix";
+import { PortalCalendarView } from "@/components/modules/portal/PortalCalendarView";
+import { FacultyGradingWorkspace } from "@/components/modules/portal/FacultyGradingWorkspace";
 
 interface FacultyPortalViewProps {
   initialProfile: FacultySelfProfileDTO;
@@ -33,11 +36,15 @@ type TabType =
   | "timetable"
   | "roster"
   | "attendance"
+  | "grading"
   | "curriculum"
-  | "notices";
+  | "notices"
+  | "calendar";
 
 export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialProfile }) => {
   const searchParams = useSearchParams();
+  const { selectedYearCode } = useAcademicYear();
+  const ayCode = selectedYearCode || undefined;
   const initialTab = (searchParams.get("tab") as TabType) || "overview";
 
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
@@ -163,16 +170,19 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
   };
 
   // Helper functions for data fetching
-  const loadTeachingAssignments = async () => {
+  const loadTeachingAssignments = async (yearCodeOverride?: string) => {
     setIsLoadingAssignments(true);
     setAssignmentsError(null);
     try {
-      const res = await getFacultySelfTeachingAssignments();
+      const res = await getFacultySelfTeachingAssignments(yearCodeOverride ?? ayCode);
       if (res.success && res.data) {
         setAssignments(res.data);
-        if (res.data.length > 0 && !selectedAssignmentId) {
+        if (res.data.length > 0 && (!selectedAssignmentId || !res.data.some((a) => a.id === selectedAssignmentId))) {
           setSelectedAssignmentId(res.data[0].id);
           loadClassRoster(res.data[0].id);
+        } else if (res.data.length === 0) {
+          setSelectedAssignmentId(null);
+          setRoster(null);
         }
       } else {
         setAssignmentsError(res.error || "Failed to load teaching assignments.");
@@ -184,11 +194,11 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
     }
   };
 
-  const loadTimetable = async () => {
+  const loadTimetable = async (yearCodeOverride?: string) => {
     setIsLoadingTimetable(true);
     setTimetableError(null);
     try {
-      const res = await getFacultySelfTimetable();
+      const res = await getFacultySelfTimetable(yearCodeOverride ?? ayCode);
       if (res.success && res.data) {
         setTimetable(res.data);
       } else {
@@ -218,11 +228,11 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
     }
   };
 
-  const loadAttendanceSessions = async () => {
+  const loadAttendanceSessions = async (yearCodeOverride?: string) => {
     setIsLoadingAttendance(true);
     setAttendanceError(null);
     try {
-      const res = await getFacultyAttendanceSessions();
+      const res = await getFacultyAttendanceSessions(yearCodeOverride ?? ayCode);
       if (res.success && res.data) {
         setAttendanceSessions(res.data);
       } else {
@@ -410,12 +420,16 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
     }
   };
 
-  // Preload essential faculty workspace data on mount so Overview immediately displays real teaching load
+  // Preload and refetch year-dependent faculty datasets whenever the selected academic year changes
   useEffect(() => {
-    loadTeachingAssignments();
-    loadTimetable();
-    loadAttendanceSessions();
+    loadTeachingAssignments(ayCode);
+    loadTimetable(ayCode);
+    loadAttendanceSessions(ayCode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ayCode]);
 
+  // Subscribe to year-independent institutional notices on mount
+  useEffect(() => {
     let active = true;
     getRecipientNoticesAction()
       .then((res) => {
@@ -561,8 +575,10 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
             { id: "timetable", label: "Weekly Schedule", icon: "calendar" },
             { id: "roster", label: "Class Rosters", icon: "user-group" },
             { id: "attendance", label: "Attendance History", icon: "clipboard-check" },
+            { id: "grading", label: "Assessment & Grading", icon: "document-text" },
             { id: "curriculum", label: "Course Specifications", icon: "academic-cap" },
             { id: "notices", label: "Notices & Circulars", icon: "bell" },
+            { id: "calendar", label: "Events & Calendar", icon: "calendar" },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -1034,6 +1050,44 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                   <span>Identity verified via session token</span>
                 </div>
               </div>
+
+              {/* EVENTS & MASTER SCHEDULE PREVIEW */}
+              <div className="bg-card-comfort rounded-xl border border-comfort p-6 shadow-2xs">
+                <h3 className="text-sm font-bold text-slate-900 mb-2 flex items-center space-x-2">
+                  <Icon name="calendar" className="h-4 w-4 text-[#1657D9]" />
+                  <span>Events & Master Schedule</span>
+                </h3>
+                <p className="text-xs text-slate-500 mb-4">
+                  Official institutional schedule for semester examinations, holidays, workshops, and department meetings.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleTabChange("calendar")}
+                  className="w-full py-2 rounded-lg text-xs font-semibold bg-[#1657D9] text-white hover:bg-blue-700 transition-colors flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs"
+                >
+                  <span>Open Events Calendar</span>
+                  <Icon name="arrow-right" className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* ASSESSMENT & GRADING PREVIEW */}
+              <div className="bg-card-comfort rounded-xl border border-comfort p-6 shadow-2xs">
+                <h3 className="text-sm font-bold text-slate-900 mb-2 flex items-center space-x-2">
+                  <Icon name="document-text" className="h-4 w-4 text-[#1657D9]" />
+                  <span>Assessment & Grading</span>
+                </h3>
+                <p className="text-xs text-slate-500 mb-4">
+                  Division-isolated grading sheets, continuous internal evaluation, and HOD moderation lifecycle.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleTabChange("grading")}
+                  className="w-full py-2 rounded-lg text-xs font-semibold bg-[#1657D9] text-white hover:bg-blue-700 transition-colors flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs"
+                >
+                  <span>Open Grading Workspace</span>
+                  <Icon name="arrow-right" className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1052,7 +1106,7 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
               </p>
             </div>
             <button
-              onClick={loadTeachingAssignments}
+              onClick={() => loadTeachingAssignments()}
               disabled={isLoadingAssignments}
               className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 cursor-pointer self-start"
             >
@@ -1870,6 +1924,25 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB 8: EVENTS & ACADEMIC CALENDAR */}
+      {activeTab === "calendar" && (
+        <div className="animate-fade-in mt-6">
+          <PortalCalendarView
+            userRole="FACULTY_MEMBER"
+            contextTitle="Faculty Academic Calendar & Institutional Events"
+            contextSubtitle="Official master schedule of academic terms, examination windows, holidays, and workshops."
+            departmentName={profile.staff.department?.name}
+          />
+        </div>
+      )}
+
+      {/* TAB: ASSESSMENT & GRADING */}
+      {activeTab === "grading" && (
+        <div className="animate-fade-in mt-6">
+          <FacultyGradingWorkspace />
         </div>
       )}
 

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { Icon } from "@/components/common/Icon";
+import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 import { getFacultyWorkloadReportAction } from "@/lib/actions/workloadActions";
 import {
   DepartmentWorkloadDTO,
@@ -19,6 +20,8 @@ export const FacultyWorkloadPanel: React.FC<FacultyWorkloadPanelProps> = ({
   semesterId,
   requestedDepartmentId,
 }) => {
+  const { selectedYear } = useAcademicYear();
+  const selectedYearId = selectedYear?.id;
   const [data, setData] = useState<DepartmentWorkloadDTO | null>(null);
   const [loading, setLoading] = useState<boolean>(Boolean(semesterId));
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +49,7 @@ export const FacultyWorkloadPanel: React.FC<FacultyWorkloadPanelProps> = ({
     getFacultyWorkloadReportAction({
       semesterId,
       requestedDepartmentId,
+      academicYearId: selectedYearId,
     })
       .then((res) => {
         if (isCancelled) return;
@@ -71,7 +75,7 @@ export const FacultyWorkloadPanel: React.FC<FacultyWorkloadPanelProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [semesterId, requestedDepartmentId, refreshTrigger]);
+  }, [semesterId, requestedDepartmentId, selectedYearId, refreshTrigger]);
 
   function getClassificationBadge(code: ClassificationCode, outcome: string) {
     switch (code) {

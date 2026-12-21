@@ -1,6 +1,91 @@
 import prisma from "@/lib/db";
 import { Staff, TeachingAssignment, Prisma } from "@prisma/client";
+import { assertWritableAcademicYear, resolveViewingAcademicYear } from "@/lib/auth/academicYearContext";
 import { Result, PaginatedResult } from "./types";
+
+export interface FacultyDossierData {
+  staff: {
+    id: string;
+    employeeId: string;
+    fullName: string;
+    email: string;
+    phone: string;
+    designation: string;
+    category: string;
+    status: string;
+    dateOfJoining: Date;
+    qualification: string | null;
+    specialization: string | null;
+    officeLocation: string | null;
+    workloadHours: number | null;
+    employmentType: string | null;
+    department: {
+      id: string;
+      code: string;
+      name: string;
+    };
+    hasLoginAccount: boolean;
+    accountActive: boolean | null;
+    accountRole: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+  };
+  viewingAcademicYear: {
+    id: string;
+    code: string;
+    name: string;
+    isCurrent: boolean;
+    status: string;
+  } | null;
+  teachingAssignments: Array<{
+    id: string;
+    weeklyHours: number;
+    academicYear: {
+      id: string;
+      code: string;
+      name: string;
+      isCurrent: boolean;
+    } | null;
+    isLegacyUnmapped: boolean;
+    subject: {
+      id: string;
+      code: string;
+      title: string;
+      credits: number;
+      subjectType: string;
+    };
+    programme: {
+      id: string;
+      code: string;
+      name: string;
+    };
+    semesterNumber: number;
+    divisionName: string | null;
+  }>;
+  timetableEntries: Array<{
+    id: string;
+    dayOfWeek: string;
+    startTime: string;
+    endTime: string;
+    room: string | null;
+    sessionType: string;
+    status: string;
+    durationHours: number;
+    subjectCode: string;
+    subjectTitle: string;
+    programmeCode: string;
+    semesterNumber: number;
+    divisionName: string | null;
+    academicYearCode: string | null;
+  }>;
+  workloadSummary: {
+    assignmentsInScope: number;
+    prescribedWeeklyHours: number;
+    scheduledTimetableHours: number;
+    recordedAttendanceSessionsCount: number;
+    legacyUnmappedAssignmentsCount: number;
+  };
+}
 
 export interface CreateStaffDTO {
   employeeId: string;
@@ -235,9 +320,21 @@ export class FacultyRepository {
     staffId: string,
     subjectId: string,
     divisionId?: string | null,
-    weeklyHours: number = 4
+    weeklyHours: number = 4,
+    academicYearId?: string | null
   ): Promise<Result<TeachingAssignment>> {
     try {
+      // 0. Validate writable academic year (defaults to official current year when omitted)
+      const ayGuard = await assertWritableAcademicYear(academicYearId);
+      if (!ayGuard.success || !ayGuard.data) {
+        return {
+          success: false,
+          error: ayGuard.error || "Cannot assign teaching subject for the specified academic year.",
+          code: ayGuard.code || "ACADEMIC_YEAR_READ_ONLY",
+        };
+      }
+      const resolvedAcademicYearId = ayGuard.data.id;
+
       // 1. Verify staff exists
       const staff = await prisma.staff.findUnique({ where: { id: staffId } });
       if (!staff) {
@@ -277,6 +374,7 @@ export class FacultyRepository {
           staffId,
           subjectId,
           divisionId: cleanDivisionId,
+          academicYearId: resolvedAcademicYearId,
         },
       });
 
@@ -289,6 +387,7 @@ export class FacultyRepository {
       } else {
         assignment = await prisma.teachingAssignment.create({
           data: {
+            academicYearId: resolvedAcademicYearId,
             staffId,
             subjectId,
             divisionId: cleanDivisionId,
@@ -301,6 +400,213 @@ export class FacultyRepository {
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "Failed to assign teaching subject";
       return { success: false, error: message };
+    }
+  }
+
+  /**
+   * Retrieves a comprehensive, privacy-safe Faculty Profile Dossier.
+   * - Persistent staff identity & FULL multi-year teachingAssignments history remain visible across years.
+   * - Legacy NULL academicYearId assignments are explicitly flagged (isLegacyUnmapped = true) and never mapped.
+   * - Timetable entries, attendance session count, and workload summary scope to viewingYearId when supplied.
+   * - Excludes private storage keys, password hashes, salts, and internal tokens.
+   */
+  static async getFacultyDossier(
+    id: string,
+    options?: { academicYearCode?: string }
+  ): Promise<Result<FacultyDossierData>> {
+    try {
+      const academicYearCode = options?.academicYearCode?.trim();
+      let viewingYear: { id: string; code: string; name: string; isCurrent: boolean; status: string } | null = null;
+      if (academicYearCode) {
+        const resolved = await resolveViewingAcademicYear(academicYearCode);
+        if (!resolved) {
+          return {
+            success: false,
+            error: `Invalid academic year '${academicYearCode}'.`,
+            code: "INVALID_ACADEMIC_YEAR",
+          };
+        }
+        viewingYear = {
+          id: resolved.id,
+          code: resolved.code,
+          name: resolved.name,
+          isCurrent: resolved.isCurrent,
+          status: resolved.status,
+        };
+      }
+
+      let staff = await prisma.staff.findUnique({
+        where: { id },
+        include: {
+          department: { select: { id: true, code: true, name: true } },
+          userAccount: { select: { isActive: true, role: true } },
+        },
+      });
+      if (!staff) {
+        staff = await prisma.staff.findFirst({
+          where: { employeeId: id },
+          include: {
+            department: { select: { id: true, code: true, name: true } },
+            userAccount: { select: { isActive: true, role: true } },
+          },
+        });
+      }
+
+      if (!staff) {
+        return {
+          success: false,
+          error: `Faculty record '${id}' was not found.`,
+          code: "NOT_FOUND",
+        };
+      }
+
+      const [allAssignments, timetableEntries, attendanceCount] = await Promise.all([
+        prisma.teachingAssignment.findMany({
+          where: { staffId: staff.id },
+          include: {
+            academicYear: { select: { id: true, code: true, name: true, isCurrent: true } },
+            subject: {
+              include: {
+                semester: {
+                  include: {
+                    programme: { select: { id: true, code: true, name: true } },
+                  },
+                },
+              },
+            },
+            division: { select: { name: true } },
+          },
+          orderBy: [{ createdAt: "desc" }],
+        }),
+        prisma.timetableEntry.findMany({
+          where: {
+            teachingAssignment: { staffId: staff.id },
+            status: { not: "CANCELLED" },
+            ...(viewingYear ? { academicYearId: viewingYear.id } : {}),
+          },
+          include: {
+            subject: { select: { code: true, title: true } },
+            semester: { include: { programme: { select: { code: true } } } },
+            division: { select: { name: true } },
+            academicYear: { select: { code: true } },
+          },
+          orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }],
+        }),
+        prisma.attendanceSession.count({
+          where: {
+            facultyId: staff.id,
+            status: { not: "CANCELLED" },
+            ...(viewingYear ? { academicYearId: viewingYear.id } : {}),
+          },
+        }),
+      ]);
+
+      const calcDurationHours = (start: string, end: string): number => {
+        const [sh, sm] = (start || "0:0").split(":").map(Number);
+        const [eh, em] = (end || "0:0").split(":").map(Number);
+        const diff = (eh * 60 + (em || 0)) - (sh * 60 + (sm || 0));
+        return diff > 0 ? Math.round((diff / 60) * 100) / 100 : 0;
+      };
+
+      const mappedAssignments = allAssignments.map((a) => ({
+        id: a.id,
+        weeklyHours: a.weeklyHours,
+        academicYear: a.academicYear
+          ? {
+              id: a.academicYear.id,
+              code: a.academicYear.code,
+              name: a.academicYear.name,
+              isCurrent: a.academicYear.isCurrent,
+            }
+          : null,
+        isLegacyUnmapped: a.academicYearId === null,
+        subject: {
+          id: a.subject.id,
+          code: a.subject.code,
+          title: a.subject.title,
+          credits: a.subject.credits,
+          subjectType: a.subject.subjectType,
+        },
+        programme: {
+          id: a.subject.semester.programme.id,
+          code: a.subject.semester.programme.code,
+          name: a.subject.semester.programme.name,
+        },
+        semesterNumber: a.subject.semester.semesterNumber,
+        divisionName: a.division?.name ?? null,
+      }));
+
+      const mappedTimetable = timetableEntries.map((t) => ({
+        id: t.id,
+        dayOfWeek: t.dayOfWeek,
+        startTime: t.startTime,
+        endTime: t.endTime,
+        room: t.room,
+        sessionType: t.sessionType,
+        status: t.status,
+        durationHours: calcDurationHours(t.startTime, t.endTime),
+        subjectCode: t.subject.code,
+        subjectTitle: t.subject.title,
+        programmeCode: t.semester.programme.code,
+        semesterNumber: t.semester.semesterNumber,
+        divisionName: t.division?.name ?? null,
+        academicYearCode: t.academicYear?.code ?? null,
+      }));
+
+      const scopedAssignments = viewingYear
+        ? mappedAssignments.filter((a) => a.academicYear?.id === viewingYear!.id)
+        : mappedAssignments;
+      const legacyUnmappedCount = mappedAssignments.filter((a) => a.isLegacyUnmapped).length;
+
+      const prescribedWeeklyHours = scopedAssignments.reduce((sum, a) => sum + (a.weeklyHours || 0), 0);
+      const scheduledTimetableHours = Math.round(
+        mappedTimetable.reduce((sum, t) => sum + t.durationHours, 0) * 10
+      ) / 10;
+
+      return {
+        success: true,
+        data: {
+          staff: {
+            id: staff.id,
+            employeeId: staff.employeeId,
+            fullName: staff.fullName,
+            email: staff.email,
+            phone: staff.phone,
+            designation: staff.designation,
+            category: staff.category,
+            status: staff.status,
+            dateOfJoining: staff.dateOfJoining,
+            qualification: staff.qualification,
+            specialization: staff.specialization,
+            officeLocation: staff.officeLocation,
+            workloadHours: staff.workloadHours,
+            employmentType: staff.employmentType,
+            department: staff.department,
+            hasLoginAccount: Boolean(staff.userAccount),
+            accountActive: staff.userAccount?.isActive ?? null,
+            accountRole: staff.userAccount?.role ?? null,
+            createdAt: staff.createdAt,
+            updatedAt: staff.updatedAt,
+          },
+          viewingAcademicYear: viewingYear,
+          teachingAssignments: mappedAssignments,
+          timetableEntries: mappedTimetable,
+          workloadSummary: {
+            assignmentsInScope: scopedAssignments.length,
+            prescribedWeeklyHours,
+            scheduledTimetableHours,
+            recordedAttendanceSessionsCount: attendanceCount,
+            legacyUnmappedAssignmentsCount: legacyUnmappedCount,
+          },
+        },
+      };
+    } catch (error: unknown) {
+      console.error("[FACULTY_DOSSIER_ERROR]", error instanceof Error ? error.message : "Unknown error");
+      return {
+        success: false,
+        error: "Unable to retrieve faculty dossier at this time.",
+        code: "INTERNAL_ERROR",
+      };
     }
   }
 

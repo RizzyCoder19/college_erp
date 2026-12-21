@@ -14,6 +14,10 @@ import { FinanceView } from "@/components/modules/finance/FinanceView";
 import ReportsView from "@/components/modules/reports/ReportsView";
 import SettingsView from "@/components/modules/settings/SettingsView";
 import { NoticesView } from "@/components/modules/notices/NoticesView";
+import { CalendarView } from "@/components/modules/calendar/CalendarView";
+import { HelpSupportView } from "@/components/modules/help/HelpSupportView";
+import { PlacementsView } from "@/components/modules/placements/PlacementsView";
+import { FacilitiesView } from "@/components/modules/facilities/FacilitiesView";
 
 interface ModulePlaceholderProps {
   module: ModuleData;
@@ -58,6 +62,22 @@ export const ModulePlaceholder: React.FC<ModulePlaceholderProps> = ({ module }) 
 
   if (module.slug === "notices") {
     return <NoticesView />;
+  }
+
+  if (module.slug === "calendar") {
+    return <CalendarView />;
+  }
+
+  if (module.slug === "help") {
+    return <HelpSupportView />;
+  }
+
+  if (module.slug === "placements") {
+    return <PlacementsView />;
+  }
+
+  if (module.slug === "facilities") {
+    return <FacilitiesView />;
   }
 
   return (

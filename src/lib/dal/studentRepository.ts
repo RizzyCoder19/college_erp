@@ -1,5 +1,7 @@
 import prisma from "@/lib/db";
 import { Student, Enrolment, Programme, Semester, Division, AcademicYear, Prisma, StudentDocument } from "@prisma/client";
+import { resolveViewingAcademicYear } from "@/lib/auth/academicYearContext";
+import { toPaise, fromPaise, sumPaise } from "@/lib/utils/money";
 import { Result, PaginatedResult } from "./types";
 import {
   validateDocumentFile,
@@ -98,10 +100,17 @@ export interface CohortProgressionCandidate {
   isEligible: boolean;
   ineligibilityReason?: string;
   hasExistingDestinationEnrolment: boolean;
+  workflowStatus?: "ELIGIBLE" | "AWAITING_DECISION" | "AWAITING_POLICY" | "APPROVED" | "COMPLETED" | "DETAINED" | "SPECIALLY_AUTHORIZED";
+  statusLabel?: string;
+  examResultSummary?: {
+    resultStatus: string;
+    sgpa: number | null;
+    isPublished: boolean;
+  } | null;
 }
 
 export interface CohortProgressionPreviewData {
-  sourceProgramme: { id: string; code: string; name: string };
+  sourceProgramme: { id: string; code: string; name: string; semesterCount?: number };
   sourceSemester: { id: string; semesterNumber: number };
   sourceDivision?: { id: string; name: string } | null;
   sourceAcademicYear: { id: string; code: string; name: string };
@@ -120,15 +129,27 @@ export interface CohortProgressionPreviewData {
 export interface ExecuteCohortProgressionParams {
   studentIds: string[];
   sourceSemesterId: string;
+  sourceAcademicYearId?: string;
+  examSessionId?: string;
   destinationAcademicYearId: string;
   destinationSemesterId: string;
   destinationDivisionId: string;
 }
 
+export interface CohortProgressionFailure {
+  id: string;
+  fullName?: string;
+  rollNumber?: string;
+  prn?: string;
+  code: string;
+  reason: string;
+  guidance?: string;
+}
+
 export interface CohortProgressionResult {
   totalProcessed: number;
   successfulIds: string[];
-  failedRecords: Array<{ id: string; reason: string }>;
+  failedRecords: Array<CohortProgressionFailure>;
   destinationSemesterNumber: number;
   destinationDivisionName: string;
 }
@@ -685,8 +706,26 @@ export class StudentRepository {
    * examination summaries and assessment entries.
    * Scoped to student ID, PRN, or Roll Number.
    */
-  static async getStudentDossier360(id: string): Promise<Result<StudentDossier360Data>> {
+  static async getStudentDossier360(
+    id: string,
+    options?: { academicYearCode?: string; publishedExamsOnly?: boolean }
+  ): Promise<Result<StudentDossier360Data>> {
     try {
+      const academicYearCode = options?.academicYearCode?.trim();
+      let viewingYearId: string | null = null;
+      if (academicYearCode) {
+        const resolved = await resolveViewingAcademicYear(academicYearCode);
+        if (!resolved) {
+          return {
+            success: false,
+            error: `Invalid academic year '${academicYearCode}'.`,
+            code: "INVALID_ACADEMIC_YEAR",
+          };
+        }
+        viewingYearId = resolved.id;
+      }
+      const publishedExamsOnly = Boolean(options?.publishedExamsOnly);
+
       // 1. Locate student by UUID or unique identifiers (PRN / Roll Number)
       let student = await prisma.student.findUnique({
         where: { id },
@@ -730,9 +769,12 @@ export class StudentRepository {
           },
           orderBy: { enrolledAt: "desc" },
         }),
-        // Attendance records
+        // Attendance records (scoped to viewing academic year when selected)
         prisma.attendanceRecord.findMany({
-          where: { studentId: targetId },
+          where: {
+            studentId: targetId,
+            ...(viewingYearId ? { session: { academicYearId: viewingYearId } } : {}),
+          },
           include: {
             session: {
               include: {
@@ -745,9 +787,12 @@ export class StudentRepository {
           },
           orderBy: { session: { sessionDate: "desc" } },
         }),
-        // Fee invoices
+        // Fee invoices (scoped to viewing academic year when selected)
         prisma.studentFeeInvoice.findMany({
-          where: { studentId: targetId },
+          where: {
+            studentId: targetId,
+            ...(viewingYearId ? { feeStructure: { academicYearId: viewingYearId } } : {}),
+          },
           include: {
             feeStructure: {
               include: {
@@ -760,9 +805,12 @@ export class StudentRepository {
           },
           orderBy: { createdAt: "desc" },
         }),
-        // Fee receipts
+        // Fee receipts (scoped to viewing academic year when selected)
         prisma.feeReceipt.findMany({
-          where: { studentId: targetId },
+          where: {
+            studentId: targetId,
+            ...(viewingYearId ? { invoice: { feeStructure: { academicYearId: viewingYearId } } } : {}),
+          },
           include: {
             invoice: {
               select: { invoiceNumber: true },
@@ -770,9 +818,13 @@ export class StudentRepository {
           },
           orderBy: { paymentDate: "desc" },
         }),
-        // Exam Result Summaries
+        // Exam Result Summaries (scoped to viewing academic year & publication gate)
         prisma.examResultSummary.findMany({
-          where: { studentId: targetId },
+          where: {
+            studentId: targetId,
+            ...(viewingYearId ? { examSession: { academicYearId: viewingYearId } } : {}),
+            ...(publishedExamsOnly ? { approvalStatus: "PUBLISHED" } : {}),
+          },
           include: {
             examSession: true,
             semester: true,
@@ -782,19 +834,24 @@ export class StudentRepository {
           },
           orderBy: { createdAt: "desc" },
         }),
-        // Assessment Component Entries
-        prisma.studentAssessmentEntry.findMany({
-          where: { studentId: targetId },
-          include: {
-            component: {
-              include: {
-                subject: true,
-                examSession: true,
+        // Assessment Component Entries (hidden from students unless published)
+        publishedExamsOnly
+          ? Promise.resolve([])
+          : prisma.studentAssessmentEntry.findMany({
+              where: {
+                studentId: targetId,
+                ...(viewingYearId ? { component: { examSession: { academicYearId: viewingYearId } } } : {}),
               },
-            },
-          },
-          orderBy: { createdAt: "desc" },
-        }),
+              include: {
+                component: {
+                  include: {
+                    subject: true,
+                    examSession: true,
+                  },
+                },
+              },
+              orderBy: { createdAt: "desc" },
+            }),
         this.getStudentDocuments(targetId),
       ]);
 
@@ -909,22 +966,32 @@ export class StudentRepository {
         },
       }));
 
-      // 5. Calculate Finance Metrics (No double counting)
-      const totalBilled = invoices.reduce((sum, inv) => sum + inv.totalDemand, 0);
-      const totalPaid = receipts.reduce((sum, rec) => sum + rec.amountPaid, 0);
-      const outstandingBalance = Math.max(0, totalBilled - totalPaid);
+      // 5. Calculate Finance Metrics (Integer Paise; excludes CANCELLED invoices from active demand & outstanding, preserves historical receipts)
+      const activeInvoices = invoices.filter((inv) => inv.status !== "CANCELLED");
+      const totalBilledPaise = sumPaise(activeInvoices.map((inv) => inv.totalDemand));
+      const totalPaidPaise = sumPaise(receipts.map((rec) => rec.amountPaid));
+      let outstandingPaise = 0;
+      for (const inv of activeInvoices) {
+        const invDemand = toPaise(inv.totalDemand);
+        const invPaid = sumPaise(inv.receipts.map((rec) => rec.amountPaid));
+        outstandingPaise += Math.max(0, invDemand - invPaid);
+      }
+
+      const totalBilled = fromPaise(totalBilledPaise);
+      const totalPaid = fromPaise(totalPaidPaise);
+      const outstandingBalance = fromPaise(outstandingPaise);
       const paymentEfficiency =
-        totalBilled > 0
-          ? Math.min(100, Math.round((totalPaid / totalBilled) * 1000) / 10)
-          : totalPaid > 0
+        totalBilledPaise > 0
+          ? Math.min(100, Math.round((totalPaidPaise / totalBilledPaise) * 1000) / 10)
+          : totalPaidPaise > 0
           ? 100
           : 0;
 
       let feeStatus: "CLEARED" | "PARTIAL" | "PENDING" | "UNINVOICED" = "UNINVOICED";
-      if (invoices.length > 0) {
-        if (outstandingBalance === 0 && totalPaid > 0) {
+      if (activeInvoices.length > 0) {
+        if (outstandingPaise === 0 && totalPaidPaise > 0) {
           feeStatus = "CLEARED";
-        } else if (totalPaid > 0) {
+        } else if (totalPaidPaise > 0) {
           feeStatus = "PARTIAL";
         } else {
           feeStatus = "PENDING";
@@ -1797,7 +1864,7 @@ export class StudentRepository {
         }),
         prisma.semester.findUnique({ where: { id: semesterId } }),
         prisma.academicYear.findUnique({ where: { id: academicYearId } }),
-        divisionId ? prisma.division.findUnique({ where: { id: divisionId } }) : null,
+        divisionId && divisionId !== "ALL" ? prisma.division.findUnique({ where: { id: divisionId } }) : null,
       ]);
 
       if (!programme) {
@@ -1806,8 +1873,14 @@ export class StudentRepository {
       if (!currentSemester) {
         return { success: false, error: "Semester not found in institutional database.", code: "SEMESTER_NOT_FOUND" };
       }
+      if (currentSemester.programmeId !== programme.id) {
+        return { success: false, error: "Selected semester does not belong to the selected programme.", code: "SEMESTER_PROGRAMME_MISMATCH" };
+      }
       if (!sourceAy) {
         return { success: false, error: "Academic year not found in institutional database.", code: "AY_NOT_FOUND" };
+      }
+      if (divisionId && divisionId !== "ALL" && (!sourceDiv || sourceDiv.semesterId !== currentSemester.id)) {
+        return { success: false, error: "Selected division does not belong to the selected semester.", code: "DIVISION_SEMESTER_MISMATCH" };
       }
 
       const nextSemNumber = currentSemester.semesterNumber + 1;
@@ -1841,7 +1914,7 @@ export class StudentRepository {
         academicYearId,
         status: "ENROLLED",
       };
-      if (divisionId) {
+      if (divisionId && divisionId !== "ALL") {
         enrolmentWhere.divisionId = divisionId;
       }
 
@@ -1869,14 +1942,31 @@ export class StudentRepository {
             studentId: { in: candidateStudentIds },
             semesterId: destinationSemester.id,
             academicYearId: destinationAy.id,
+            status: "ENROLLED",
           },
           select: { studentId: true },
         });
       }
       const existingDestinationSet = new Set(existingDestinationEnrolments.map((e) => e.studentId));
 
+      // Query latest published exam results for these students in this source semester
+      const examSummaries = await prisma.examResultSummary.findMany({
+        where: {
+          studentId: { in: candidateStudentIds },
+          semesterId: currentSemester.id,
+        },
+        orderBy: [{ createdAt: "desc" }],
+      });
+      const summaryMap = new Map<string, (typeof examSummaries)[0]>();
+      for (const summary of examSummaries) {
+        if (!summaryMap.has(summary.studentId)) {
+          summaryMap.set(summary.studentId, summary);
+        }
+      }
+
       const candidates: CohortProgressionCandidate[] = activeEnrolments.map((e) => {
         const std = e.student;
+        const examSummary = summaryMap.get(std.id) || null;
         const totalBilled = std.feeInvoices.reduce((sum, inv) => sum + inv.totalDemand, 0);
         const totalPaid = std.feeInvoices.reduce(
           (sum, inv) => sum + inv.receipts.reduce((rSum, r) => rSum + r.amountPaid, 0),
@@ -1893,16 +1983,44 @@ export class StudentRepository {
 
         let isEligible = true;
         let ineligibilityReason: string | undefined = undefined;
+        let workflowStatus: "ELIGIBLE" | "AWAITING_DECISION" | "AWAITING_POLICY" | "APPROVED" | "COMPLETED" | "DETAINED" | "SPECIALLY_AUTHORIZED" = "ELIGIBLE";
+        let statusLabel = "Eligible for Promotion";
 
-        if (std.status === "INACTIVE" || std.status === "SUSPENDED") {
+        if (std.status === "INACTIVE" || std.status === "SUSPENDED" || std.status === "DROPPED") {
           isEligible = false;
+          workflowStatus = "DETAINED";
+          statusLabel = "Detained (Administrative)";
           ineligibilityReason = `Student status is ${std.status}`;
         } else if (existingDestinationSet.has(std.id)) {
           isEligible = false;
+          workflowStatus = "COMPLETED";
+          statusLabel = "Already Enrolled";
           ineligibilityReason = `Already enrolled in destination term (Sem ${destinationSemester?.semesterNumber})`;
         } else if (isFinalSemester) {
           isEligible = false;
-          ineligibilityReason = "Student has completed final curriculum semester (Graduation review required)";
+          workflowStatus = "DETAINED";
+          statusLabel = "No Next Semester";
+          ineligibilityReason = `No subsequent semester (Semester ${nextSemNumber}) is configured for ${programme.code}.`;
+        } else if (!examSummary || examSummary.approvalStatus !== "PUBLISHED") {
+          isEligible = false;
+          workflowStatus = "AWAITING_DECISION";
+          statusLabel = "Awaiting Results";
+          ineligibilityReason = "Semester examination results have not been published by the Examination Committee";
+        } else if (examSummary.resultStatus === "PASSED") {
+          isEligible = true;
+          workflowStatus = "ELIGIBLE";
+          statusLabel = "Eligible for Promotion";
+        } else if (examSummary.resultStatus === "ATKT" || examSummary.resultStatus === "FAILED") {
+          // Policy Dimension 3 is unratified: Backlogged students await statutory Academic Council rule
+          isEligible = false;
+          workflowStatus = "AWAITING_POLICY";
+          statusLabel = "Pending Policy (ATKT)";
+          ineligibilityReason = "POLICY_UNRATIFIED: Candidate has backlogs. Academic Council ATKT threshold policy is unratified; automated progression is blocked.";
+        } else {
+          isEligible = false;
+          workflowStatus = "DETAINED";
+          statusLabel = "Results Withheld";
+          ineligibilityReason = `Examination result status is ${examSummary.resultStatus}`;
         }
 
         return {
@@ -1919,13 +2037,27 @@ export class StudentRepository {
           isEligible,
           ineligibilityReason,
           hasExistingDestinationEnrolment: existingDestinationSet.has(std.id),
+          workflowStatus,
+          statusLabel,
+          examResultSummary: examSummary
+            ? {
+                resultStatus: examSummary.resultStatus,
+                sgpa: examSummary.sgpa,
+                isPublished: examSummary.approvalStatus === "PUBLISHED",
+              }
+            : null,
         };
       });
 
       return {
         success: true,
         data: {
-          sourceProgramme: { id: programme.id, code: programme.code, name: programme.name },
+          sourceProgramme: {
+            id: programme.id,
+            code: programme.code,
+            name: programme.name,
+            semesterCount: programme.semesters.length,
+          },
           sourceSemester: { id: currentSemester.id, semesterNumber: currentSemester.semesterNumber },
           sourceDivision: sourceDiv ? { id: sourceDiv.id, name: sourceDiv.name } : null,
           sourceAcademicYear: { id: sourceAy.id, code: sourceAy.code, name: sourceAy.name },
@@ -1962,6 +2094,8 @@ export class StudentRepository {
       const {
         studentIds,
         sourceSemesterId,
+        sourceAcademicYearId,
+        examSessionId,
         destinationAcademicYearId,
         destinationSemesterId,
         destinationDivisionId,
@@ -1971,22 +2105,63 @@ export class StudentRepository {
         return { success: false, error: "No students selected for cohort progression.", code: "NO_STUDENTS_SELECTED" };
       }
 
-      const destSemester = await prisma.semester.findUnique({
-        where: { id: destinationSemesterId },
-        include: { programme: true },
-      });
+      const [sourceSemester, destSemester] = await Promise.all([
+        prisma.semester.findUnique({ where: { id: sourceSemesterId } }),
+        prisma.semester.findUnique({
+          where: { id: destinationSemesterId },
+          include: { programme: true },
+        }),
+      ]);
+      if (!sourceSemester) {
+        return { success: false, error: "Source semester not found in database.", code: "SOURCE_SEMESTER_NOT_FOUND" };
+      }
       if (!destSemester) {
         return { success: false, error: "Destination semester not found in database.", code: "SEMESTER_NOT_FOUND" };
+      }
+      if (destSemester.programmeId !== sourceSemester.programmeId) {
+        return {
+          success: false,
+          error: "Destination semester does not belong to the source programme.",
+          code: "PROGRAMME_MISMATCH",
+        };
+      }
+      if (destSemester.semesterNumber !== sourceSemester.semesterNumber + 1) {
+        return {
+          success: false,
+          error: `Invalid semester progression sequence: Semester ${sourceSemester.semesterNumber} can only advance to Semester ${sourceSemester.semesterNumber + 1}.`,
+          code: "INVALID_PROGRESSION_SEQUENCE",
+        };
+      }
+
+      if (sourceAcademicYearId) {
+        const sourceAy = await prisma.academicYear.findUnique({
+          where: { id: sourceAcademicYearId },
+        });
+        if (!sourceAy) {
+          return { success: false, error: "Source academic year not found.", code: "SOURCE_ACADEMIC_YEAR_NOT_FOUND" };
+        }
       }
 
       const destDivision = await prisma.division.findUnique({
         where: { id: destinationDivisionId },
+        include: {
+          _count: { select: { enrolments: { where: { status: "ENROLLED" } } } },
+        },
       });
       if (!destDivision || destDivision.semesterId !== destSemester.id) {
         return {
           success: false,
           error: "Selected destination division does not belong to the destination semester.",
           code: "DIVISION_SEMESTER_MISMATCH",
+        };
+      }
+
+      // Check destination division capacity
+      if (destDivision._count.enrolments + studentIds.length > destDivision.maxCapacity) {
+        return {
+          success: false,
+          error: `DIVISION_CAPACITY_EXCEEDED: Destination division '${destDivision.name}' capacity of ${destDivision.maxCapacity} would be exceeded (current: ${destDivision._count.enrolments}, adding: ${studentIds.length}).`,
+          code: "DIVISION_CAPACITY_EXCEEDED",
         };
       }
 
@@ -1999,25 +2174,59 @@ export class StudentRepository {
 
       const result = await prisma.$transaction(async (tx) => {
         const successfulIds: string[] = [];
-        const failedRecords: Array<{ id: string; reason: string }> = [];
+        const failedRecords: Array<CohortProgressionFailure> = [];
 
         for (const studentId of studentIds) {
           const student = await tx.student.findUnique({
             where: { id: studentId },
             include: {
               enrolments: {
-                where: { semesterId: sourceSemesterId, status: "ENROLLED" },
+                where: {
+                  semesterId: sourceSemesterId,
+                  status: "ENROLLED",
+                  ...(sourceAcademicYearId ? { academicYearId: sourceAcademicYearId } : {}),
+                },
               },
             },
           });
 
           if (!student) {
-            failedRecords.push({ id: studentId, reason: "Student record not found" });
+            failedRecords.push({
+              id: studentId,
+              code: "STUDENT_NOT_FOUND",
+              reason: "Student record not found in institutional database",
+              guidance: "Verify that the student profile exists and has not been deleted.",
+            });
             continue;
           }
 
-          if (student.status === "SUSPENDED" || student.status === "INACTIVE") {
-            failedRecords.push({ id: studentId, reason: `Student status is ${student.status}` });
+          if (sourceAcademicYearId && student.enrolments.length === 0) {
+            failedRecords.push({
+              id: studentId,
+              fullName: student.fullName,
+              rollNumber: student.rollNumber,
+              prn: student.prn,
+              code: "SOURCE_ENROLMENT_NOT_FOUND",
+              reason: "Candidate has no active ENROLLED record in the selected source academic year and semester.",
+              guidance: "Verify the source academic year and semester selection before re-executing progression.",
+            });
+            continue;
+          }
+
+          const studentMeta = {
+            fullName: student.fullName,
+            rollNumber: student.rollNumber,
+            prn: student.prn,
+          };
+
+          if (student.status === "SUSPENDED" || student.status === "INACTIVE" || student.status === "DROPPED") {
+            failedRecords.push({
+              id: studentId,
+              ...studentMeta,
+              code: "STUDENT_STATUS_RESTRICTED",
+              reason: `Student administrative status is ${student.status}. Only active students in good standing can be progressed.`,
+              guidance: "Administrative or disciplinary holds must be cleared by the Registrar before promotion.",
+            });
             continue;
           }
 
@@ -2032,7 +2241,85 @@ export class StudentRepository {
           });
 
           if (existingDest) {
-            failedRecords.push({ id: studentId, reason: "Already enrolled in destination academic term" });
+            if (existingDest.status === "ENROLLED") {
+              successfulIds.push(studentId);
+              continue;
+            }
+            failedRecords.push({
+              id: studentId,
+              ...studentMeta,
+              code: "ALREADY_ENROLLED",
+              reason: `Candidate already holds an enrolment record in destination Semester ${destSemester.semesterNumber} (Status: ${existingDest.status}).`,
+              guidance: "Duplicate enrolment is prohibited. To re-assign division, use the Division Transfer workflow.",
+            });
+            continue;
+          }
+
+          // Verify published examination results and unratified ATKT policy
+          const latestExamResult = await tx.examResultSummary.findFirst({
+            where: {
+              studentId,
+              semesterId: sourceSemesterId,
+              ...(examSessionId ? { examSessionId } : {}),
+              ...(!examSessionId && sourceAcademicYearId
+                ? { examSession: { academicYearId: sourceAcademicYearId } }
+                : {}),
+            },
+            orderBy: { createdAt: "desc" },
+          });
+
+          if (!latestExamResult) {
+            failedRecords.push({
+              id: studentId,
+              ...studentMeta,
+              code: "NO_RESULT_RECORD",
+              reason: "No examination result summary exists for the source semester.",
+              guidance: "Candidate has no compiled result. Semester assessments must be calculated and published before progression.",
+            });
+            continue;
+          }
+
+          if (latestExamResult.approvalStatus !== "PUBLISHED") {
+            failedRecords.push({
+              id: studentId,
+              ...studentMeta,
+              code: "RESULTS_PENDING",
+              reason: `Semester examination results are in '${latestExamResult.approvalStatus}' status and have not been published by the Examination Committee.`,
+              guidance: "The Examination Committee must publish official results in Examinations & Results before progression can proceed.",
+            });
+            continue;
+          }
+
+          if (latestExamResult.resultStatus === "ATKT" || latestExamResult.resultStatus === "FAILED") {
+            failedRecords.push({
+              id: studentId,
+              ...studentMeta,
+              code: "POLICY_BLOCKED",
+              reason: `Candidate has backlogged subjects (Status: ${latestExamResult.resultStatus}). Academic Council ATKT threshold policy has not been ratified.`,
+              guidance: "Automated progression is blocked pending formal Academic Council ratification of backlog threshold regulations.",
+            });
+            continue;
+          }
+
+          if (latestExamResult.resultStatus === "WITHHELD") {
+            failedRecords.push({
+              id: studentId,
+              ...studentMeta,
+              code: "RESULT_WITHHELD",
+              reason: "Candidate examination result has been placed on WITHHELD status by the Examination Committee.",
+              guidance: "Academic or disciplinary clearance is required to release withheld results.",
+            });
+            continue;
+          }
+
+          if (latestExamResult.resultStatus !== "PASSED") {
+            failedRecords.push({
+              id: studentId,
+              ...studentMeta,
+              code: "NOT_PASSED",
+              reason: `Candidate examination result status is '${latestExamResult.resultStatus}'. Only candidates who have PASSED can be automatically promoted.`,
+              guidance: "Verify result dossier in Examinations & Results.",
+            });
             continue;
           }
 
@@ -2042,6 +2329,7 @@ export class StudentRepository {
               studentId,
               semesterId: sourceSemesterId,
               status: "ENROLLED",
+              ...(sourceAcademicYearId ? { academicYearId: sourceAcademicYearId } : {}),
             },
             data: { status: "COMPLETED" },
           });

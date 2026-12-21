@@ -6,6 +6,7 @@ import { getCurrentUser } from "@/lib/auth/guards";
 import { FacultyRepository } from "@/lib/dal/facultyRepository";
 import { TimetableRepository, TimetableFilter } from "@/lib/dal/timetableRepository";
 import { AttendanceRepository, normalizeDateToUTC } from "@/lib/dal/attendanceRepository";
+import { resolveViewingAcademicYear } from "@/lib/auth/academicYearContext";
 import { Result } from "@/lib/dal/types";
 
 // ============================================================================
@@ -319,7 +320,9 @@ export async function getFacultySelfProfile(): Promise<Result<FacultySelfProfile
  * Retrieves the active teaching assignments assigned to the authenticated faculty member,
  * including subject specifications, division placement, and live enrolled student count.
  */
-export async function getFacultySelfTeachingAssignments(): Promise<Result<FacultyTeachingAssignmentDTO[]>> {
+export async function getFacultySelfTeachingAssignments(
+  academicYearCode?: string
+): Promise<Result<FacultyTeachingAssignmentDTO[]>> {
   const authRes = await requireFacultySession();
   if (!authRes.success || !authRes.data) {
     return { success: false, error: authRes.error, code: authRes.code };
@@ -328,8 +331,20 @@ export async function getFacultySelfTeachingAssignments(): Promise<Result<Facult
   const { staffId } = authRes.data;
 
   try {
+    let ayFilterId: string | undefined;
+    if (academicYearCode && academicYearCode.trim()) {
+      const resolved = await resolveViewingAcademicYear(academicYearCode);
+      if (!resolved) {
+        return { success: false, error: "Invalid academic year selected.", code: "INVALID_ACADEMIC_YEAR" };
+      }
+      ayFilterId = resolved.id;
+    }
+
     const assignments = await prisma.teachingAssignment.findMany({
-      where: { staffId },
+      where: {
+        staffId,
+        ...(ayFilterId ? { academicYearId: ayFilterId } : {}),
+      },
       include: {
         subject: {
           include: {
@@ -393,7 +408,9 @@ export async function getFacultySelfTeachingAssignments(): Promise<Result<Facult
  * Only returns entries linked to teaching assignments held by the authenticated instructor.
  * Returns an empty array honestly if 0 timetable entries exist.
  */
-export async function getFacultySelfTimetable(): Promise<Result<FacultyTimetableEntryDTO[]>> {
+export async function getFacultySelfTimetable(
+  academicYearCode?: string
+): Promise<Result<FacultyTimetableEntryDTO[]>> {
   const authRes = await requireFacultySession();
   if (!authRes.success || !authRes.data) {
     return { success: false, error: authRes.error, code: authRes.code };
@@ -402,7 +419,19 @@ export async function getFacultySelfTimetable(): Promise<Result<FacultyTimetable
   const { staffId } = authRes.data;
 
   try {
-    const filter: TimetableFilter = { staffId };
+    let ayFilterId: string | undefined;
+    if (academicYearCode && academicYearCode.trim()) {
+      const resolved = await resolveViewingAcademicYear(academicYearCode);
+      if (!resolved) {
+        return { success: false, error: "Invalid academic year selected.", code: "INVALID_ACADEMIC_YEAR" };
+      }
+      ayFilterId = resolved.id;
+    }
+
+    const filter: TimetableFilter = {
+      staffId,
+      ...(ayFilterId ? { academicYearId: ayFilterId } : {}),
+    };
     const timetableRes = await TimetableRepository.getTimetable(filter);
 
     if (!timetableRes.success || !Array.isArray(timetableRes.data)) {
@@ -590,7 +619,9 @@ export async function getFacultyClassRoster(
  * Raw session metrics (presentCount, totalCount) are returned; unverified rate percentages
  * and eligibility verdicts are not rendered.
  */
-export async function getFacultyAttendanceSessions(): Promise<Result<FacultyAttendanceSessionDTO[]>> {
+export async function getFacultyAttendanceSessions(
+  academicYearCode?: string
+): Promise<Result<FacultyAttendanceSessionDTO[]>> {
   const authRes = await requireFacultySession();
   if (!authRes.success || !authRes.data) {
     return { success: false, error: authRes.error, code: authRes.code };
@@ -599,8 +630,18 @@ export async function getFacultyAttendanceSessions(): Promise<Result<FacultyAtte
   const { staffId } = authRes.data;
 
   try {
+    let ayFilterId: string | undefined;
+    if (academicYearCode && academicYearCode.trim()) {
+      const resolved = await resolveViewingAcademicYear(academicYearCode);
+      if (!resolved) {
+        return { success: false, error: "Invalid academic year selected.", code: "INVALID_ACADEMIC_YEAR" };
+      }
+      ayFilterId = resolved.id;
+    }
+
     const sessionsRes = await AttendanceRepository.getAttendanceSessions({
       facultyId: staffId,
+      ...(ayFilterId ? { academicYearId: ayFilterId } : {}),
     });
 
     if (!sessionsRes.success || !Array.isArray(sessionsRes.data)) {

@@ -20,6 +20,7 @@ import {
 export interface GetWorkloadReportActionParams {
   semesterId: string;
   requestedDepartmentId?: string;
+  academicYearId?: string;
 }
 
 /**
@@ -50,7 +51,7 @@ export async function getFacultyWorkloadReportAction(
   _userOverride?: AuthenticatedUser | null
 ): Promise<Result<DepartmentWorkloadDTO>> {
   try {
-    const { semesterId, requestedDepartmentId } = params || {};
+    const { semesterId, requestedDepartmentId, academicYearId } = params || {};
 
     if (!semesterId || typeof semesterId !== "string") {
       return {
@@ -131,6 +132,7 @@ export async function getFacultyWorkloadReportAction(
     // Locked to false so untrusted callers cannot falsely trigger under-allocation penalties.
     const options: WorkloadCalculationOptions = {
       authoritativeCompleteness: false,
+      ...(academicYearId && academicYearId.trim() ? { academicYearId: academicYearId.trim() } : {}),
     };
 
     return await WorkloadService.calculateDepartmentWorkload(

@@ -10,7 +10,14 @@ import { AttendanceRepository } from "@/lib/dal/attendanceRepository";
 import { FeeRepository } from "@/lib/dal/feeRepository";
 import { isValidDocumentCategory, DocumentCategory } from "@/lib/storage/validation";
 import { getStorageStatus } from "@/lib/storage";
+import { resolveViewingAcademicYear } from "@/lib/auth/academicYearContext";
 import { Result } from "@/lib/dal/types";
+import {
+  AcademicProgressionService,
+  StudentSelfProgressionDTO,
+} from "@/lib/services/academicProgressionService";
+
+export type { StudentSelfProgressionDTO };
 
 export interface StudentSelfProfileData {
   student: {
@@ -571,7 +578,9 @@ export async function replaceStudentSelfDocumentAction(
  * Strictly derives placement (semester, division) from the student's active enrolment.
  * Rejects client-supplied IDs and prevents arbitrary placement fallbacks.
  */
-export async function getStudentSelfTimetable(): Promise<Result<StudentSelfTimetableData>> {
+export async function getStudentSelfTimetable(
+  academicYearCode?: string
+): Promise<Result<StudentSelfTimetableData>> {
   const sessionResult = await requireStudentSession();
   if (!sessionResult.success || !sessionResult.data) {
     return {
@@ -583,11 +592,24 @@ export async function getStudentSelfTimetable(): Promise<Result<StudentSelfTimet
 
   const { studentId } = sessionResult.data;
 
-  // Resolve student's active enrolment strictly
+  let ayFilterId: string | undefined;
+  if (academicYearCode && academicYearCode.trim()) {
+    const resolved = await resolveViewingAcademicYear(academicYearCode);
+    if (!resolved) {
+      return {
+        success: false,
+        error: "Invalid academic year selected.",
+        code: "INVALID_ACADEMIC_YEAR",
+      };
+    }
+    ayFilterId = resolved.id;
+  }
+
+  // Resolve student's enrolment strictly within self-scope (and requested year if supplied)
   const activeEnrolment = await prisma.enrolment.findFirst({
     where: {
       studentId,
-      status: "ENROLLED",
+      ...(ayFilterId ? { academicYearId: ayFilterId } : { status: "ENROLLED" }),
     },
     include: {
       semester: {
@@ -602,15 +624,18 @@ export async function getStudentSelfTimetable(): Promise<Result<StudentSelfTimet
   if (!activeEnrolment) {
     return {
       success: false,
-      error: "No active semester enrolment found for your account. Please contact the Academic Office.",
+      error: ayFilterId
+        ? "No enrolment record found for the selected academic year."
+        : "No active semester enrolment found for your account. Please contact the Academic Office.",
       code: "NO_ACTIVE_ENROLMENT",
     };
   }
 
-  // Retrieve timetable strictly scoped to this active placement
+  // Retrieve timetable strictly scoped to this placement (and viewing year if supplied)
   const timetableRes = await TimetableRepository.getTimetable({
     semesterId: activeEnrolment.semesterId,
     divisionId: activeEnrolment.divisionId,
+    ...(ayFilterId ? { academicYearId: ayFilterId } : {}),
   });
 
   if (!timetableRes.success || !timetableRes.data) {
@@ -685,7 +710,9 @@ export const getStudentTimetableAction = getStudentSelfTimetable;
  * Exclusively provides raw counts (Held, Present, Late, Absent, Excused) and session records.
  * Zero percentage or eligibility badges calculated for student presentation.
  */
-export async function getStudentSelfAttendance(): Promise<Result<StudentSelfAttendanceData>> {
+export async function getStudentSelfAttendance(
+  academicYearCode?: string
+): Promise<Result<StudentSelfAttendanceData>> {
   const sessionResult = await requireStudentSession();
   if (!sessionResult.success || !sessionResult.data) {
     return {
@@ -697,17 +724,31 @@ export async function getStudentSelfAttendance(): Promise<Result<StudentSelfAtte
 
   const { studentId } = sessionResult.data;
 
-  // Resolve student's active enrolment
+  let ayFilterId: string | undefined;
+  if (academicYearCode && academicYearCode.trim()) {
+    const resolved = await resolveViewingAcademicYear(academicYearCode);
+    if (!resolved) {
+      return {
+        success: false,
+        error: "Invalid academic year selected.",
+        code: "INVALID_ACADEMIC_YEAR",
+      };
+    }
+    ayFilterId = resolved.id;
+  }
+
+  // Resolve student's enrolment strictly within self-scope (and requested year if supplied)
   const activeEnrolment = await prisma.enrolment.findFirst({
     where: {
       studentId,
-      status: "ENROLLED",
+      ...(ayFilterId ? { academicYearId: ayFilterId } : { status: "ENROLLED" }),
     },
     select: {
       id: true,
       semesterId: true,
       divisionId: true,
     },
+    orderBy: { enrolledAt: "desc" },
   });
 
   if (!activeEnrolment) {
@@ -729,11 +770,12 @@ export async function getStudentSelfAttendance(): Promise<Result<StudentSelfAtte
     };
   }
 
-  // Retrieve raw attendance summary via AttendanceRepository strictly scoped to active placement
+  // Retrieve raw attendance summary via AttendanceRepository strictly scoped to placement & viewing year
   const summaryRes = await AttendanceRepository.getAttendanceSummary({
     studentId,
     semesterId: activeEnrolment.semesterId,
     divisionId: activeEnrolment.divisionId,
+    ...(ayFilterId ? { academicYearId: ayFilterId } : {}),
   });
   if (!summaryRes.success || !summaryRes.data) {
     return {
@@ -762,13 +804,14 @@ export async function getStudentSelfAttendance(): Promise<Result<StudentSelfAtte
     }>;
   };
 
-  // Retrieve chronological session attendance records for this student in their active semester
+  // Retrieve chronological session attendance records for this student in their active semester & viewing year
   const rawRecords = await prisma.attendanceRecord.findMany({
     where: {
       studentId,
       session: {
         status: { not: "CANCELLED" },
         semesterId: activeEnrolment.semesterId,
+        ...(ayFilterId ? { academicYearId: ayFilterId } : {}),
       },
     },
     include: {
@@ -835,7 +878,9 @@ export async function getStudentSelfAttendance(): Promise<Result<StudentSelfAtte
  * Draft, under-review, or unpublished results are never exposed to the student.
  * Identity is derived exclusively from server session; no client parameter accepted.
  */
-export async function getStudentSelfExamResults(): Promise<Result<StudentSelfExamResultsData>> {
+export async function getStudentSelfExamResults(
+  academicYearCode?: string
+): Promise<Result<StudentSelfExamResultsData>> {
   const sessionResult = await requireStudentSession();
   if (!sessionResult.success || !sessionResult.data) {
     return {
@@ -847,11 +892,25 @@ export async function getStudentSelfExamResults(): Promise<Result<StudentSelfExa
 
   const { studentId } = sessionResult.data;
 
-  // Retrieve examination summaries strictly with approvalStatus = 'PUBLISHED'
+  let ayFilterId: string | undefined;
+  if (academicYearCode && academicYearCode.trim()) {
+    const resolved = await resolveViewingAcademicYear(academicYearCode);
+    if (!resolved) {
+      return {
+        success: false,
+        error: "Invalid academic year selected.",
+        code: "INVALID_ACADEMIC_YEAR",
+      };
+    }
+    ayFilterId = resolved.id;
+  }
+
+  // Retrieve examination summaries strictly with approvalStatus = 'PUBLISHED' (and viewing year if supplied)
   const rawSummaries = await prisma.examResultSummary.findMany({
     where: {
       studentId,
       approvalStatus: "PUBLISHED",
+      ...(ayFilterId ? { examSession: { academicYearId: ayFilterId } } : {}),
     },
     include: {
       examSession: true,
@@ -927,7 +986,9 @@ export async function getStudentSelfExamResults(): Promise<Result<StudentSelfExa
  * - Outstanding balance = Math.max(0, totalDemand - totalPaid)
  * - 4 approved derived fee clearance states: NOT_INVOICED, CLEARED, PARTIALLY_CLEARED, PENDING_DUES.
  */
-export async function getStudentSelfFeeLedger(): Promise<Result<StudentSelfFeeLedgerData>> {
+export async function getStudentSelfFeeLedger(
+  academicYearCode?: string
+): Promise<Result<StudentSelfFeeLedgerData>> {
   const sessionResult = await requireStudentSession();
   if (!sessionResult.success || !sessionResult.data) {
     return {
@@ -939,8 +1000,24 @@ export async function getStudentSelfFeeLedger(): Promise<Result<StudentSelfFeeLe
 
   const { studentId } = sessionResult.data;
 
-  // Retrieve fee ledger strictly scoped to session-derived studentId via FeeRepository
-  const ledgerRes = await FeeRepository.getStudentFeeLedger(studentId);
+  let ayFilterId: string | undefined;
+  if (academicYearCode && academicYearCode.trim()) {
+    const resolved = await resolveViewingAcademicYear(academicYearCode);
+    if (!resolved) {
+      return {
+        success: false,
+        error: "Invalid academic year selected.",
+        code: "INVALID_ACADEMIC_YEAR",
+      };
+    }
+    ayFilterId = resolved.id;
+  }
+
+  // Retrieve fee ledger strictly scoped to session-derived studentId (and viewing year if supplied) via FeeRepository
+  const ledgerRes = await FeeRepository.getStudentFeeLedger(
+    studentId,
+    ayFilterId ? { academicYearId: ayFilterId } : undefined
+  );
   if (!ledgerRes.success || !ledgerRes.data) {
     return {
       success: false,
@@ -1095,5 +1172,17 @@ export async function getStudentSelfReceipt(receiptId: string): Promise<Result<{
       },
     },
   };
+}
+
+/**
+ * Server Action: Retrieve the authenticated student's academic progression lifecycle status.
+ * Rejects client parameters; strictly derives identity from session student record.
+ */
+export async function getStudentSelfProgressionAction(): Promise<Result<StudentSelfProgressionDTO>> {
+  const sessionRes = await requireStudentSession();
+  if (!sessionRes.success || !sessionRes.data) {
+    return sessionRes as Result<never>;
+  }
+  return AcademicProgressionService.getStudentSelfProgression(sessionRes.data.studentId);
 }
 

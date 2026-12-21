@@ -7,8 +7,18 @@ import { ExecutiveOverview } from "@/components/dashboard/ExecutiveOverview";
 import { ModuleSwitchboard } from "@/components/dashboard/ModuleSwitchboard";
 
 import { StudentRepository } from "@/lib/dal/studentRepository";
+import {
+  getOfficialCurrentAcademicYear,
+  resolveViewingAcademicYear,
+} from "@/lib/auth/academicYearContext";
 
-async function AuthenticatedDashboard() {
+async function AuthenticatedDashboard({
+  searchParams,
+}: {
+  searchParams?: Promise<{ ay?: string }>;
+}) {
+  const params = searchParams ? await searchParams : {};
+  const ayParam = params?.ay;
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
@@ -24,6 +34,13 @@ async function AuthenticatedDashboard() {
     redirect("/portal/faculty");
   }
 
+  const [officialYear, resolvedYear] = await Promise.all([
+    getOfficialCurrentAcademicYear(),
+    resolveViewingAcademicYear(ayParam),
+  ]);
+  const viewingYear = resolvedYear ?? officialYear;
+  const ayId = viewingYear?.id;
+
   const [
     studentCount,
     staffCount,
@@ -31,6 +48,15 @@ async function AuthenticatedDashboard() {
     divisionCount,
     anomaliesRes,
     breakdownRes,
+    invoiceAgg,
+    receiptAgg,
+    pendingInvoicesCount,
+    submissionCounts,
+    publishedResultsCount,
+    pendingDeletionsCount,
+    attendanceSessionsCount,
+    publishedNoticesCount,
+    policySummary,
   ] = await Promise.all([
     prisma.student.count(),
     prisma.staff.count(),
@@ -38,27 +64,96 @@ async function AuthenticatedDashboard() {
     prisma.division.count(),
     StudentRepository.diagnoseEnrolmentIntegrity(),
     StudentRepository.getEnrolmentBreakdownSummary(),
+    prisma.studentFeeInvoice.aggregate({
+      where: {
+        status: { not: "CANCELLED" },
+        ...(ayId ? { feeStructure: { academicYearId: ayId } } : {}),
+      },
+      _sum: { totalDemand: true },
+      _count: { id: true },
+    }),
+    prisma.feeReceipt.aggregate({
+      where: ayId ? { invoice: { feeStructure: { academicYearId: ayId } } } : undefined,
+      _sum: { amountPaid: true },
+      _count: { id: true },
+    }),
+    prisma.studentFeeInvoice.count({
+      where: {
+        status: { in: ["PENDING", "PARTIALLY_PAID", "OVERDUE"] },
+        ...(ayId ? { feeStructure: { academicYearId: ayId } } : {}),
+      },
+    }),
+    prisma.assessmentDivisionSubmission.groupBy({
+      by: ["status"],
+      where: ayId ? { component: { examSession: { academicYearId: ayId } } } : undefined,
+      _count: { id: true },
+    }),
+    prisma.examResultSummary.count({
+      where: {
+        approvalStatus: "PUBLISHED",
+        ...(ayId ? { examSession: { academicYearId: ayId } } : {}),
+      },
+    }),
+    prisma.institutionalDeletionRequest.count({ where: { status: "PENDING" } }),
+    prisma.attendanceSession.count({
+      where: ayId ? { academicYearId: ayId } : undefined,
+    }),
+    prisma.institutionalNotice.count({ where: { status: "PUBLISHED" } }),
+    (async () => {
+      try {
+        const [ratified, provisional, proposed] = await Promise.all([
+          prisma.academicPolicy.count({ where: { status: "APPROVED", isPrototype: false } }),
+          prisma.academicPolicy.count({ where: { status: "PROVISIONAL" } }),
+          prisma.academicPolicy.count({ where: { status: "PROPOSED" } }),
+        ]);
+        return { ratified, provisional, proposed };
+      } catch {
+        return { ratified: 0, provisional: 0, proposed: 0 };
+      }
+    })(),
   ]);
+
+  const submissionByStatus: Record<string, number> = {};
+  for (const row of submissionCounts) {
+    submissionByStatus[row.status] = row._count.id;
+  }
+
+  const operationalPulse = {
+    totalInvoiced: invoiceAgg._sum?.totalDemand ?? 0,
+    totalCollected: receiptAgg._sum.amountPaid ?? 0,
+    pendingInvoicesCount,
+    examSubmissions: {
+      draft: submissionByStatus["DRAFT"] ?? 0,
+      submitted: submissionByStatus["SUBMITTED"] ?? 0,
+      moderated: submissionByStatus["MODERATED"] ?? 0,
+      approved: submissionByStatus["APPROVED"] ?? 0,
+    },
+    publishedResultsCount,
+    pendingDeletionsCount,
+    attendanceSessionsCount,
+    publishedNoticesCount,
+    policySummary,
+  };
 
   const diagnosticReport =
     anomaliesRes.success && anomaliesRes.data
       ? {
-          status:
-            anomaliesRes.data.anomalies.length > 0
-              ? ("ANOMALIES_DETECTED" as const)
-              : ("VERIFIED_CLEAN" as const),
-          totalEnrolmentsChecked: anomaliesRes.data.totalEnrolmentsChecked,
-          activeCount: anomaliesRes.data.activeCount,
-          completedCount: anomaliesRes.data.completedCount,
-          withdrawnCount: anomaliesRes.data.withdrawnCount,
-          suspendedCount: anomaliesRes.data.suspendedCount,
-          anomalies: anomaliesRes.data.anomalies,
-        }
+        status:
+          anomaliesRes.data.anomalies.length > 0
+            ? ("ANOMALIES_DETECTED" as const)
+            : ("VERIFIED_CLEAN" as const),
+        totalEnrolmentsChecked: anomaliesRes.data.totalEnrolmentsChecked,
+        activeCount: anomaliesRes.data.activeCount,
+        completedCount: anomaliesRes.data.completedCount,
+        withdrawnCount: anomaliesRes.data.withdrawnCount,
+        suspendedCount: anomaliesRes.data.suspendedCount,
+        anomalies: anomaliesRes.data.anomalies,
+      }
       : {
-          status: "DIAGNOSTIC_FAILED" as const,
-          error: anomaliesRes.error || "Enrolment integrity diagnostic check could not be completed.",
-          anomalies: [],
-        };
+        status: "DIAGNOSTIC_FAILED" as const,
+        error: anomaliesRes.error || "Enrolment integrity diagnostic check could not be completed.",
+        anomalies: [],
+      };
 
   return (
     <AppShell>
@@ -73,6 +168,7 @@ async function AuthenticatedDashboard() {
           integrityAnomalies={diagnosticReport.anomalies}
           diagnosticReport={diagnosticReport}
           enrolmentBreakdown={breakdownRes.success ? breakdownRes.data : undefined}
+          operationalPulse={operationalPulse}
           currentUser={{
             fullName: user.fullName,
             email: user.email,
@@ -86,7 +182,11 @@ async function AuthenticatedDashboard() {
   );
 }
 
-export default function Home() {
+export default function Home({
+  searchParams,
+}: {
+  searchParams?: Promise<{ ay?: string }>;
+}) {
   return (
     <Suspense
       fallback={
@@ -98,7 +198,7 @@ export default function Home() {
         </div>
       }
     >
-      <AuthenticatedDashboard />
+      <AuthenticatedDashboard searchParams={searchParams} />
     </Suspense>
   );
 }

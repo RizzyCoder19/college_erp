@@ -758,11 +758,11 @@ Following the Next.js 16.4.6 security patch integration, a comprehensive authori
    - Next.js Production Build (`npm run build`): Compiled successfully in 18.3s with Turbopack across all 13 routes.
    - Operational database `prisma/dev.db`: Strictly untouched and invariant at 749,568 bytes, SHA-256 `66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26`.
 
-### Milestone 2A.4 Stage 4: Workstream 4 — Institutional Timetable Scheduling & Faculty Workload Engine (Stages 4A & 4B Completed; Stage 4C Formally Accepted 21 November 2026)
-1. **Current Architectural Baseline Audit:**
+### Milestone 2A.4 Stage 4: Workstream 4 — Institutional Timetable Scheduling & Faculty Workload Engine (Stages 4A–4D Completed & Reconciled 22 November 2026)
+1. **Historical Pre-Workstream Baseline Audit (21 November 2026):**
    - Evaluated ground-truth code in `src/lib/dal/timetableRepository.ts`, `src/lib/actions/timetable.ts`, and `src/components/modules/attendance/AttendanceView.tsx` (`initialTab="timetable"`).
    - Reconciled lifecycle states: database persists `ACTIVE` and `CANCELLED`. Slots unreferenced by conducted attendance sessions are hard-deleted (`DELETED`), while slots linked to attendance sessions are soft-cancelled (`CANCELLED`) to preserve statutory compliance records.
-   - Identified operational reality: 0 timetable entries in `prisma/dev.db` despite an active foundation of 3 departments, 7 programmes, 34 semesters, 57 subjects, 20 divisions, and 14 staff members.
+   - Identified historical operational starting point: 0 timetable entries in `prisma/dev.db` despite an active foundation of 3 departments, 7 programmes, 34 semesters, 57 subjects, 20 divisions, and 14 staff members. (Note: Subsequent owner UX testing on 22 November 2026 created live entries USDS301 etc. and linked attendance sessions).
 2. **Master Architecture & Phased Implementation Status:**
    - Formalized master blueprint proposal: `docs/WORKSTREAM_4_MASTER_IMPLEMENTATION_BLUEPRINT.md` (Version 2.1).
    - **Stage 4A (COMPLETED):** Implemented `src/lib/services/workloadService.ts` and `src/lib/actions/workloadActions.ts`. Provides 7 explicit classification outcomes (CAT-01 to CAT-07), division-null handling (Cases A, B, C), fail-closed departmental scoping, and server-locked authoritative completeness protection. Verified with 50/50 passing tests in `tests/workload_service.test.ts`.
@@ -771,6 +771,191 @@ Following the Next.js 16.4.6 security patch integration, a comprehensive authori
    - **Stage 4D (COMPLETED & VERIFIED):** Faculty timetable-to-attendance launch integration. Pre-implementation state was deferred pending approval (`docs/STAGE_4D_PRE_IMPLEMENTATION_REVIEW.md`); implemented and verified under owner authorization. Implemented direct 1-click attendance launch from the weekly time-grid in `FacultyWeeklyTimetableMatrix.tsx` and wired into `FacultyPortalView.tsx`. Ineligible (non-current day or cancelled) slots render disabled states with tooltips; eligible current-day active slots open the attendance modal pre-filled with timetable slot ID, date, time bounds, and session type. Preserved existing card list attendance initiation, staff row-level ownership, and compound uniqueness constraint `@@unique([timetableEntryId, sessionDate])`. File inventory: application source changes (`FacultyPortalView.tsx`, `FacultyWeeklyTimetableMatrix.tsx`), documentation updates (`CAMPUSOS_PRODUCT_AUDIT.md`, `campusos_real_erp_blueprint_and_roadmap.md`), new deliverables (`tests/timetable_attendance_bridge.test.ts`, `docs/STAGE_4D_IMPLEMENTATION_CLOSEOUT.md`). Verified with 26/26 passing tests in `tests/timetable_attendance_bridge.test.ts` (175/175 unified tests passing). Full closeout: `docs/STAGE_4D_IMPLEMENTATION_CLOSEOUT.md`.
    - **Facility Architecture Reconciliation:**
      - *Verified implementation:* `TimetableEntry.room` is retained as a free-text location string. Room input suggestions are dynamically grounded in loaded entries via `extractGroundedRoomSuggestions`; zero fabricated facility codes or room registries are introduced.
-   - **Database Evolution Trail & Canonical Commit Ledger:** Operational database `prisma/dev.db` (current runtime SHA-256 `f1a93d6d...`, 851,968 bytes) evolved legitimately through owner interactive UX testing creating live timetable entries and attendance records. Complete audit trail (`4476f925...`, `1330b5c3...`, `5e7e8308...`, `f1a93d6d...`) and immutable historical backup `prisma/dev.db.pre_notices_migration.bak` (`66ee4979...`, 749,568 bytes) are formally maintained in `docs/PROJECT_COMMIT_LEDGER.md`. Zero automated test writes are performed against domain data.
+   - **Database Evolution Trail & Canonical Commit Ledger:** Operational development database `prisma/dev.db` (current runtime SHA-256 `f1a93d6d...`, 851,968 bytes) evolved legitimately through owner interactive UX testing creating live timetable entries and attendance records. Complete audit trail (`4476f925...`, `1330b5c3...`, `5e7e8308...`, `f1a93d6d...`) and immutable historical backup `prisma/dev.db.pre_notices_migration.bak` (`66ee4979...`, 749,568 bytes) are formally maintained in `docs/PROJECT_COMMIT_LEDGER.md`. Zero automated test writes are performed against domain data.
+   - **Test Scope Classification & Limitations:** The 175 passing tests across Workstream 4 suites are isolated unit, service, fixture, mock-callback, in-memory SQLite, and static AST/algorithmic checks. They do not establish automated browser DOM or end-to-end (E2E) coverage. Stage 4C had documented operational limitations. Replacing operational development database hash assertions with before/after invariance assertions was an explicit assertion modification to support legitimate administrative testing without false failures.
+   - **Institutional Boundaries:** Hostel, Library, and Transport remain permanently excluded modules. Proposed hospitality internship tracking remains a curriculum proposal requiring institutional approval before implementation.
+
+### Milestone 2A.4 Stage 5: Governance & Two-Person Deletion Authorization (Completed 22 November 2026)
+1. **Administrative Authority Hierarchy & Deletion Policy:**
+   - **Level 1 — System Admin (Principal):** Highest authority. Holds sole institutional authority to directly delete records and formally approve or reject deletion requests submitted by Academic Administrators.
+   - **Level 2 — Academic Admin (Head of Department, Khushali Sharma):** Holds unrestricted operational access across all academic departments, but cannot independently execute permanent record deletions. Can submit deletion requests with mandatory justification reasons. Self-approval is strictly prevented.
+2. **Implementation Architecture:**
+   - **Schema & Persistence:** Added Prisma model `InstitutionalDeletionRequest` with independent life-cycle fields (`id`, `entityType`, `targetRecordId`, `targetRecordSummary`, `reason`, `requesterId`, `createdAt`, `status`, `reviewerId`, `reviewedAt`, `decisionNote`, `executionSuccess`, `executionOutcome`). Target IDs maintain record independence without cascading deletes, preserving audit history indefinitely. Durable migration: `prisma/migrations/20261122153000_add_institutional_deletion_requests/migration.sql`.
+   - **DAL & Domain Service:** `src/lib/dal/deletionRequestRepository.ts` and `src/lib/services/deletionRequestService.ts` implementing target inspection, pre-flight retention validation (`STUDENT_HAS_HISTORICAL_RECORDS`, `STAFF_HAS_HISTORICAL_RECORDS`, `DIVISION_IN_USE`), duplicate pending request prevention, scoped listing, fail-closed execution, and rejection with mandatory decision notes.
+   - **Server Actions:** `src/lib/actions/deletionRequests.ts` exposing `submitDeletionRequestAction`, `listDeletionRequestsAction`, `approveDeletionRequestAction`, `rejectDeletionRequestAction`, and `inspectTargetEntityAction`.
+   - **Administrative UI:** `DeletionRequestModal.tsx` for Department Administrators, `DeletionRequestsManagementPanel.tsx` mounted on `SettingsView.tsx` under `"DELETION_REQUESTS"`, and contextual action buttons in `StudentsView.tsx`, `FacultyView.tsx`, and `AcademicsView.tsx`.
+3. **Verification & Invariance Baseline:**
+   - Dedicated workflow test suite (`scripts/test_deletion_request_workflow.ts`): **24 / 24 assertions passed (100%)**.
+   - Global Search security suite (`scripts/test_global_search_security.ts`): **40 / 40 assertions passed (100%, 0 unimplemented)**.
+   - Unified 13-suite regression runner (`scripts/run_isolated_regression_suite.mjs all`): **930 / 930 assertions passed cleanly (100%)**.
+   - Static analysis: `npx tsc --noEmit` (**0 errors**); `npm run lint` (**0 errors**, 53 pre-existing warnings).
+   - Database baselines: `prisma/dev.db` operational baseline migrated to **876,544 bytes**, SHA-256 `5ef1cfcf486f20530c3a35158bf347c79a84f167d0cd4ea6b192f84871fd3bbf`; immutable reference backup `prisma/dev.db.pre_notices_migration.bak` (**749,568 bytes**, SHA-256 `66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26`) verified 100% byte-for-byte invariant.
+4. **Runtime Defect Remediation & Live Operational Deployment:**
+   - Resolved 3 post-implementation defects: deployed schema migration `20261122153000_add_institutional_deletion_requests` to runtime `dev.db`, corrected student target inspection to query `enrolments -> programme -> department`, and deployed centralized error sanitization preventing raw Prisma/Turbopack exception exposure.
+   - Verified end-to-end via owner browser testing: HOD proposal submitted, Principal review approved, target record permanently deleted, and audit record preserved in governance console. Live operational runtime actively running with all 13 students and 14 faculty members.
+
+### Phase 5 / Milestone 2B: Academic Calendar & Institutional Event Scheduling (Completed & Verified 23 November 2026)
+1. **Module Delivery & Scope:**
+   - Mounted interactive, full-stack Academic Calendar module at `/modules/calendar` replacing legacy prototype mock views.
+   - Powered by Prisma model `AcademicEvent` with persistent relations to `AcademicYear`, `AcademicTerm`, `Department`, and `UserAccount` (`createdBy`, `cancelledBy`).
+   - Supports 7 standard institutional event categories: `ACADEMIC_TERM`, `HOLIDAY`, `EXAMINATION`, `CULINARY_WORKSHOP`, `GUEST_LECTURE`, `INSTITUTIONAL_EVENT`, `SPORTS_CULTURAL`.
+2. **Half-Open Interval Semantics & Date Normalization:**
+   - Full adoption of half-open interval semantics $[T_{\text{start}}, T_{\text{end}})$ in `Asia/Kolkata` (+05:30) timezone.
+   - All-day single-day events: exactly 24 hours ($T_{\text{start}}$ = 00:00:00, $T_{\text{end}}$ = 00:00:00 next day).
+   - All-day multi-day events (e.g. 3 days): exactly 72 hours.
+   - UI formatting utility renders the final active occupied day as $(T_{\text{end}} - 1\text{ms})$, preserving intuitive human display without edge truncation.
+3. **Audience & Department Invariants:**
+   - Fail-closed validation rules:
+     - `CAMPUS_WIDE` strictly requires `departmentId === null`.
+     - `DEPARTMENT_SCOPED` strictly requires a valid, existing `departmentId`.
+     - Student and Faculty views strictly filter department-scoped events to authorized enrolments and teaching assignments.
+4. **Institutional Deletion Request Workflow Integration:**
+   - Extended `DeletionEntityType` to include `"ACADEMIC_EVENT"`.
+   - Principal (`SYSTEM_ADMIN`) retains direct permanent deletion authority.
+   - HOD (`ACADEMIC_ADMIN`) cannot delete events directly; must submit formal `InstitutionalDeletionRequest`.
+   - Enforced 5-point safety revalidation, anti-self-approval rule, and historical retention check preventing deletion of past occurred or archived events.
+5. **Verification & Invariance Baseline:**
+   - Dedicated test suite (`scripts/test_academic_calendar.ts`): **58 / 58 assertions passed (100%)**.
+   - Database safety guard audit (`scripts/test_db_safety_guard.mjs`): **26 / 26 assertions passed (100%)**.
+   - Static analysis: `npx tsc --noEmit` (**0 errors**); `npm run lint` (**0 errors**, 55 pre-existing warnings).
+   - Operational database `prisma/dev.db`: strictly untouched and invariant at **876,544 bytes**, SHA-256 `d9ed2cb8281d86aa7391ab0624d8db280e72e48be148ee94fa4c800c3819ec83`.
+   - Historical backup `prisma/dev.db.pre_notices_migration.bak`: strictly untouched and invariant at **749,568 bytes**, SHA-256 `66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26`.
+
+---
+
+## Milestone 2C: Examination Administration, Faculty Assessment Grading & Academic Results Lifecycle
+
+### Phase 1: Backend Foundation & Relational Hardening (Completed 24 November 2026)
+1. **Schema & Migration Hardening (`prisma/schema.prisma`):**
+   - Implemented additive models: `AssessmentDivisionSubmission`, `AssessmentDivisionLifecycleAudit`, `AssessmentSubmissionIdempotency`, `ExamResultAmendmentAudit`. Added `calculationVersion Int @default(1)` to `ExamResultSummary`.
+   - Reverse relations registered on `Division`, `UserAccount`, and `AssessmentComponent`.
+   - Applied durable migration `prisma/migrations/20261125000000_add_assessment_division_submissions/migration.sql` to isolated targets.
+   - Database-level SQLite trigger enforcement: `trig_prevent_update_division_lifecycle_audit`, `trig_prevent_delete_division_lifecycle_audit`, `trig_prevent_update_assessment_revision_audit`, `trig_prevent_delete_assessment_revision_audit`.
+2. **Data Access & Services (`assessmentDivisionRepository.ts`, `assessmentDivisionService.ts`, `examinations.ts`):**
+   - CAS write serialization upfront before cohort re-read.
+   - Complete cohort verification rejecting missing and foreign unenrolled students.
+   - Replay-safe operation-level idempotency (`AssessmentSubmissionIdempotency`).
+   - Non-destructive mark moderation preserving original `marksObtained` and recording `moderatedMarks` + `AssessmentRevisionAudit`.
+   - Institution-wide HOD moderation and approval authority.
+3. **Verification Baseline:**
+   - Automated test suite `scripts/test_milestone_2c_phase1.ts`: **51 / 51 assertions passed (100%)**.
+
+### Phase 2: Faculty Assessment Grading Interface & Workflow (Completed 24 November 2026)
+1. **Interactive Faculty Workspace (`src/components/modules/portal/FacultyGradingWorkspace.tsx`):**
+   - Assignment card overview: live status pill, component metadata (type, maxMarks, minPassingMarks), enrolled student counts, graded progress counters.
+   - Authoritative active enrolment grading roster: joined live from `Enrolment` (filtering `status: "ENROLLED"` and `student: { status: "ACTIVE" }`).
+   - Score entry with real-time numeric bounds validation ($0 \le \text{mark} \le \text{maxMarks}$).
+   - Assessment status taxonomy: `ENTERED`, `ABSENT`, `EXEMPT`, `WITHHELD`, `MEDICAL_LEAVE`.
+   - Dirty-state draft saving with version tracking and CAS concurrency conflict protection.
+   - Comprehensive batch submission modal requiring complete cohort entry (incomplete batches surfaced in a blocking review dialog).
+   - Read-only locking upon `SUBMITTED` or `APPROVED` status with purple lock banner, disabling form inputs.
+   - Reopening rationale banner displayed when returned to `DRAFT` by HOD.
+2. **Faculty Portal Integration (`src/components/modules/portal/FacultyPortalView.tsx`):**
+   - Added `"grading"` to `TabType` and navigation pill bar ("Assessment & Grading", `icon: "document-text"`).
+   - Rendered `<FacultyGradingWorkspace />` under `activeTab === "grading"`.
+   - Added quick-access launch card on the Overview dashboard.
+3. **Verification Baseline:**
+   - Dedicated automated test suite `scripts/test_milestone_2c_phase2.ts`: **80 / 80 assertions passed (100%)**.
+
+### Phase 3: HOD Assessment Moderation & Division Approval Workspace (Completed 24 November 2026)
+1. **Administrative Examination Workspace (`src/components/modules/examinations/ExaminationsView.tsx`):**
+   - Upgraded `ExaminationsView.tsx` into a modular examination administrative console with 5 operational workspaces:
+     - **Overview & Metrics:** Aggregate KPI metrics (Total Batches, Draft, Pending Review, Moderated, Approved, Incomplete), active exam session cards, and pending HOD review queue.
+     - **Division Submissions:** Dense data table of division assessment submissions filterable by Exam Session, Programme, Semester, Subject, Batch Status, and live text search. Includes cohort progress indicators ($N_{\text{completed}} / N_{\text{enrolled}}$) and direct moderation workspace launch buttons.
+     - **HOD Moderation Workspace:** Student-level moderation sheet displaying authoritative cohort roster, side-by-side comparison of original faculty marks (`marksObtained`, permanently locked) with moderated marks (`moderatedMarks`), calculated net delta badges ($\pm\Delta$), and per-student `AssessmentRevisionAudit` inspection drawers.
+     - **Sessions & Schedules:** Master examination session configuration and assessment component definition (retained).
+     - **Grade Cards & Publication Gate:** 10-point CBCS SGPA computation, result ratification, and publication authorization (retained).
+2. **Lifecycle State Machine & Backend Governance:**
+   - Enforced strict lifecycle flow: $\text{DRAFT} \to \text{SUBMITTED} \to \text{MODERATED} \to \text{APPROVED}$.
+   - Moderation requires mandatory written justification ($\ge 5$ characters) and records individual `AssessmentRevisionAudit` entries without overwriting faculty marks.
+   - Batch approval strictly requires prior $\text{MODERATED}$ state and records an immutable `AssessmentDivisionLifecycleAudit` event.
+   - Reopening resets batch to $\text{DRAFT}$, unlocks faculty editing, requires mandatory rationale, and logs a lifecycle audit event.
+   - Maintained separation of division batch approval from institutional result publication, which remains gated by `PUBLISH_RESULTS`.
+3. **Verification Baseline:**
+   - Dedicated automated test suite `scripts/test_milestone_2c_phase3.ts`: **55 / 55 assertions passed (100%)**.
+
+### Phase 4: Result Calculation & Compilation Engine (Completed 24 November 2026)
+1. **Deterministic Calculation Service (`src/lib/services/resultCompilationService.ts`):**
+   - Consolidated single-source calculation engine eliminating parallel calculation pipelines. `ExamRepository.calculateSessionResults` delegates directly to `ResultCompilationService.compileSessionResults`.
+   - Division gating: Official compilation strictly blocked (`DIVISION_BATCHES_UNAPPROVED`) if any contributing division batch is not `APPROVED` by HOD.
+   - Authoritative pre-flight readiness analysis (`validateSessionCompilationReadiness`) discovering uninitialized, draft, submitted, and moderated batches across cohort divisions.
+   - 10-point CBCS grade point and letter grade scale ($\ge 80\% \to \text{O (10)}, 70-79.99\% \to \text{A+ (9)}, 60-69.99\% \to \text{A (8)}, 55-59.99\% \to \text{B+ (7)}, 50-54.99\% \to \text{B (6)}, 45-49.99\% \to \text{C (5)}, 40-44.99\% \to \text{D (4)}, < 40\% \to \text{F (0)}$) with zero-safe credit-weighted SGPA calculation $\text{SGPA} = \frac{\sum (C_i \cdot \text{GP}_i)}{\sum C_i}$.
+   - ATKT classification: 0 failed subjects $\implies \text{PASSED}$; $1 \le \text{fails} \le \text{atktThreshold} \implies \text{ATKT}$; $> \text{atktThreshold} \implies \text{FAILED}$.
+   - Absent and withheld status semantics: `ABSENT` results in GP 0, Grade `Ab`, and counts towards failed subject threshold; `WITHHELD` marks the subject and summary status as `WITHHELD`.
+   - Institutional policy configuration: Explicit, non-hardcoded configuration of the 6 unresolved policy choices with strict validation (`POLICY_UNCONFIGURED` blocker):
+     1. Separate passing heads (independent passing on theory and internal vs aggregate $40\%$).
+     2. Programme-specific component weights (applied when configured).
+     3. Configurable ATKT subject failure threshold (default 2).
+     4. Publication authority role (restricted to Principal / `SYSTEM_ADMIN`).
+     5. Cumulative CGPA calculation across historical published semesters $\text{CGPA} = \frac{\sum_{\text{all}} (C \cdot \text{GP})}{\sum_{\text{all}} C}$.
+     6. Strict grace marks mandate (`NONE` default; anti-fabrication).
+   - Optimistic concurrency: `calculationVersion` auto-increment on recalculation; atomic rollback on any failure.
+   - Post-publication amendments: Recalculation on published results requires mandatory written justification and logs an immutable `ExamResultAmendmentAudit` record.
+2. **Administrative Compilation Workspace & Publication Gate:**
+   - Upgraded Grade Cards & Publication Gate in `ExaminationsView.tsx` with live division batch readiness card, unapproved batch blocker table, policy configuration modal, cohort summary breakdown KPI cards, and candidate result drill-down modal displaying component marks, effective marks, and provenance.
+3. **Student Portal Confidentiality:**
+   - Student endpoints and portal views strictly filter by `approvalStatus === 'PUBLISHED'`. Drafts, moderation notes, and unpublished summaries remain 100% confidential.
+4. **Milestone 2C Cumulative Verification:**
+   - Phase 4 automated test suite `scripts/test_milestone_2c_phase4.ts`: **84 / 84 assertions passed (100%)**.
+   - Cumulative Milestone 2C verification across all 4 phases: **270 / 270 assertions passed (100%)**.
+   - Security Closure: Client-supplied policy rejected for official compilation (`POLICY_UNCONFIGURED` fail-closed). Policy labeled as unratified prototype template pending Academic Council ratification.
+   - Database Forensic Reconciliation: Historical fingerprint transition (`7a8448...` $\to$ `311109...`) classified as `UNEXPLAINED HISTORICAL FINGERPRINT TRANSITION` with zero row alterations.
+
+---
+
+### Milestone 2D — Academic Progression & Semester Lifecycle Engine (November 2026)
+
+1. **Academic Progression State Machine (`AcademicProgressionService`):**
+   - States: `ELIGIBLE`, `AWAITING_DECISION`, `AWAITING_POLICY`, `APPROVED`, `COMPLETED`, `DETAINED`, `SPECIALLY_AUTHORIZED`.
+   - Result-gated promotion: Candidates with published `PASSED` exam results are evaluated as `ELIGIBLE`.
+   - Result-pending protection: Candidates with uncompiled/unpublished exams are marked `AWAITING_DECISION`.
+   - Policy boundary enforcement: Backlogged candidates (`ATKT` / `FAILED`) are marked `AWAITING_POLICY`. Zero invented ATKT thresholds or grace marks.
+   - Administrative detentions: Disciplinary suspensions (`SUSPENDED`, `INACTIVE`) evaluated as `DETAINED`.
+   - Final semester completion: Candidates completing curriculum marked as Curriculum Complete.
+2. **Transactional Advancement & Historical Record Preservation:**
+   - Atomically updates source enrolment status to `COMPLETED`.
+   - Creates new destination enrolment as `ENROLLED`.
+   - Previous enrolments, divisions, and programmes are never overwritten or deleted.
+   - Strict curriculum sequence: skipping semesters rejected (`INVALID_SEMESTER_SEQUENCE`).
+   - Strict division validation: cross-semester division assignment rejected (`DIVISION_SEMESTER_MISMATCH`).
+   - Destination division capacity enforcement (`DIVISION_CAPACITY_EXCEEDED`).
+   - Idempotency: Repeated executions preserve existing active enrolments without generating duplicate rows.
+3. **Division Transfers:**
+   - Intra-semester division rebalancing supported with capacity validation.
+   - Cross-semester division transfers rejected (`CROSS_SEMESTER_DIVISION_MISMATCH`).
+4. **Authority & Portals:**
+   - Two-tier governance: `SYSTEM_ADMIN` (Principal) and `ACADEMIC_ADMIN` (HOD Khushali Sharma) hold institution-wide progression authority across all departments.
+   - Faculty and students strictly blocked from administrative progression actions.
+   - Student Portal Academics tab upgraded with read-only Academic Progression Standing Card and historical Enrolment Progression Timeline.
+5. **Formal Automated Verification:**
+   - `scripts/test_milestone_2d_progression.ts`: **79 / 79 assertions passed (100%)**.
+   - Milestone 2C regression `scripts/test_milestone_2c_phase4.ts`: **84 / 84 assertions passed (100%)**.
+   - Static analysis: `npx tsc --noEmit` (**0 errors**); ESLint (**0 errors**).
+   - Operational DB invariance: `dev.db` (**909,312 bytes**, SHA-256 `31110949a42b23a0010fe0d60b3a4886ca597bcc2228ff629b0de5d59fa14399`) and backup `dev.db.pre_notices_migration.bak` (**749,568 bytes**, SHA-256 `66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26`) strictly invariant.
+6. **Manual Acceptance Findings & Multi-Dimensional Filtering Resolution:**
+   - Progression Rejection Guidance: Eliminated generic "database conflicts or invalid standing" error. Added distinct academic failure codes (`NO_RESULT_RECORD`, `RESULTS_PENDING`, `POLICY_BLOCKED`, `RESULT_WITHHELD`, `ALREADY_ENROLLED`, `STUDENT_STATUS_RESTRICTED`) and actionable guidance in `CohortProgressionModal.tsx`.
+   - Examinations Multi-Dimensional Filtering: Enhanced `ExamRepository.getStudentResultSummaries` and `ExaminationsView.tsx` with 4 cascading filter controls (Exam Session, Programme, Semester, Course/Subject), reactive auto-reloading, and informative empty state dossiers handling.
+   - Verified via `scripts/test_milestone_2d_manual_findings.ts` (**61 / 61 assertions passed (100%)**), bringing cumulative automated test coverage to **224 / 224 assertions passed**.
+7. **Formal Milestone 2D Closure Addendum (26 November 2026):**
+   - Resolved two fixture-context observations (`SYN_TEST_DIVISION_FULL` evaluated against `Division A`, `SYN_TEST_ALREADY_ENROLLED` scoped to `SYN-AY27` vs `SYN-AY26`) as strictly correct progression behavior.
+   - Hardened all six Milestone 2C/2D test scripts with genuine outer `.finally()` `isCurrent: false` resets (**414 / 414 assertions passed**, exit code `0`, plus controlled failure-path verification).
+   - Executed authorized cleanup on `prisma/isolated_test.db` (`70` historical synthetic `isCurrent` flags cleared; `104` total `AcademicYear` rows: `1` current [`SYN-AY26-1795583289853`], `103` non-current; `isolated_test.db` SHA-256 `6c812847d5487457346768a3ff305f490e9590639046ea3fa139fb74c3e03b80`).
+   - Operational `dev.db` backup `dev.db.pre_notices_migration.bak` remains invariant (`66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26`). Six Academic Council policy dimensions remain unratified and fail-closed.
+
+---
+
+### Milestone 2E.1 — Reports Server-Action Authorization Hardening (November 2026)
+
+1. **Action-Boundary & DAL Scoping (`src/lib/actions/reports.ts`, `src/lib/dal/reportsRepository.ts`):**
+   - Hardened `getAttendanceSummaryReportAction`, `getStudentAttendanceRegisterAction`, and `getExamResultsReportAction` with `sanitizeReportFilters` and `resolveReportAccessScope`.
+   - `SYSTEM_ADMIN` & `ACADEMIC_ADMIN`: Retain institution-wide authorized reporting.
+   - `FACULTY_MEMBER`: Scoped strictly to `TeachingAssignment` divisions, subjects, and semesters; explicit out-of-scope filters (`divisionId`, `semesterId`, `programmeId`, `studentId`) fail closed with `FORBIDDEN`; exam results restricted to `PUBLISHED` records in assigned divisions.
+   - `STUDENT_VIEWER`: Scoped strictly to own `studentId` and `PUBLISHED` exam results; attendance summaries filter underlying `attendanceRecords` to own marks only; out-of-scope filters or foreign `studentId` values fail closed with `FORBIDDEN`.
+2. **Verification:**
+   - `scripts/test_milestone_2e1_reports_auth.ts`: **29 / 29 assertions passed** (exit code `0`) on `prisma/isolated_test.db`.
+   - `npx tsc --noEmit` and ESLint verified clean; `prisma/dev.db` and backup invariant.
+
+
+
 
 

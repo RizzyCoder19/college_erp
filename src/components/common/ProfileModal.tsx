@@ -4,6 +4,7 @@ import React, { useEffect, useState, useCallback, useTransition } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
+import { IdentityPhoto } from "@/components/common/IdentityPhoto";
 import { loginAction, logoutAction, getCurrentUserAction } from "@/lib/actions/auth";
 import { AuthenticatedUser } from "@/lib/auth/session";
 
@@ -116,9 +117,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
             </button>
             
             <div className="flex items-center space-x-4">
-              <div className="w-14 h-14 rounded-full bg-[#1657D9] text-white flex items-center justify-center font-bold text-lg shadow-md border-2 border-white/20">
-                {currentUser ? currentUser.fullName.slice(0, 2).toUpperCase() : "GU"}
-              </div>
+              <IdentityPhoto
+                fullName={currentUser ? currentUser.fullName : "Guest User"}
+                photoUrl={currentUser?.photoUrl ?? null}
+                status={currentUser?.photoStatus ?? "NONE"}
+                size="md"
+              />
               <div>
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-500/20 text-blue-200 border border-blue-400/30 mb-1">
                   <span className={`w-1.5 h-1.5 rounded-full ${currentUser ? "bg-emerald-400" : "bg-blue-400"}`}></span>

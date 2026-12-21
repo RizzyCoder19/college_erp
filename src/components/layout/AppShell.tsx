@@ -4,15 +4,26 @@ import React, { useState } from "react";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
 import { Icon } from "@/components/common/Icon";
+import {
+  AcademicYearProvider,
+  useAcademicYear,
+} from "@/components/layout/AcademicYearContext";
 
 interface AppShellProps {
   children: React.ReactNode;
 }
 
-export const AppShell: React.FC<AppShellProps> = ({ children }) => {
+const AppShellInner: React.FC<AppShellProps> = ({ children }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [academicYear, setAcademicYear] = useState("2026 – 27");
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const {
+    currentYear,
+    selectedYear,
+    isViewingHistorical,
+    setSelectedYearCode,
+  } = useAcademicYear();
+
+  const sessionLabel = selectedYear?.code || currentYear?.code || "—";
 
   return (
     <div className="min-h-screen w-full bg-workspace text-slate-800 flex flex-col relative overflow-x-hidden">
@@ -58,11 +69,31 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       {/* 3. Main Workspace Column (Padded by 16rem / 256px on desktop to clear sidebar) */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64 w-full overflow-x-hidden">
         {/* Institutional Top Bar */}
-        <TopBar
-          onToggleMobileSidebar={() => setMobileMenuOpen(true)}
-          academicYear={academicYear}
-          onYearChange={setAcademicYear}
-        />
+        <TopBar onToggleMobileSidebar={() => setMobileMenuOpen(true)} />
+
+        {/* Historical Viewing-Year Notice Banner */}
+        {isViewingHistorical && selectedYear && currentYear && (
+          <div
+            role="status"
+            className="bg-amber-50 border-b border-amber-200 px-4 py-2 sm:px-6 lg:px-8 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2">
+              <Icon name="calendar" className="h-4 w-4 text-amber-700 shrink-0" />
+              <span>
+                <strong>Viewing Academic Year: {selectedYear.code}</strong>
+                {selectedYear.status !== "ACTIVE" ? ` (${selectedYear.status})` : " (Historical — Read-Only for Operational Writes)"}. Official Current Academic Year:{" "}
+                <strong className="font-mono">{currentYear.code}</strong>.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedYearCode(currentYear.code)}
+              className="px-2.5 py-1 rounded bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100 cursor-pointer whitespace-nowrap"
+            >
+              Return to {currentYear.code}
+            </button>
+          </div>
+        )}
 
         {/* Dashboard / Module Content */}
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 max-w-7xl w-full mx-auto">
@@ -85,7 +116,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               <span>Prototype Console • Sample Data</span>
               <span className="text-slate-300">|</span>
               <span>
-                Academic Session: <strong className="text-slate-700">{academicYear}</strong>
+                Viewing Session: <strong className="text-slate-700">{sessionLabel}</strong>
+                {currentYear && selectedYear?.id !== currentYear.id && (
+                  <span className="ml-1.5 text-amber-700">(Active: {currentYear.code})</span>
+                )}
               </span>
             </div>
           </div>
@@ -149,3 +183,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     </div>
   );
 };
+
+export const AppShell: React.FC<AppShellProps> = ({ children }) => (
+  <AcademicYearProvider>
+    <AppShellInner>{children}</AppShellInner>
+  </AcademicYearProvider>
+);

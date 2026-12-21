@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useTransition } from "react";
+import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
+import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 import { StudentDocumentsTab } from "@/components/modules/students/StudentDocumentsTab";
 import {
   StudentSelfProfileData,
@@ -22,6 +24,7 @@ import { NoticeDTO } from "@/lib/dal/noticesRepository";
 import { getRecipientNoticesAction } from "@/lib/actions/notices";
 import { RecipientNoticeDetailModal } from "@/components/modules/portal/RecipientNoticeDetailModal";
 import { StudentTodayScheduleWidget } from "@/components/modules/portal/StudentTodayScheduleWidget";
+import { PortalCalendarView } from "@/components/modules/portal/PortalCalendarView";
 
 interface StudentPortalViewProps {
   initialProfile: StudentSelfProfileData;
@@ -35,7 +38,8 @@ type TabType =
   | "examinations"
   | "fees"
   | "documents"
-  | "notices";
+  | "notices"
+  | "calendar";
 
 interface ReceiptModalData {
   id: string;
@@ -62,6 +66,8 @@ interface ReceiptModalData {
 export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialProfile }) => {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { selectedYearCode } = useAcademicYear();
+  const ayCode = selectedYearCode || undefined;
   const initialTab = (searchParams.get("tab") as TabType) || "overview";
 
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
@@ -161,7 +167,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
     if (tab === "timetable" && !timetable && !isLoadingTimetable) {
       setIsLoadingTimetable(true);
       setTimetableError(null);
-      getStudentSelfTimetable()
+      getStudentSelfTimetable(ayCode)
         .then((res) => {
           if (res.success && res.data) {
             setTimetable(res.data);
@@ -177,7 +183,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
     if (tab === "attendance" && !attendance && !isLoadingAttendance) {
       setIsLoadingAttendance(true);
       setAttendanceError(null);
-      getStudentSelfAttendance()
+      getStudentSelfAttendance(ayCode)
         .then((res) => {
           if (res.success && res.data) {
             setAttendance(res.data);
@@ -193,7 +199,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
     if (tab === "examinations" && !examResults && !isLoadingExamResults) {
       setIsLoadingExamResults(true);
       setExamResultsError(null);
-      getStudentSelfExamResults()
+      getStudentSelfExamResults(ayCode)
         .then((res) => {
           if (res.success && res.data) {
             setExamResults(res.data);
@@ -209,7 +215,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
     if (tab === "fees" && !feeLedger && !isLoadingFeeLedger) {
       setIsLoadingFeeLedger(true);
       setFeeLedgerError(null);
-      getStudentSelfFeeLedger()
+      getStudentSelfFeeLedger(ayCode)
         .then((res) => {
           if (res.success && res.data) {
             setFeeLedger(res.data);
@@ -223,7 +229,84 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
     }
   };
 
-  // Preload essential overview datasets on mount for instant Academic Command Centre rendering
+  // Preload/refetch year-dependent datasets when selected academic year changes
+  useEffect(() => {
+    let active = true;
+    setIsLoadingTimetable(true);
+    setTimetableError(null);
+    getStudentSelfTimetable(ayCode).then((res) => {
+      if (!active) return;
+      if (res.success && res.data) {
+        setTimetable(res.data);
+        setTimetableError(null);
+      } else {
+        setTimetable(null);
+        setTimetableError(res.error || "Failed to load timetable.");
+      }
+    }).catch(() => {
+      if (active) setTimetableError("Unable to load timetable.");
+    }).finally(() => {
+      if (active) setIsLoadingTimetable(false);
+    });
+
+    setIsLoadingFeeLedger(true);
+    setFeeLedgerError(null);
+    getStudentSelfFeeLedger(ayCode).then((res) => {
+      if (!active) return;
+      if (res.success && res.data) {
+        setFeeLedger(res.data);
+        setFeeLedgerError(null);
+      } else {
+        setFeeLedger(null);
+        setFeeLedgerError(res.error || "Failed to load fee ledger.");
+      }
+    }).catch(() => {
+      if (active) setFeeLedgerError("Unable to load fee ledger.");
+    }).finally(() => {
+      if (active) setIsLoadingFeeLedger(false);
+    });
+
+    if (activeTab === "attendance" || attendance !== null) {
+      setIsLoadingAttendance(true);
+      setAttendanceError(null);
+      getStudentSelfAttendance(ayCode).then((res) => {
+        if (!active) return;
+        if (res.success && res.data) setAttendance(res.data);
+        else {
+          setAttendance(null);
+          setAttendanceError(res.error || "Failed to load attendance records.");
+        }
+      }).catch(() => {
+        if (active) setAttendanceError("Unable to load attendance records.");
+      }).finally(() => {
+        if (active) setIsLoadingAttendance(false);
+      });
+    }
+
+    if (activeTab === "examinations" || examResults !== null) {
+      setIsLoadingExamResults(true);
+      setExamResultsError(null);
+      getStudentSelfExamResults(ayCode).then((res) => {
+        if (!active) return;
+        if (res.success && res.data) setExamResults(res.data);
+        else {
+          setExamResults(null);
+          setExamResultsError(res.error || "Failed to load examination results.");
+        }
+      }).catch(() => {
+        if (active) setExamResultsError("Unable to load examination results.");
+      }).finally(() => {
+        if (active) setIsLoadingExamResults(false);
+      });
+    }
+
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ayCode]);
+
+  // Preload year-independent overview datasets on mount
   useEffect(() => {
     let active = true;
     getStudentSelfCurriculum().then((res) => {
@@ -235,44 +318,6 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
     }).finally(() => {
       if (active) setIsLoadingCurriculum(false);
     });
-    getStudentSelfTimetable().then((res) => {
-      if (!active) return;
-      if (res.success && res.data) setTimetable(res.data);
-      else setTimetableError(res.error || "Failed to load timetable.");
-    }).catch(() => {
-      if (active) setTimetableError("Unable to load timetable.");
-    }).finally(() => {
-      if (active) setIsLoadingTimetable(false);
-    });
-    getStudentSelfFeeLedger().then((res) => {
-      if (!active) return;
-      if (res.success && res.data) setFeeLedger(res.data);
-      else setFeeLedgerError(res.error || "Failed to load fee ledger.");
-    }).catch(() => {
-      if (active) setFeeLedgerError("Unable to load fee ledger.");
-    }).finally(() => {
-      if (active) setIsLoadingFeeLedger(false);
-    });
-    if (initialTab === "attendance") {
-      setIsLoadingAttendance(true);
-      getStudentSelfAttendance().then((res) => {
-        if (active) {
-          if (res.success && res.data) setAttendance(res.data);
-          else setAttendanceError(res.error || "Failed to load attendance records.");
-          setIsLoadingAttendance(false);
-        }
-      });
-    }
-    if (initialTab === "examinations") {
-      setIsLoadingExamResults(true);
-      getStudentSelfExamResults().then((res) => {
-        if (active) {
-          if (res.success && res.data) setExamResults(res.data);
-          else setExamResultsError(res.error || "Failed to load examination results.");
-          setIsLoadingExamResults(false);
-        }
-      });
-    }
     getRecipientNoticesAction()
       .then((res) => {
         if (!active) return;
@@ -508,6 +553,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
             { id: "fees", label: "Fee Ledger", icon: "currency-rupee" },
             { id: "documents", label: "Compliance Vault", icon: "document-duplicate", count: documentsSummary.totalCount },
             { id: "notices", label: "Notices & Circulars", icon: "bell" },
+            { id: "calendar", label: "Events & Calendar", icon: "calendar" },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -826,6 +872,32 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                     </div>
                   </div>
                 </div>
+
+                {/* Academic Calendar & Events Quick Access */}
+                <div className="bg-card-comfort rounded-xl border border-comfort p-5 shadow-2xs">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center space-x-2">
+                      <div className="h-8 w-8 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold">
+                        <Icon name="calendar" className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">Events & Academic Schedule</h3>
+                        <p className="text-[10px] text-slate-500">Terms, exams, and institutional holidays</p>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-600 mb-4">
+                    Explore the official master schedule for semester examinations, holidays, workshops, and deadlines.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange("calendar")}
+                    className="w-full py-2 px-3 rounded-lg text-xs font-semibold bg-[#1657D9] text-white hover:bg-blue-700 transition-colors flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs"
+                  >
+                    <span>Open Events Calendar</span>
+                    <Icon name="chevron-right" className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -909,54 +981,94 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
               )}
             </div>
 
-            {/* Historical Enrolment Timeline */}
-            <div className="bg-card-comfort rounded-xl border border-comfort p-6 shadow-2xs">
-              <h2 className="text-base font-bold text-slate-900 mb-4 flex items-center space-x-2">
-                <Icon name="clock" className="h-5 w-5 text-[#1657D9]" />
-                <span>Academic Progression & Enrolment History</span>
-              </h2>
-
-              {curriculum?.enrolments && curriculum.enrolments.length > 0 ? (
-                <div className="space-y-3">
-                  {curriculum.enrolments.map((enr) => (
-                    <div
-                      key={enr.id}
-                      className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="flex items-start sm:items-center space-x-3">
-                        <div className="h-8 w-8 rounded-lg bg-blue-100 text-[#1657D9] flex items-center justify-center font-bold text-xs shrink-0">
-                          S{enr.semester.semesterNumber}
-                        </div>
-                        <div>
-                          <p className="text-sm font-bold text-slate-900">
-                            Semester {enr.semester.semesterNumber} ({enr.division.name})
-                          </p>
-                          <p className="text-xs text-slate-500">
-                            {enr.programme.name} • {enr.academicYear.name}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center space-x-3 text-xs">
-                        <span className="text-slate-500">
-                          Enrolled: {new Date(enr.enrolledAt).toLocaleDateString("en-IN")}
-                        </span>
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full font-semibold border ${
-                            enr.status === "PROMOTED"
-                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                              : "bg-blue-50 text-blue-800 border-blue-200"
-                          }`}
-                        >
-                          {enr.status}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+            {/* Academic Progression Lifecycle Standing Card */}
+            <div className="bg-card-comfort rounded-xl border border-comfort p-6 shadow-2xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 flex items-center space-x-2">
+                    <Icon name="arrow-path" className="h-5 w-5 text-[#1657D9]" />
+                    <span>Academic Progression & Lifecycle Standing</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Official progression status governing transition to the subsequent academic semester.
+                  </p>
                 </div>
-              ) : (
-                <p className="text-xs text-slate-500 py-4">No historical enrolment progression records logged.</p>
-              )}
+                {activePlacement && (
+                  <span className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-[#1657D9] border border-blue-200">
+                    <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse"></span>
+                    <span>Active Placement: Sem {activePlacement.semesterNumber} ({activePlacement.divisionName})</span>
+                  </span>
+                )}
+              </div>
+
+              {/* Status Advisory Banner */}
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center space-x-2">
+                    <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Current Standing:</span>
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      {activePlacement?.status === "ENROLLED" ? "ENROLLED (In Session)" : activePlacement?.status || "IN_SESSION"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Academic Year {activePlacement?.academicYearCode || "Current"} • Division {activePlacement?.divisionName || "A"} • Curriculum Term {activePlacement?.semesterNumber || 1}
+                  </p>
+                </div>
+                <div className="text-right text-[11px] text-slate-500">
+                  <p>Historical records preserved</p>
+                  <p className="font-mono text-slate-400">PRN: {profile.student.prn}</p>
+                </div>
+              </div>
+
+              {/* Historical Enrolment Timeline */}
+              <div className="pt-2">
+                <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Enrolment Progression Timeline</h3>
+                {curriculum?.enrolments && curriculum.enrolments.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {curriculum.enrolments.map((enr) => (
+                      <div
+                        key={enr.id}
+                        className="p-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start sm:items-center space-x-3">
+                          <div className={`h-8 w-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
+                            enr.status === "ENROLLED" ? "bg-blue-100 text-[#1657D9]" : "bg-slate-100 text-slate-600"
+                          }`}>
+                            S{enr.semester.semesterNumber}
+                          </div>
+                          <div>
+                            <p className="text-sm font-bold text-slate-900">
+                              Semester {enr.semester.semesterNumber} • Division {enr.division.name}
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              {enr.programme.name} • {enr.academicYear.name}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center space-x-3 text-xs">
+                          <span className="text-slate-400 font-mono text-[11px]">
+                            {new Date(enr.enrolledAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                          </span>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] uppercase border ${
+                              enr.status === "ENROLLED"
+                                ? "bg-blue-50 text-[#1657D9] border-blue-200"
+                                : enr.status === "COMPLETED"
+                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                : "bg-slate-100 text-slate-700 border-slate-200"
+                            }`}
+                          >
+                            {enr.status}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500 py-3">No historical enrolment progression records logged.</p>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -2011,7 +2123,13 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                   </div>
 
                   {/* Voucher Actions */}
-                  <div className="pt-4 border-t border-slate-200 flex items-center justify-end space-x-3">
+                  <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2.5">
+                    <Link
+                      href={`/portal/student/receipts/${selectedReceipt.id}`}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0B1528] text-white hover:bg-slate-800 transition-colors inline-flex items-center space-x-1.5"
+                    >
+                      <span>Open A4 Printable Receipt</span>
+                    </Link>
                     <button
                       type="button"
                       onClick={() => window.print()}
@@ -2345,6 +2463,18 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                 })}
               </div>
             )}
+          </div>
+        )}
+
+        {/* TAB 9: ACADEMIC CALENDAR & INSTITUTIONAL EVENTS */}
+        {activeTab === "calendar" && (
+          <div className="animate-fade-in">
+            <PortalCalendarView
+              userRole="STUDENT_VIEWER"
+              contextTitle="Student Academic Calendar & Events"
+              contextSubtitle="Institutional master schedule of terms, examination windows, holidays, and workshops."
+              departmentName={profile.activePlacement?.programmeName}
+            />
           </div>
         )}
       </div>

@@ -14,7 +14,34 @@ export interface AuthenticatedUser {
   studentId: string | null;
   designation?: string | null;
   departmentName?: string | null;
+  photoUrl?: string | null;
+  photoStatus?: "VERIFIED" | "NONE";
   isFirstLogin?: boolean;
+}
+
+/**
+ * Resolves the authenticated account's official profile photograph URL strictly from its own
+ * linked Student or Staff record (never accepts client-supplied IDs).
+ */
+export function resolveAccountPhoto(params: {
+  studentId: string | null;
+  studentPhotoDocumentId?: string | null;
+  staffId: string | null;
+  staffPhotoDocumentId?: string | null;
+}): { photoUrl: string | null; photoStatus: "VERIFIED" | "NONE" } {
+  if (params.studentId && params.studentPhotoDocumentId) {
+    return {
+      photoUrl: `/api/students/${params.studentId}/photo`,
+      photoStatus: "VERIFIED",
+    };
+  }
+  if (params.staffId && params.staffPhotoDocumentId) {
+    return {
+      photoUrl: `/api/faculty/${params.staffId}/photo`,
+      photoStatus: "VERIFIED",
+    };
+  }
+  return { photoUrl: null, photoStatus: "NONE" };
 }
 
 export interface SessionVerificationResult {
@@ -72,8 +99,17 @@ export async function verifySessionToken(token: string): Promise<SessionVerifica
         user: {
           include: {
             staff: {
-              include: {
-                department: true,
+              select: {
+                designation: true,
+                photoDocumentId: true,
+                department: {
+                  select: { name: true },
+                },
+              },
+            },
+            student: {
+              select: {
+                photoDocumentId: true,
               },
             },
           },
@@ -100,7 +136,26 @@ export async function verifySessionToken(token: string): Promise<SessionVerifica
       return null;
     }
 
-    const staff = (session.user as unknown as { staff?: { designation?: string | null; department?: { name?: string | null } | null } }).staff;
+    const staff = (
+      session.user as unknown as {
+        staff?: {
+          designation?: string | null;
+          photoDocumentId?: string | null;
+          department?: { name?: string | null } | null;
+        } | null;
+      }
+    ).staff;
+    const student = (
+      session.user as unknown as {
+        student?: { photoDocumentId?: string | null } | null;
+      }
+    ).student;
+    const resolvedPhoto = resolveAccountPhoto({
+      studentId: session.user.studentId,
+      studentPhotoDocumentId: student?.photoDocumentId ?? null,
+      staffId: session.user.staffId,
+      staffPhotoDocumentId: staff?.photoDocumentId ?? null,
+    });
     const user: AuthenticatedUser = {
       id: session.user.id,
       email: session.user.email,
@@ -110,6 +165,8 @@ export async function verifySessionToken(token: string): Promise<SessionVerifica
       studentId: session.user.studentId,
       designation: staff?.designation || (session.user.role === "SYSTEM_ADMIN" ? "System Administrator" : null),
       departmentName: staff?.department?.name || null,
+      photoUrl: resolvedPhoto.photoUrl,
+      photoStatus: resolvedPhoto.photoStatus,
       isFirstLogin: session.user.lastLoginAt === null,
     };
 

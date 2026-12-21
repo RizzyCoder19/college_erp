@@ -17,11 +17,14 @@ import {
 } from "@/lib/utils/reconciliationEngine";
 import Link from "next/link";
 import { Icon } from "@/components/common/Icon";
+import { IdentityPhoto } from "@/components/common/IdentityPhoto";
+import { buildCsvDocument } from "@/lib/utils/csv";
 import { AnimatedReveal } from "@/components/common/AnimatedReveal";
 import { FacultyRecord, StaffStatus } from "@/types/faculty";
 import { FacultyDetailModal } from "./FacultyDetailModal";
 import { FacultyFormModal } from "./FacultyFormModal";
 import { DeleteFacultyModal } from "./DeleteFacultyModal";
+import { DeletionRequestModal } from "@/components/common/DeletionRequestModal";
 import { StaffProvisionModal } from "./StaffProvisionModal";
 
 const STORAGE_KEY = "rpihm_faculty_records_v1";
@@ -59,6 +62,7 @@ export const FacultyView: React.FC = () => {
   const [formMode, setFormMode] = useState<"add" | "edit">("add");
   const [formFaculty, setFormFaculty] = useState<FacultyRecord | null>(null);
   const [deleteFaculty, setDeleteFaculty] = useState<FacultyRecord | null>(null);
+  const [requestDeleteFaculty, setRequestDeleteFaculty] = useState<FacultyRecord | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // User Permissions and Account Provisioning State
@@ -481,28 +485,30 @@ export const FacultyView: React.FC = () => {
   };
 
   const exportCSV = () => {
-    const headers = ["Staff ID", "Full Name", "Designation", "Department", "Category", "Workload (Hrs)", "Status", "Email", "Phone", "Cabin"];
-    const rows = filteredFaculty.map((f) => [
-      `"${f.staffId}"`,
-      `"${f.fullName}"`,
-      `"${f.designation}"`,
-      `"${f.department}"`,
-      `"${f.category}"`,
-      `"${f.workloadHours}"`,
-      `"${f.status}"`,
-      `"${f.email}"`,
-      `"${f.phone}"`,
-      `"${f.officeLocation}"`,
-    ]);
-
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
+    const csvContent = buildCsvDocument(
+      ["Staff ID", "Full Name", "Designation", "Department", "Category", "Workload (Hrs)", "Status", "Email", "Phone", "Cabin"],
+      filteredFaculty.map((f) => [
+        f.staffId,
+        f.fullName,
+        f.designation,
+        f.department,
+        f.category,
+        f.workloadHours,
+        f.status,
+        f.email,
+        f.phone,
+        f.officeLocation ?? "",
+      ])
+    );
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `RPIHM_Faculty_Roster_${new Date().toISOString().split("T")[0]}.csv`);
+    link.href = url;
+    link.download = `RPIHM_Faculty_Roster_${new Date().toISOString().split("T")[0]}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     showToast("Faculty roster exported to CSV.");
   };
 
@@ -840,6 +846,14 @@ export const FacultyView: React.FC = () => {
         )}
       </div>
 
+      {/* Directory Count Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+        <div>
+          Showing <strong className="text-slate-800">{filteredFaculty.length}</strong> of{" "}
+          <strong className="text-slate-800">{facultyList.length}</strong> faculty &amp; staff records
+        </div>
+      </div>
+
       {/* Staff Register: Desktop Table View */}
       <div className="hidden lg:block bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
         <div className="overflow-x-auto">
@@ -862,13 +876,16 @@ export const FacultyView: React.FC = () => {
                   {/* Name and Designation */}
                   <td className="py-3.5 px-4">
                     <div className="flex items-center space-x-3">
-                      <div className="w-8 h-8 rounded-full bg-[#0B1528] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-2xs">
-                        {fac.avatarInitial || fac.fullName.charAt(0)}
-                      </div>
+                      <Link href={`/modules/faculty/${fac.id}`} className="shrink-0" title="Open Faculty Dossier">
+                        <IdentityPhoto fullName={fac.fullName} status="NONE" size="sm" />
+                      </Link>
                       <div>
-                        <div className="font-semibold text-slate-900 group-hover:text-[#1657D9] transition-colors">
+                        <Link
+                          href={`/modules/faculty/${fac.id}`}
+                          className="font-semibold text-slate-900 group-hover:text-[#1657D9] hover:underline transition-colors block"
+                        >
                           {fac.fullName}
-                        </div>
+                        </Link>
                         <div className="text-[11px] text-slate-500">{fac.designation}</div>
                         {fac.hasUserAccount ? (
                           <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -886,7 +903,9 @@ export const FacultyView: React.FC = () => {
 
                   {/* Staff ID */}
                   <td className="py-3.5 px-4 font-mono font-bold text-xs text-[#1657D9]">
-                    {fac.staffId}
+                    <Link href={`/modules/faculty/${fac.id}`} className="hover:underline" title="Open Faculty Dossier">
+                      {fac.staffId}
+                    </Link>
                   </td>
 
                   {/* Department & Category */}
@@ -987,7 +1006,7 @@ export const FacultyView: React.FC = () => {
                           <Icon name="pencil" className="w-4 h-4" />
                         </button>
                       )}
-                      {canDelete && (
+                      {canDelete ? (
                         <button
                           type="button"
                           onClick={() => setDeleteFaculty(fac)}
@@ -996,7 +1015,16 @@ export const FacultyView: React.FC = () => {
                         >
                           <Icon name="trash" className="w-4 h-4" />
                         </button>
-                      )}
+                      ) : currentUserRole === "ACADEMIC_ADMIN" ? (
+                        <button
+                          type="button"
+                          onClick={() => setRequestDeleteFaculty(fac)}
+                          className="w-7 h-7 rounded-lg flex items-center justify-center text-amber-600 hover:text-amber-700 hover:bg-amber-50 transition-colors"
+                          title="Request Deletion (Principal Approval Required)"
+                        >
+                          <Icon name="shield-check" className="w-4 h-4" />
+                        </button>
+                      ) : null}
                     </div>
                   </td>
                 </tr>
@@ -1081,7 +1109,7 @@ export const FacultyView: React.FC = () => {
                     <Icon name="pencil" className="w-4 h-4" />
                   </button>
                 )}
-                {canDelete && (
+                {canDelete ? (
                   <button
                     type="button"
                     onClick={() => setDeleteFaculty(fac)}
@@ -1090,7 +1118,16 @@ export const FacultyView: React.FC = () => {
                   >
                     <Icon name="trash" className="w-4 h-4" />
                   </button>
-                )}
+                ) : currentUserRole === "ACADEMIC_ADMIN" ? (
+                  <button
+                    type="button"
+                    onClick={() => setRequestDeleteFaculty(fac)}
+                    className="p-1 text-amber-600 hover:text-amber-700"
+                    title="Request Deletion (Principal Approval Required)"
+                  >
+                    <Icon name="shield-check" className="w-4 h-4" />
+                  </button>
+                ) : null}
               </div>
             </div>
           </div>
@@ -1154,6 +1191,21 @@ export const FacultyView: React.FC = () => {
         isOpen={!!deleteFaculty}
         onClose={() => setDeleteFaculty(null)}
         onConfirm={handleDeleteFaculty}
+      />
+
+      <DeletionRequestModal
+        isOpen={!!requestDeleteFaculty}
+        onClose={() => setRequestDeleteFaculty(null)}
+        entityType="STAFF"
+        targetRecordId={requestDeleteFaculty?.id || ""}
+        targetRecordSummary={
+          requestDeleteFaculty
+            ? `${requestDeleteFaculty.fullName} (ID: ${requestDeleteFaculty.staffId}, ${requestDeleteFaculty.designation})`
+            : undefined
+        }
+        onSubmitted={() => {
+          showToast("Deletion request submitted for Principal review.");
+        }}
       />
 
       <StaffProvisionModal
