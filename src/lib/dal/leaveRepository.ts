@@ -37,22 +37,9 @@ export const LeaveRepository = {
       if (!actor.studentId) return { success: true as const, data: [] };
       where.studentId = actor.studentId;
     } else if (actor.role === "FACULTY_MEMBER") {
-      const teachingAssignments = actor.staffId
-        ? await prisma.teachingAssignment.findMany({
-            where: { staffId: actor.staffId },
-            select: { subject: { select: { semester: { select: { programmeId: true } } } } },
-          })
-        : [];
-      const taughtProgrammeIds = Array.from(
-        new Set(teachingAssignments.map((t) => t.subject.semester.programmeId))
-      );
-
       where.OR = [
         { requesterUserId: actor.id },
         ...(actor.staffId ? [{ staffId: actor.staffId }] : []),
-        ...(taughtProgrammeIds.length > 0
-          ? [{ applicantType: "STUDENT", programmeId: { in: taughtProgrammeIds } }]
-          : []),
       ];
     } else if (actor.role === "ACADEMIC_ADMIN") {
       const scopeRes = await getProgrammeScope(actor);

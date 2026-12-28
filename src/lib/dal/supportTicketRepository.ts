@@ -63,7 +63,6 @@ export const SupportTicketRepository = {
       where.OR = [{ requesterUserId: actor.id }, { assignedToUserId: actor.id }];
     } else if (actor.role === "ACADEMIC_ADMIN" && scopeRes?.data) {
       where.OR = [
-        { programmeId: null },
         { programmeId: { in: scopeRes.data.programmeIds } },
         { requesterUserId: actor.id },
         { assignedToUserId: actor.id },

@@ -14,6 +14,12 @@ import { requireScopedStudent, scopeDenied } from "@/lib/auth/programmeScope";
  * Informs the UI whether document upload/replace is available or temporarily disabled.
  */
 export async function getDocumentStorageStatusAction(): Promise<Result<StorageStatus>> {
+  const auth = await requireAuth();
+  if (!auth.success || !auth.data) return auth as Result<never>;
+  const role = auth.data.role;
+  if (role !== "SYSTEM_ADMIN" && role !== "ACADEMIC_ADMIN" && role !== "STUDENT_VIEWER") {
+    return scopeDenied();
+  }
   return {
     success: true,
     data: getStorageStatus(),

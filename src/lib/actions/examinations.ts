@@ -56,8 +56,76 @@ export interface SessionCalculationActionResult {
 export async function getExamSessionsAction(academicYearId?: string): Promise<Result<ExamSessionActionItem[]>> {
   const guard = await requireAuth();
   if (!guard.success || !guard.data) return guard as Result<never>;
-  if (guard.data.role === "STUDENT_VIEWER") return scopeDenied();
-  return ExamRepository.getExamSessions(academicYearId) as Promise<Result<ExamSessionActionItem[]>>;
+  const user = guard.data;
+  if (user.role === "STUDENT_VIEWER") return scopeDenied();
+
+  const res = (await ExamRepository.getExamSessions(academicYearId)) as Result<ExamSessionActionItem[]>;
+  if (!res.success || !res.data) return res;
+
+  if (user.role === "SYSTEM_ADMIN") return res;
+
+  if (user.role === "ACADEMIC_ADMIN") {
+    const scope = await getProgrammeScope(user);
+    if (!scope.success) return scopeDenied();
+    if (!scope.data) return res;
+    const allowedProgIds = scope.data.programmeIds;
+    const sessions = await prisma.examSession.findMany({
+      where: { id: { in: res.data.map((s) => s.id) } },
+      select: {
+        id: true,
+        assessmentComponents: {
+          select: { subject: { select: { semester: { select: { programmeId: true } } } } },
+        },
+        examResultSummaries: {
+          select: { semester: { select: { programmeId: true } } },
+        },
+      },
+    });
+    const allowedIds = new Set(
+      sessions
+        .filter(
+          (s) =>
+            s.assessmentComponents.length > 0 &&
+            s.assessmentComponents.every((c) => allowedProgIds.includes(c.subject.semester.programmeId)) &&
+            s.examResultSummaries.every((r) => allowedProgIds.includes(r.semester.programmeId))
+        )
+        .map((s) => s.id)
+    );
+    return { success: true, data: res.data.filter((s) => allowedIds.has(s.id)) };
+  }
+
+  if (user.role === "FACULTY_MEMBER") {
+    if (!user.staffId) return { success: true, data: [] };
+    const assignments = await prisma.teachingAssignment.findMany({
+      where: { staffId: user.staffId },
+      select: { academicYearId: true, subjectId: true },
+    });
+    if (assignments.length === 0) return { success: true, data: [] };
+    const sessions = await prisma.examSession.findMany({
+      where: { id: { in: res.data.map((s) => s.id) } },
+      select: {
+        id: true,
+        academicYearId: true,
+        assessmentComponents: { select: { subjectId: true } },
+      },
+    });
+    const allowedIds = new Set(
+      sessions
+        .filter((s) =>
+          s.assessmentComponents.some((c) =>
+            assignments.some(
+              (a) =>
+                a.subjectId === c.subjectId &&
+                (!a.academicYearId || a.academicYearId === s.academicYearId)
+            )
+          )
+        )
+        .map((s) => s.id)
+    );
+    return { success: true, data: res.data.filter((s) => allowedIds.has(s.id)) };
+  }
+
+  return scopeDenied();
 }
 
 export async function getExamSessionByIdAction(id: string): Promise<Result<ExamSessionActionItem | null>> {
