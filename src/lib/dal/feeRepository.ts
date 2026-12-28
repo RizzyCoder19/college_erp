@@ -1,4 +1,5 @@
 import prisma from "@/lib/db";
+import { scopedInvoiceWhere, type ProgrammeScope } from "@/lib/auth/programmeScope";
 import { Prisma } from "@prisma/client";
 import { Result } from "./types";
 import {
@@ -472,7 +473,8 @@ export class FeeRepository {
    */
   static async searchStudentsForFees(
     query: string,
-    limit = 10
+    limit = 10,
+    scope?: ProgrammeScope
   ): Promise<Result<FeeStudentSearchResult[]>> {
     try {
       const trimmed = query.trim();
@@ -488,7 +490,7 @@ export class FeeRepository {
         : {};
 
       const students = await prisma.student.findMany({
-        where,
+        where: scope ? { AND: [where, { id: { in: scope.studentIds } }] } : where,
         take: Math.max(1, Math.min(25, limit)),
         orderBy: { fullName: "asc" },
         include: {
@@ -502,6 +504,7 @@ export class FeeRepository {
             take: 1,
           },
           feeInvoices: {
+            ...(scope ? { where: scopedInvoiceWhere(scope) } : {}),
             include: {
               receipts: true,
             },
@@ -662,7 +665,8 @@ export class FeeRepository {
    * Shows which students are already invoiced vs pending invoice.
    */
   static async getStructureEligibleStudents(
-    structureId: string
+    structureId: string,
+    scope?: ProgrammeScope
   ): Promise<Result<{ structure: FeeStructureItem; eligibleStudents: StructureEligibleStudent[] }>> {
     try {
       const structure = await prisma.feeStructure.findUnique({
@@ -678,6 +682,7 @@ export class FeeRepository {
           programmeId: structure.programmeId,
           semester: { semesterNumber: structure.semesterNumber },
           academicYearId: structure.academicYearId,
+          ...(scope ? { studentId: { in: scope.studentIds } } : {}),
         },
         include: {
           student: {
@@ -695,7 +700,8 @@ export class FeeRepository {
 
       const eligibleStudents: StructureEligibleStudent[] = enrolments.map((e) => {
         const inv = e.student.feeInvoices[0];
-        const invPaid = inv ? inv.receipts.reduce((s, r) => s + r.amountPaid, 0) : 0;
+        const paidPaise = inv ? sumPaise(inv.receipts.map((r) => r.amountPaid)) : 0;
+        const invPaid = fromPaise(paidPaise);
         return {
           studentId: e.student.id,
           enrolmentId: e.id,
@@ -708,7 +714,7 @@ export class FeeRepository {
           invoiceNumber: inv?.invoiceNumber,
           totalDemand: inv?.totalDemand,
           totalPaid: invPaid,
-          outstandingBalance: inv ? inv.totalDemand - invPaid : undefined,
+          outstandingBalance: inv ? fromPaise(toPaise(inv.totalDemand) - paidPaise) : undefined,
           invoiceStatus: inv?.status,
         };
       });
@@ -821,11 +827,12 @@ export class FeeRepository {
   /**
    * Retrieves active fee structures with component heads.
    */
-  static async getFeeStructures(academicYearId?: string, programmeId?: string): Promise<Result<unknown[]>> {
+  static async getFeeStructures(academicYearId?: string, programmeId?: string, programmeIds?: string[]): Promise<Result<unknown[]>> {
     try {
       const where: Prisma.FeeStructureWhereInput = { isActive: true };
       if (academicYearId) where.academicYearId = academicYearId;
       if (programmeId) where.programmeId = programmeId;
+      if (programmeIds) where.AND = [{ programmeId: { in: programmeIds } }];
 
       const structures = await prisma.feeStructure.findMany({
         where,
@@ -862,7 +869,7 @@ export class FeeRepository {
         prisma.$transaction(async (tx) => {
           const enrolment = await tx.enrolment.findUnique({
             where: { id: dto.enrolmentId },
-            include: { semester: true, programme: true, student: true },
+            include: { semester: true, programme: true, student: true, division: true },
           });
 
           if (!enrolment || enrolment.studentId !== dto.studentId) {
@@ -882,6 +889,24 @@ export class FeeRepository {
               "STRUCTURE_NOT_FOUND",
               "Referenced fee structure does not exist."
             );
+          }
+
+          if (structure.academicYearId !== enrolment.academicYearId) {
+            throw new FinanceValidationError(
+              "STRUCTURE_ACADEMIC_YEAR_MISMATCH",
+              "The fee structure must belong to the enrolment's academic year."
+            );
+          }
+
+          if (enrolment.semester.programmeId !== enrolment.programmeId ||
+              enrolment.division.semesterId !== enrolment.semesterId) {
+            throw new FinanceValidationError("INVALID_ENROLMENT", "The enrolment's academic relationships are inconsistent.");
+          }
+          const matchingPlacements = await tx.enrolment.count({
+            where: { studentId: enrolment.studentId, academicYearId: enrolment.academicYearId, status: "ENROLLED" },
+          });
+          if (enrolment.status !== "ENROLLED" || matchingPlacements !== 1) {
+            throw new FinanceValidationError("INVALID_ENROLMENT", "A single active enrolment is required for the billed academic year.");
           }
 
           if (
@@ -975,7 +1000,8 @@ export class FeeRepository {
       dueDate: Date;
       generatedById?: string;
     },
-    actor?: FinanceAuditActor
+    actor?: FinanceAuditActor,
+    scope?: ProgrammeScope
   ): Promise<Result<{ generatedCount: number; skippedCount: number }>> {
     try {
       const structure = await prisma.feeStructure.findUnique({
@@ -992,6 +1018,7 @@ export class FeeRepository {
           academicYearId: structure.academicYearId,
           semester: { semesterNumber: structure.semesterNumber },
           status: "ENROLLED",
+          ...(scope ? { studentId: { in: scope.studentIds } } : {}),
         },
       });
 
@@ -1069,13 +1096,20 @@ export class FeeRepository {
           );
         }
 
-        const updated = await tx.studentFeeInvoice.update({
-          where: { id: invoiceId },
+        const updatedRows = await tx.studentFeeInvoice.updateMany({
+          where: { id: invoiceId, status: { in: ["PENDING", "OVERDUE"] } },
           data: {
             status: "CANCELLED",
             remarks: invoice.remarks ? `${invoice.remarks} | Cancelled: ${cleanReason}` : `Cancelled: ${cleanReason}`,
           },
         });
+        if (updatedRows.count === 0) {
+          throw new FinanceValidationError(
+            "INVOICE_STATE_CHANGED",
+            "Invoice status changed concurrently and can no longer be cancelled."
+          );
+        }
+        const updated = await tx.studentFeeInvoice.findUniqueOrThrow({ where: { id: invoiceId } });
 
         await recordFinanceAuditTx(tx, {
           entityType: "INVOICE",
@@ -1273,13 +1307,15 @@ export class FeeRepository {
    */
   static async getStudentFeeLedger(
     identifier: string,
-    options?: { academicYearId?: string }
+    options?: { academicYearId?: string },
+    scope?: ProgrammeScope
   ): Promise<Result<StudentFeeLedgerSummary>> {
     try {
       const trimmed = identifier.trim();
-      const invoiceWhere = options?.academicYearId
-        ? { feeStructure: { academicYearId: options.academicYearId } }
-        : undefined;
+      const invoiceWhere: Prisma.StudentFeeInvoiceWhereInput = {
+        ...(options?.academicYearId ? { feeStructure: { academicYearId: options.academicYearId } } : {}),
+        ...(scope ? { AND: [scopedInvoiceWhere(scope)] } : {}),
+      };
       let student = await prisma.student.findUnique({
         where: { id: trimmed },
         include: {
@@ -1460,10 +1496,11 @@ export class FeeRepository {
   /**
    * Retrieves the institutional defaulter list (students with outstanding balances).
    */
-  static async getDefaulterList(filters?: { programmeId?: string }): Promise<Result<DefaulterItem[]>> {
+  static async getDefaulterList(filters?: { programmeId?: string }, scope?: ProgrammeScope): Promise<Result<DefaulterItem[]>> {
     try {
       const invoices = await prisma.studentFeeInvoice.findMany({
         where: {
+          ...(scope ? { AND: [scopedInvoiceWhere(scope)] } : {}),
           status: { in: ["PENDING", "PARTIALLY_PAID", "OVERDUE"] },
           ...(filters?.programmeId ? { feeStructure: { programmeId: filters.programmeId } } : {}),
         },
@@ -1531,9 +1568,10 @@ export class FeeRepository {
   /**
    * Retrieves institutional finance overview metrics.
    */
-  static async getFinanceOverview(): Promise<Result<FinanceOverviewSummary>> {
+  static async getFinanceOverview(scope?: ProgrammeScope): Promise<Result<FinanceOverviewSummary>> {
     try {
       const invoices = await prisma.studentFeeInvoice.findMany({
+        ...(scope ? { where: scopedInvoiceWhere(scope) } : {}),
         include: { receipts: true },
       });
 
@@ -1569,8 +1607,17 @@ export class FeeRepository {
       const totalOutstanding = fromPaise(outstandingPaise);
       const collectionRate = demandPaise > 0 ? (collectedPaise / demandPaise) * 100 : 0;
 
-      const totalStructures = await prisma.feeStructure.count({ where: { isActive: true } });
-      const totalReceipts = await prisma.feeReceipt.count();
+      const totalStructures = await prisma.feeStructure.count({
+        where: {
+          isActive: true,
+          ...(scope ? { programmeId: { in: scope.programmeIds } } : {}),
+        },
+      });
+      const totalReceipts = await prisma.feeReceipt.count({
+        where: scope
+          ? { studentId: { in: scope.studentIds }, invoice: scopedInvoiceWhere(scope) }
+          : undefined,
+      });
 
       return {
         success: true,
@@ -1607,9 +1654,10 @@ export class FeeRepository {
     search?: string;
     academicYearId?: string;
     status?: string;
-  }): Promise<Result<InvoiceDirectoryItem[]>> {
+  }, scope?: ProgrammeScope): Promise<Result<InvoiceDirectoryItem[]>> {
     try {
       const where: Prisma.StudentFeeInvoiceWhereInput = {};
+      if (scope) where.AND = [scopedInvoiceWhere(scope)];
       if (filters?.status && filters.status !== "ALL") {
         where.status = filters.status;
       }
@@ -1721,9 +1769,13 @@ export class FeeRepository {
   static async getReceiptsDirectory(filters?: {
     search?: string;
     paymentMethod?: string;
-  }): Promise<Result<ReceiptDirectoryItem[]>> {
+  }, scope?: ProgrammeScope): Promise<Result<ReceiptDirectoryItem[]>> {
     try {
       const where: Prisma.FeeReceiptWhereInput = {};
+      if (scope) {
+        where.studentId = { in: scope.studentIds };
+        where.invoice = scopedInvoiceWhere(scope);
+      }
       if (filters?.paymentMethod && filters.paymentMethod !== "ALL") {
         where.paymentMethod = filters.paymentMethod;
       }

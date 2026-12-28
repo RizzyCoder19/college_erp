@@ -734,12 +734,13 @@ export class AcademicProgressionService {
   /**
    * Retrieves a student's own progression lifecycle status for the Student Portal.
    */
-  static async getStudentSelfProgression(studentId: string): Promise<Result<StudentSelfProgressionDTO>> {
+  static async getStudentSelfProgression(studentId: string, programmeIds?: string[]): Promise<Result<StudentSelfProgressionDTO>> {
     try {
       const student = await prisma.student.findUnique({
         where: { id: studentId },
         include: {
           enrolments: {
+            ...(programmeIds ? { where: { programmeId: { in: programmeIds } } } : {}),
             include: {
               semester: true,
               division: true,
@@ -766,6 +767,7 @@ export class AcademicProgressionService {
         where: {
           studentId,
           approvalStatus: "PUBLISHED",
+          ...(programmeIds ? { semester: { programmeId: { in: programmeIds } } } : {}),
         },
         orderBy: { createdAt: "desc" },
       });

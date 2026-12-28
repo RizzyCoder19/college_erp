@@ -21,6 +21,8 @@ import {
 } from "@/lib/dal/feeRepository";
 import { requireAuth, requirePermission } from "@/lib/auth/guards";
 import { Result } from "@/lib/dal/types";
+import prisma from "@/lib/db";
+import { getProgrammeScope, requireScopedStudent, requireScopedProgramme, requireScopedInvoice, scopeDenied } from "@/lib/auth/programmeScope";
 
 export type FeeStructureActionItem = FeeStructureItem;
 export type {
@@ -38,8 +40,10 @@ export type FinanceOverviewResult = FinanceOverviewSummary;
 
 export async function getFinanceOverviewAction(): Promise<Result<FinanceOverviewResult>> {
   const guard = await requirePermission("MANAGE_FEES");
-  if (!guard.success) return guard as Result<never>;
-  return FeeRepository.getFinanceOverview();
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return FeeRepository.getFinanceOverview(scope.data ?? undefined);
 }
 
 export async function getFeeStructuresAction(
@@ -47,13 +51,20 @@ export async function getFeeStructuresAction(
   programmeId?: string
 ): Promise<Result<FeeStructureItem[]>> {
   const guard = await requirePermission("VIEW_FEES");
-  if (!guard.success) return guard as Result<never>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  if (scope.data) {
+    if (programmeId && !scope.data.programmeIds.includes(programmeId)) return scopeDenied();
+    return FeeRepository.getFeeStructures(academicYearId, programmeId, scope.data.programmeIds) as Promise<Result<FeeStructureItem[]>>;
+  }
   return FeeRepository.getFeeStructures(academicYearId, programmeId) as Promise<Result<FeeStructureItem[]>>;
 }
 
 export async function createFeeStructureAction(dto: CreateFeeStructureDTO): Promise<Result<FeeStructureItem>> {
   const guard = await requirePermission("MANAGE_FEES");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedProgramme(guard.data, dto.programmeId)).success) return scopeDenied();
   return FeeRepository.createFeeStructure(dto, {
     id: guard.data.id,
     role: guard.data.role,
@@ -66,6 +77,8 @@ export async function updateFeeStructureAction(
 ): Promise<Result<FeeStructureItem>> {
   const guard = await requirePermission("MANAGE_FEES");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  const existing = await prisma.feeStructure.findUnique({ where: { id }, select: { programmeId: true } });
+  if (!existing || !(await requireScopedProgramme(guard.data, existing.programmeId)).success) return scopeDenied();
   return FeeRepository.updateFeeStructure(id, dto, {
     id: guard.data.id,
     role: guard.data.role,
@@ -76,16 +89,24 @@ export async function getStructureEligibleStudentsAction(
   structureId: string
 ): Promise<Result<{ structure: FeeStructureItem; eligibleStudents: StructureEligibleStudent[] }>> {
   const guard = await requirePermission("MANAGE_FEES");
-  if (!guard.success) return guard as Result<never>;
-  return FeeRepository.getStructureEligibleStudents(structureId);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  if (scope.data) {
+    const structure = await prisma.feeStructure.findUnique({ where: { id: structureId }, select: { programmeId: true } });
+    if (!structure || !scope.data.programmeIds.includes(structure.programmeId)) return scopeDenied();
+  }
+  return FeeRepository.getStructureEligibleStudents(structureId, scope.data ?? undefined);
 }
 
 export async function searchFeeStudentsAction(
   query: string
 ): Promise<Result<FeeStudentSearchResult[]>> {
   const guard = await requirePermission("COLLECT_FEES");
-  if (!guard.success) return guard as Result<never>;
-  return FeeRepository.searchStudentsForFees(query, 12);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return FeeRepository.searchStudentsForFees(query, 12, scope.data ?? undefined);
 }
 
 export async function generateStudentInvoiceAction(
@@ -93,6 +114,11 @@ export async function generateStudentInvoiceAction(
 ): Promise<Result<StudentFeeInvoiceItem>> {
   const guard = await requirePermission("MANAGE_FEES");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedStudent(guard.data, dto.studentId)).success) return scopeDenied();
+  if (!(await requireStructureScope(guard.data, dto.feeStructureId)).success) return scopeDenied();
+  const enrolment = await prisma.enrolment.findUnique({ where: { id: dto.enrolmentId }, select: { studentId: true, programmeId: true } });
+  if (guard.data.role === "ACADEMIC_ADMIN" && (!enrolment || enrolment.studentId !== dto.studentId ||
+    !(await requireScopedProgramme(guard.data, enrolment.programmeId)).success)) return scopeDenied();
   return FeeRepository.generateStudentInvoice(
     {
       ...dto,
@@ -108,12 +134,15 @@ export async function generateBatchInvoicesAction(dto: {
 }): Promise<Result<{ generatedCount: number; skippedCount: number }>> {
   const guard = await requirePermission("MANAGE_FEES");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success || !(await requireStructureScope(guard.data, dto.feeStructureId)).success) return scopeDenied();
   return FeeRepository.generateBatchInvoices(
     {
       ...dto,
       generatedById: guard.data.id,
     },
-    { id: guard.data.id, role: guard.data.role }
+    { id: guard.data.id, role: guard.data.role },
+    scope.data ?? undefined
   );
 }
 
@@ -123,6 +152,7 @@ export async function cancelStudentInvoiceAction(
 ): Promise<Result<{ invoiceId: string; invoiceNumber: string; status: string }>> {
   const guard = await requirePermission("MANAGE_FEES");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedInvoice(guard.data, invoiceId)).success) return scopeDenied();
   return FeeRepository.cancelStudentInvoice(invoiceId, reason, {
     id: guard.data.id,
     role: guard.data.role,
@@ -134,6 +164,7 @@ export async function recordFeePaymentAction(
 ): Promise<Result<PaymentReceiptResult>> {
   const guard = await requirePermission("COLLECT_FEES");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedInvoice(guard.data, dto.invoiceId)).success) return scopeDenied();
   return FeeRepository.recordFeePayment(
     {
       ...dto,
@@ -160,6 +191,12 @@ export async function getStudentFeeLedgerAction(
   }
 
   let targetStudentId = studentId;
+  if (user.role === "ACADEMIC_ADMIN") {
+    const target = await requireScopedStudent(user, studentId);
+    const scope = await getProgrammeScope(user);
+    if (!target.success || !target.data || !scope.success || !scope.data) return scopeDenied();
+    return FeeRepository.getStudentFeeLedger(target.data, undefined, scope.data);
+  }
   if (user.role === "STUDENT_VIEWER") {
     if (!user.studentId) {
       return {
@@ -185,8 +222,10 @@ export async function getDefaulterListAction(filters?: {
   programmeId?: string;
 }): Promise<Result<DefaulterItem[]>> {
   const guard = await requirePermission("MANAGE_FEES");
-  if (!guard.success) return guard as Result<never>;
-  return FeeRepository.getDefaulterList(filters);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return FeeRepository.getDefaulterList(filters, scope.data ?? undefined);
 }
 
 export async function getFinanceInvoicesAction(filters?: {
@@ -195,8 +234,10 @@ export async function getFinanceInvoicesAction(filters?: {
   status?: string;
 }): Promise<Result<InvoiceDirectoryItem[]>> {
   const guard = await requirePermission("MANAGE_FEES");
-  if (!guard.success) return guard as Result<never>;
-  return FeeRepository.getInvoicesDirectory(filters);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return FeeRepository.getInvoicesDirectory(filters, scope.data ?? undefined);
 }
 
 export async function getFinanceReceiptsAction(filters?: {
@@ -204,8 +245,10 @@ export async function getFinanceReceiptsAction(filters?: {
   paymentMethod?: string;
 }): Promise<Result<ReceiptDirectoryItem[]>> {
   const guard = await requirePermission("MANAGE_FEES");
-  if (!guard.success) return guard as Result<never>;
-  return FeeRepository.getReceiptsDirectory(filters);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return FeeRepository.getReceiptsDirectory(filters, scope.data ?? undefined);
 }
 
 export async function getPrintableReceiptAction(
@@ -223,6 +266,10 @@ export async function getPrintableReceiptAction(
     };
   }
 
+  if (user.role === "ACADEMIC_ADMIN") {
+    const receipt = await prisma.feeReceipt.findUnique({ where: { id: receiptId }, select: { invoiceId: true } });
+    if (!receipt || !(await requireScopedInvoice(user, receipt.invoiceId)).success) return scopeDenied();
+  }
   const res = await FeeRepository.getReceiptById(receiptId);
   if (!res.success || !res.data) {
     return res;
@@ -246,4 +293,10 @@ export async function getPrintableReceiptAction(
   }
 
   return res;
+}
+
+async function requireStructureScope(user: { role: string }, id: string) {
+  if (user.role !== "ACADEMIC_ADMIN") return { success: true };
+  const structure = await prisma.feeStructure.findUnique({ where: { id }, select: { programmeId: true } });
+  return structure ? requireScopedProgramme(user, structure.programmeId) : scopeDenied();
 }

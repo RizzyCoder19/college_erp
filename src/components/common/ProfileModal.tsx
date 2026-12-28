@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
 import { IdentityPhoto } from "@/components/common/IdentityPhoto";
+import { formatDisplayName } from "@/lib/utils/displayIdentity";
 import { loginAction, logoutAction, getCurrentUserAction } from "@/lib/actions/auth";
 import { AuthenticatedUser } from "@/lib/auth/session";
 
@@ -91,7 +92,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
       aria-modal="true"
     >
       <div
-        className="relative w-full max-w-lg rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10 border border-slate-200 overflow-hidden"
+        className="relative w-full max-w-lg rounded-2xl rpihm-glass-popover overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Navy Header Banner with Camouflage Background & Hover Zoom */}
@@ -118,7 +119,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
             
             <div className="flex items-center space-x-4">
               <IdentityPhoto
-                fullName={currentUser ? currentUser.fullName : "Guest User"}
+                fullName={formatDisplayName(currentUser?.fullName, currentUser?.role)}
                 photoUrl={currentUser?.photoUrl ?? null}
                 status={currentUser?.photoStatus ?? "NONE"}
                 size="md"

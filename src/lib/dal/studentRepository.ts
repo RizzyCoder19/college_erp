@@ -1,6 +1,7 @@
 import prisma from "@/lib/db";
 import { Student, Enrolment, Programme, Semester, Division, AcademicYear, Prisma, StudentDocument } from "@prisma/client";
 import { resolveViewingAcademicYear } from "@/lib/auth/academicYearContext";
+import type { ProgrammeScope } from "@/lib/auth/programmeScope";
 import { toPaise, fromPaise, sumPaise } from "@/lib/utils/money";
 import { Result, PaginatedResult } from "./types";
 import {
@@ -206,6 +207,9 @@ export interface StudentFilterParams {
   pageSize?: number;
   allowedStudentIds?: string[];
   allowedDivisionIds?: string[];
+  /** Server-derived scope only. Never accept this value from a client action. */
+  scopedStudentIds?: string[];
+  scopedProgrammeIds?: string[];
 }
 
 export type StudentWithEnrolment = Prisma.StudentGetPayload<{
@@ -220,6 +224,7 @@ export type StudentWithEnrolment = Prisma.StudentGetPayload<{
     };
   };
 }> & {
+  photoDocument?: { status: string; studentId: string } | null;
   feeInvoices?: Array<{
     totalDemand: number;
     receipts: Array<{ amountPaid: number }>;
@@ -568,6 +573,9 @@ export class StudentRepository {
       const skip = (page - 1) * pageSize;
 
       const where: Prisma.StudentWhereInput = {};
+      if (params.scopedStudentIds !== undefined) {
+        where.id = { in: params.scopedStudentIds };
+      }
 
       if (params.status && params.status !== "all") {
         where.status = params.status;
@@ -590,7 +598,7 @@ export class StudentRepository {
       }
 
       if (params.allowedStudentIds !== undefined) {
-        where.id = { in: params.allowedStudentIds };
+        where.AND = [{ id: { in: params.allowedStudentIds } }];
       }
 
       if (params.allowedDivisionIds !== undefined) {
@@ -611,7 +619,16 @@ export class StudentRepository {
           take: pageSize,
           orderBy: { rollNumber: "asc" },
           include: {
+            photoDocument: { select: { status: true, studentId: true } },
             enrolments: {
+              ...(params.allowedDivisionIds || params.scopedProgrammeIds
+                ? {
+                    where: {
+                      ...(params.allowedDivisionIds ? { divisionId: { in: params.allowedDivisionIds } } : {}),
+                      ...(params.scopedProgrammeIds ? { programmeId: { in: params.scopedProgrammeIds } } : {}),
+                    },
+                  }
+                : {}),
               include: {
                 academicYear: true,
                 programme: true,
@@ -643,12 +660,13 @@ export class StudentRepository {
   /**
    * Retrieves single student by ID with complete enrolment history.
    */
-  static async getStudentById(id: string): Promise<Result<StudentWithEnrolment>> {
+  static async getStudentById(id: string, programmeIds?: string[], facultyDivisionIds?: string[]): Promise<Result<StudentWithEnrolment>> {
     try {
       let student = await prisma.student.findUnique({
         where: { id },
         include: {
           enrolments: {
+            ...(facultyDivisionIds ? { where: { divisionId: { in: facultyDivisionIds } } } : programmeIds ? { where: { programmeId: { in: programmeIds } } } : {}),
             include: {
               academicYear: true,
               programme: true,
@@ -658,6 +676,8 @@ export class StudentRepository {
             orderBy: { enrolledAt: "desc" },
           },
           feeInvoices: {
+            ...(facultyDivisionIds ? { where: { id: { in: [] } } } : {}),
+            ...(programmeIds ? { where: { feeStructure: { programmeId: { in: programmeIds } } } } : {}),
             include: {
               receipts: true,
             },
@@ -672,6 +692,7 @@ export class StudentRepository {
           },
           include: {
             enrolments: {
+              ...(facultyDivisionIds ? { where: { divisionId: { in: facultyDivisionIds } } } : programmeIds ? { where: { programmeId: { in: programmeIds } } } : {}),
               include: {
                 academicYear: true,
                 programme: true,
@@ -681,6 +702,8 @@ export class StudentRepository {
               orderBy: { enrolledAt: "desc" },
             },
             feeInvoices: {
+              ...(facultyDivisionIds ? { where: { id: { in: [] } } } : {}),
+              ...(programmeIds ? { where: { feeStructure: { programmeId: { in: programmeIds } } } } : {}),
               include: {
                 receipts: true,
               },
@@ -708,7 +731,7 @@ export class StudentRepository {
    */
   static async getStudentDossier360(
     id: string,
-    options?: { academicYearCode?: string; publishedExamsOnly?: boolean }
+    options?: { academicYearCode?: string; publishedExamsOnly?: boolean; programmeScope?: ProgrammeScope; facultyDivisionIds?: string[] }
   ): Promise<Result<StudentDossier360Data>> {
     try {
       const academicYearCode = options?.academicYearCode?.trim();
@@ -725,6 +748,8 @@ export class StudentRepository {
         viewingYearId = resolved.id;
       }
       const publishedExamsOnly = Boolean(options?.publishedExamsOnly);
+      const programmeIds = options?.programmeScope?.programmeIds;
+      const facultyDivisionIds = options?.facultyDivisionIds;
 
       // 1. Locate student by UUID or unique identifiers (PRN / Roll Number)
       let student = await prisma.student.findUnique({
@@ -748,6 +773,7 @@ export class StudentRepository {
 
       const targetId = student.id;
 
+
       // 2. Execute parallel relational queries for enrolments, attendance, fees, exams, and documents
       const [
         enrolments,
@@ -760,7 +786,7 @@ export class StudentRepository {
       ] = await Promise.all([
         // Enrolment history
         prisma.enrolment.findMany({
-          where: { studentId: targetId },
+          where: { studentId: targetId, ...(facultyDivisionIds ? { divisionId: { in: facultyDivisionIds } } : programmeIds ? { programmeId: { in: programmeIds } } : {}) },
           include: {
             academicYear: true,
             programme: true,
@@ -773,7 +799,11 @@ export class StudentRepository {
         prisma.attendanceRecord.findMany({
           where: {
             studentId: targetId,
-            ...(viewingYearId ? { session: { academicYearId: viewingYearId } } : {}),
+            ...(facultyDivisionIds ? { id: { in: [] } } : {}),
+            ...(programmeIds || viewingYearId ? { session: {
+              ...(programmeIds ? { semester: { programmeId: { in: programmeIds } } } : {}),
+              ...(viewingYearId ? { academicYearId: viewingYearId } : {}),
+            } } : {}),
           },
           include: {
             session: {
@@ -791,7 +821,11 @@ export class StudentRepository {
         prisma.studentFeeInvoice.findMany({
           where: {
             studentId: targetId,
-            ...(viewingYearId ? { feeStructure: { academicYearId: viewingYearId } } : {}),
+            ...(facultyDivisionIds ? { id: { in: [] } } : {}),
+            ...(viewingYearId || programmeIds ? { feeStructure: {
+              ...(viewingYearId ? { academicYearId: viewingYearId } : {}),
+              ...(programmeIds ? { programmeId: { in: programmeIds } } : {}),
+            } } : {}),
           },
           include: {
             feeStructure: {
@@ -809,7 +843,11 @@ export class StudentRepository {
         prisma.feeReceipt.findMany({
           where: {
             studentId: targetId,
-            ...(viewingYearId ? { invoice: { feeStructure: { academicYearId: viewingYearId } } } : {}),
+            ...(facultyDivisionIds ? { id: { in: [] } } : {}),
+            ...(viewingYearId || programmeIds ? { invoice: { feeStructure: {
+              ...(viewingYearId ? { academicYearId: viewingYearId } : {}),
+              ...(programmeIds ? { programmeId: { in: programmeIds } } : {}),
+            } } } : {}),
           },
           include: {
             invoice: {
@@ -822,6 +860,8 @@ export class StudentRepository {
         prisma.examResultSummary.findMany({
           where: {
             studentId: targetId,
+            ...(facultyDivisionIds ? { enrolment: { divisionId: { in: facultyDivisionIds } } } : {}),
+            ...(programmeIds ? { semester: { programmeId: { in: programmeIds } } } : {}),
             ...(viewingYearId ? { examSession: { academicYearId: viewingYearId } } : {}),
             ...(publishedExamsOnly ? { approvalStatus: "PUBLISHED" } : {}),
           },
@@ -835,12 +875,15 @@ export class StudentRepository {
           orderBy: { createdAt: "desc" },
         }),
         // Assessment Component Entries (hidden from students unless published)
-        publishedExamsOnly
+        publishedExamsOnly || facultyDivisionIds
           ? Promise.resolve([])
           : prisma.studentAssessmentEntry.findMany({
               where: {
                 studentId: targetId,
-                ...(viewingYearId ? { component: { examSession: { academicYearId: viewingYearId } } } : {}),
+                ...(programmeIds || viewingYearId ? { component: {
+                  ...(programmeIds ? { subject: { semester: { programmeId: { in: programmeIds } } } } : {}),
+                  ...(viewingYearId ? { examSession: { academicYearId: viewingYearId } } : {}),
+                } } : {}),
               },
               include: {
                 component: {
@@ -852,7 +895,7 @@ export class StudentRepository {
               },
               orderBy: { createdAt: "desc" },
             }),
-        this.getStudentDocuments(targetId),
+        facultyDivisionIds ? Promise.resolve({ success: false as const }) : this.getStudentDocuments(targetId),
       ]);
 
       // 3. Process Enrolments & Hierarchy Anomaly Checks
@@ -1297,6 +1340,17 @@ export class StudentRepository {
 
       const targetId = student.id;
 
+      const currentPlacements = student.enrolments.filter(e => e.status === "ENROLLED");
+      const current = currentPlacements.length === 1 ? currentPlacements[0] : null;
+      const requestedPlacement = data.programmeId !== undefined || data.semesterId !== undefined ||
+        data.divisionId !== undefined || data.academicYearId !== undefined;
+      if (requestedPlacement && (!current ||
+        (data.programmeId !== undefined && data.programmeId !== current.programmeId) ||
+        (data.semesterId !== undefined && data.semesterId !== current.semesterId) ||
+        (data.academicYearId !== undefined && data.academicYearId !== current.academicYearId))) {
+        return { success: false, error: "Use the academic progression or authorized transfer workflow for placement changes.", code: "PLACEMENT_WORKFLOW_REQUIRED" };
+      }
+
       // 2. Validate uniqueness constraints against other students
       const conflictConditions: Prisma.StudentWhereInput[] = [];
       const cleanPrn = data.prn ? data.prn.trim().toUpperCase() : undefined;
@@ -1496,7 +1550,7 @@ export class StudentRepository {
    * Identifies semester/programme mismatches and division/semester mismatches
    * without modifying any records.
    */
-  static async diagnoseEnrolmentIntegrity(): Promise<Result<{
+  static async diagnoseEnrolmentIntegrity(where?: Prisma.EnrolmentWhereInput): Promise<Result<{
     totalEnrolmentsChecked: number;
     activeCount?: number;
     completedCount?: number;
@@ -1516,6 +1570,7 @@ export class StudentRepository {
   }>> {
     try {
       const enrolments = await prisma.enrolment.findMany({
+        ...(where ? { where } : {}),
         include: {
           student: true,
           programme: true,
@@ -1627,7 +1682,10 @@ export class StudentRepository {
    * Derives authoritative academic year and semester enrolment distributions from operational database records.
    * Completely query-derived with zero hardcoding.
    */
-  static async getEnrolmentBreakdownSummary(): Promise<Result<EnrolmentBreakdownSummary>> {
+  static async getEnrolmentBreakdownSummary(
+    additionalWhere?: Prisma.EnrolmentWhereInput,
+    allowedProgrammeIds?: string[],
+  ): Promise<Result<EnrolmentBreakdownSummary>> {
     try {
       const activeYear =
         (await prisma.academicYear.findFirst({
@@ -1641,7 +1699,9 @@ export class StudentRepository {
       const yearCode = activeYear?.code || "AY 2026-27";
 
       const enrolments = await prisma.enrolment.findMany({
-        where: yearId ? { academicYearId: yearId } : undefined,
+        where: yearId || additionalWhere
+          ? { AND: [...(yearId ? [{ academicYearId: yearId }] : []), ...(additionalWhere ? [additionalWhere] : [])] }
+          : undefined,
         include: {
           semester: true,
           academicYear: true,
@@ -1693,6 +1753,7 @@ export class StudentRepository {
       }
 
       const allSemesters = await prisma.semester.findMany({
+        where: allowedProgrammeIds ? { programmeId: { in: allowedProgrammeIds } } : undefined,
         select: { semesterNumber: true },
         distinct: ["semesterNumber"],
         orderBy: { semesterNumber: "asc" },
@@ -2101,7 +2162,8 @@ export class StudentRepository {
         destinationDivisionId,
       } = params;
 
-      if (!studentIds || studentIds.length === 0) {
+      const uniqueStudentIds = Array.from(new Set((studentIds || []).filter((id) => Boolean(id && id.trim()))));
+      if (uniqueStudentIds.length === 0) {
         return { success: false, error: "No students selected for cohort progression.", code: "NO_STUDENTS_SELECTED" };
       }
 
@@ -2145,7 +2207,16 @@ export class StudentRepository {
       const destDivision = await prisma.division.findUnique({
         where: { id: destinationDivisionId },
         include: {
-          _count: { select: { enrolments: { where: { status: "ENROLLED" } } } },
+          _count: {
+            select: {
+              enrolments: {
+                where: {
+                  status: "ENROLLED",
+                  academicYearId: destinationAcademicYearId,
+                },
+              },
+            },
+          },
         },
       });
       if (!destDivision || destDivision.semesterId !== destSemester.id) {
@@ -2157,10 +2228,10 @@ export class StudentRepository {
       }
 
       // Check destination division capacity
-      if (destDivision._count.enrolments + studentIds.length > destDivision.maxCapacity) {
+      if (destDivision._count.enrolments + uniqueStudentIds.length > destDivision.maxCapacity) {
         return {
           success: false,
-          error: `DIVISION_CAPACITY_EXCEEDED: Destination division '${destDivision.name}' capacity of ${destDivision.maxCapacity} would be exceeded (current: ${destDivision._count.enrolments}, adding: ${studentIds.length}).`,
+          error: `DIVISION_CAPACITY_EXCEEDED: Destination division '${destDivision.name}' capacity of ${destDivision.maxCapacity} would be exceeded (current: ${destDivision._count.enrolments}, adding: ${uniqueStudentIds.length}).`,
           code: "DIVISION_CAPACITY_EXCEEDED",
         };
       }
@@ -2176,7 +2247,7 @@ export class StudentRepository {
         const successfulIds: string[] = [];
         const failedRecords: Array<CohortProgressionFailure> = [];
 
-        for (const studentId of studentIds) {
+        for (const studentId of uniqueStudentIds) {
           const student = await tx.student.findUnique({
             where: { id: studentId },
             include: {
@@ -2186,6 +2257,7 @@ export class StudentRepository {
                   status: "ENROLLED",
                   ...(sourceAcademicYearId ? { academicYearId: sourceAcademicYearId } : {}),
                 },
+                include: { division: true },
               },
             },
           });
@@ -2200,7 +2272,8 @@ export class StudentRepository {
             continue;
           }
 
-          if (sourceAcademicYearId && student.enrolments.length === 0) {
+          if (student.enrolments.length !== 1 || student.enrolments[0].programmeId !== sourceSemester.programmeId ||
+            student.enrolments[0].division.semesterId !== sourceSemesterId) {
             failedRecords.push({
               id: studentId,
               fullName: student.fullName,
@@ -2241,10 +2314,6 @@ export class StudentRepository {
           });
 
           if (existingDest) {
-            if (existingDest.status === "ENROLLED") {
-              successfulIds.push(studentId);
-              continue;
-            }
             failedRecords.push({
               id: studentId,
               ...studentMeta,
@@ -2255,15 +2324,35 @@ export class StudentRepository {
             continue;
           }
 
+          const sourceEnrolment = student.enrolments[0];
+          const conflictingActiveInDestYear = await tx.enrolment.findFirst({
+            where: {
+              studentId,
+              academicYearId: destinationAcademicYearId,
+              status: "ENROLLED",
+              id: { not: sourceEnrolment.id },
+            },
+            select: { id: true, semesterId: true },
+          });
+          if (conflictingActiveInDestYear) {
+            failedRecords.push({
+              id: studentId,
+              ...studentMeta,
+              code: "CONFLICTING_ACTIVE_ENROLMENT",
+              reason: "Candidate already holds another active ENROLLED record in the destination academic year.",
+              guidance: "Resolve or archive the conflicting active enrolment before executing progression.",
+            });
+            continue;
+          }
+
           // Verify published examination results and unratified ATKT policy
           const latestExamResult = await tx.examResultSummary.findFirst({
             where: {
               studentId,
               semesterId: sourceSemesterId,
+              enrolmentId: student.enrolments[0].id,
               ...(examSessionId ? { examSessionId } : {}),
-              ...(!examSessionId && sourceAcademicYearId
-                ? { examSession: { academicYearId: sourceAcademicYearId } }
-                : {}),
+              examSession: { academicYearId: student.enrolments[0].academicYearId },
             },
             orderBy: { createdAt: "desc" },
           });
@@ -2323,16 +2412,23 @@ export class StudentRepository {
             continue;
           }
 
-          // Archive source active enrolment(s) as COMPLETED
-          await tx.enrolment.updateMany({
+          // Archive exact source active enrolment as COMPLETED (preserving historical record)
+          const archived = await tx.enrolment.updateMany({
             where: {
-              studentId,
-              semesterId: sourceSemesterId,
+              id: sourceEnrolment.id,
               status: "ENROLLED",
-              ...(sourceAcademicYearId ? { academicYearId: sourceAcademicYearId } : {}),
             },
             data: { status: "COMPLETED" },
           });
+          if (archived.count !== 1) {
+            failedRecords.push({
+              id: studentId,
+              ...studentMeta,
+              code: "SOURCE_ENROLMENT_NOT_FOUND",
+              reason: "Source active enrolment could not be archived atomically.",
+            });
+            continue;
+          }
 
           // Create new destination enrolment
           await tx.enrolment.create({
@@ -2358,7 +2454,7 @@ export class StudentRepository {
         }
 
         return {
-          totalProcessed: studentIds.length,
+          totalProcessed: uniqueStudentIds.length,
           successfulIds,
           failedRecords,
           destinationSemesterNumber: destSemester.semesterNumber,
@@ -2383,109 +2479,30 @@ export class StudentRepository {
     destinationDivisionId: string;
   }): Promise<Result<StudentWithEnrolment>> {
     try {
-      const { studentId, destinationAcademicYearId, destinationSemesterId, destinationDivisionId } = params;
-
-      const student = await prisma.student.findUnique({
-        where: { id: studentId },
-        include: {
-          enrolments: {
-            orderBy: { enrolledAt: "desc" },
-            include: { semester: true },
-          },
-        },
+      const active = await prisma.enrolment.findMany({
+        where: { studentId: params.studentId, status: "ENROLLED" },
+        select: { id: true, semesterId: true, academicYearId: true },
+        take: 2,
       });
-
-      if (!student) {
-        return { success: false, error: "Student not found in institutional database.", code: "NOT_FOUND" };
+      if (active.length !== 1) {
+        return { success: false, error: "Exactly one active source enrolment is required.", code: "SOURCE_ENROLMENT_NOT_FOUND" };
       }
-
-      const destSemester = await prisma.semester.findUnique({
-        where: { id: destinationSemesterId },
-        include: { programme: true },
+      const result = await this.executeCohortProgression({
+        studentIds: [params.studentId],
+        sourceSemesterId: active[0].semesterId,
+        sourceAcademicYearId: active[0].academicYearId,
+        destinationAcademicYearId: params.destinationAcademicYearId,
+        destinationSemesterId: params.destinationSemesterId,
+        destinationDivisionId: params.destinationDivisionId,
       });
-      if (!destSemester) {
-        return { success: false, error: "Destination semester not found.", code: "SEMESTER_NOT_FOUND" };
+      if (!result.success || !result.data) return result as Result<never>;
+      if (!result.data.successfulIds.includes(params.studentId)) {
+        const failure = result.data.failedRecords[0];
+        return { success: false, error: failure?.reason || "Student progression was rejected.", code: failure?.code || "PROGRESSION_REJECTED" };
       }
-
-      const destDivision = await prisma.division.findUnique({
-        where: { id: destinationDivisionId },
-      });
-      if (!destDivision || destDivision.semesterId !== destSemester.id) {
-        return { success: false, error: "Division does not match destination semester.", code: "DIVISION_SEMESTER_MISMATCH" };
-      }
-
-      const result = await prisma.$transaction(async (tx) => {
-        // Archive prior active enrolments as COMPLETED
-        const activeEnrolments = student.enrolments.filter((e) => e.status === "ENROLLED");
-        for (const enr of activeEnrolments) {
-          await tx.enrolment.update({
-            where: { id: enr.id },
-            data: { status: "COMPLETED" },
-          });
-        }
-
-        // Check if enrolment for this destination term already exists
-        const existing = await tx.enrolment.findUnique({
-          where: {
-            studentId_academicYearId_semesterId: {
-              studentId,
-              academicYearId: destinationAcademicYearId,
-              semesterId: destinationSemesterId,
-            },
-          },
-        });
-
-        if (existing) {
-          await tx.enrolment.update({
-            where: { id: existing.id },
-            data: {
-              divisionId: destinationDivisionId,
-              status: "ENROLLED",
-            },
-          });
-        } else {
-          await tx.enrolment.create({
-            data: {
-              studentId,
-              academicYearId: destinationAcademicYearId,
-              programmeId: destSemester.programmeId,
-              semesterId: destinationSemesterId,
-              divisionId: destinationDivisionId,
-              status: "ENROLLED",
-            },
-          });
-        }
-
-        const updatedStudent = await tx.student.update({
-          where: { id: studentId },
-          data: {
-            currentSemester: destSemester.semesterNumber,
-          },
-          include: {
-            enrolments: {
-              include: {
-                academicYear: true,
-                programme: true,
-                semester: true,
-                division: true,
-              },
-              orderBy: { enrolledAt: "desc" },
-            },
-            feeInvoices: {
-              include: {
-                receipts: true,
-              },
-            },
-          },
-        });
-
-        return updatedStudent;
-      });
-
-      return { success: true, data: result };
+      return this.getStudentById(params.studentId);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to progress student";
-      return { success: false, error: msg };
+      return { success: false, error: err instanceof Error ? err.message : "Failed to progress student" };
     }
   }
 

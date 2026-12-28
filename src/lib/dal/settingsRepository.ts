@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import prisma from "@/lib/db";
+import { displaySqliteDatabasePath, resolveSqliteDatabasePath } from "@/lib/sqliteDatabasePath";
 import { Result } from "./types";
 
 export interface AcademicTermItem {
@@ -369,11 +370,15 @@ export class SettingsRepository {
         };
       }
 
-      const dbPath = path.resolve(process.cwd(), "prisma/dev.db");
+      const projectDirectory = process.cwd();
+      const dbPath = resolveSqliteDatabasePath(
+        process.env.DATABASE_URL,
+        path.resolve(projectDirectory, "prisma"),
+      );
       let fileSizeBytes = 0;
       let sha256Hash = "";
 
-      if (fs.existsSync(dbPath)) {
+      if (dbPath && fs.existsSync(dbPath)) {
         const stats = fs.statSync(dbPath);
         fileSizeBytes = stats.size;
         const fileBuf = fs.readFileSync(dbPath);
@@ -454,7 +459,7 @@ export class SettingsRepository {
         success: true,
         data: {
           provider,
-          databasePath: "prisma/dev.db",
+          databasePath: dbPath ? displaySqliteDatabasePath(dbPath, projectDirectory) : "SQLite file unavailable",
           fileSizeBytes,
           sha256Hash,
           integrityCheck,
@@ -465,6 +470,7 @@ export class SettingsRepository {
           totalActiveSessions,
           tableCounts,
           backupSnapshots,
+          ...(!dbPath ? { diagnosticsNote: "The configured SQLite datasource does not identify a local file." } : {}),
         },
       };
     } catch (error: unknown) {

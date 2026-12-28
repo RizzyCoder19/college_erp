@@ -3,6 +3,7 @@
 import prisma from "@/lib/db";
 import { requireAuth, requirePermission } from "@/lib/auth/guards";
 import type { AuthenticatedUser } from "@/lib/auth/session";
+import { getProgrammeScope, scopeDenied } from "@/lib/auth/programmeScope";
 import {
   ReportsRepository,
   ReportFilterOptions,
@@ -14,6 +15,8 @@ import {
   FinanceCollectionReportData,
   DefaulterReportItem,
   ProgrammeEnrolmentReportItem,
+  FacultyWorkloadReportData,
+  PlacementSummaryReportData,
 } from "@/lib/dal/reportsRepository";
 import { Result } from "@/lib/dal/types";
 
@@ -74,7 +77,14 @@ async function resolveReportAccessScope(
   filters: ReportFilterParams,
   requestedStudentId?: string
 ): Promise<Result<ReportAccessScope>> {
-  if (user.role === "SYSTEM_ADMIN" || user.role === "ACADEMIC_ADMIN") {
+  if (user.role === "ACADEMIC_ADMIN") {
+    const scope = await getProgrammeScope(user);
+    if (!scope.success || !scope.data) return scopeDenied();
+    if ((filters.programmeId && filters.programmeId !== "all" && !scope.data.programmeIds.includes(filters.programmeId)) ||
+      (requestedStudentId && !scope.data.studentIds.includes(requestedStudentId))) return scopeDenied();
+    return { success: true, data: { mode: "PROGRAMME_SCOPED", programmeScope: scope.data } };
+  }
+  if (user.role === "SYSTEM_ADMIN") {
     return { success: true, data: { mode: "INSTITUTION_WIDE" } };
   }
 
@@ -271,8 +281,10 @@ async function resolveReportAccessScope(
  */
 export async function getReportFilterOptionsAction(): Promise<Result<ReportFilterOptions>> {
   const guard = await requireAuth();
-  if (!guard.success) return guard as Result<never>;
-  return ReportsRepository.getFilterOptions();
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return ReportsRepository.getFilterOptions(scope.data ?? undefined);
 }
 
 /**
@@ -351,8 +363,10 @@ export async function getFinanceCollectionReportAction(
   filters: ReportFilterParams = {}
 ): Promise<Result<FinanceCollectionReportData>> {
   const guard = await requirePermission("MANAGE_FEES");
-  if (!guard.success) return guard as Result<never>;
-  return ReportsRepository.getFinanceCollectionReport(filters);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return ReportsRepository.getFinanceCollectionReport(filters, scope.data ?? undefined);
 }
 
 /**
@@ -362,17 +376,79 @@ export async function getDefaultersReportAction(
   filters: ReportFilterParams = {}
 ): Promise<Result<DefaulterReportItem[]>> {
   const guard = await requirePermission("MANAGE_FEES");
-  if (!guard.success) return guard as Result<never>;
-  return ReportsRepository.getDefaultersReport(filters);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return ReportsRepository.getDefaultersReport(filters, scope.data ?? undefined);
 }
 
 /**
  * Programme and enrolment demographic summary.
  */
-export async function getProgrammeEnrolmentReportAction(): Promise<
-  Result<ProgrammeEnrolmentReportItem[]>
-> {
+export async function getProgrammeEnrolmentReportAction(
+  filters: { academicYearId?: string } = {}
+): Promise<Result<ProgrammeEnrolmentReportItem[]>> {
   const guard = await requirePermission("MANAGE_ACADEMICS");
-  if (!guard.success) return guard as Result<never>;
-  return ReportsRepository.getProgrammeEnrolmentReport();
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const sanitized = sanitizeReportFilters(filters);
+  if (!sanitized.success || !sanitized.data) return sanitized as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return ReportsRepository.getProgrammeEnrolmentReport(scope.data ?? undefined, {
+    academicYearId: sanitized.data.filters.academicYearId,
+  });
+}
+
+/**
+ * Batch 3 (B2) / G.7.2: Authoritative TeachingAssignment workload summary report.
+ * Renamed from getFacultyWorkloadReportAction to eliminate naming collision with
+ * src/lib/actions/workloadActions.ts (which computes semester timetable workload).
+ * - STUDENT_VIEWER: denied
+ * - FACULTY_MEMBER: own assignments only
+ * - ACADEMIC_ADMIN: provisional programme scope
+ * - SYSTEM_ADMIN: institution-wide
+ */
+export async function getFacultyAssignmentWorkloadReportAction(
+  filters: { academicYearId?: string } = {}
+): Promise<Result<FacultyWorkloadReportData>> {
+  const guard = await requireAuth();
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const user = guard.data;
+
+  if (user.role === "STUDENT_VIEWER") {
+    return scopeDenied();
+  }
+  if (user.role === "FACULTY_MEMBER") {
+    if (!user.staffId) {
+      return { success: false, error: "Faculty profile is not linked.", code: "UNLINKED_STAFF" };
+    }
+    return ReportsRepository.getFacultyWorkloadReport({
+      academicYearId: filters.academicYearId,
+      staffId: user.staffId,
+    });
+  }
+  const scope = await getProgrammeScope(user);
+  if (!scope.success) return scopeDenied();
+  return ReportsRepository.getFacultyWorkloadReport(
+    { academicYearId: filters.academicYearId },
+    scope.data ?? undefined
+  );
+}
+
+/**
+ * Batch 3 (B3): Placement summary report (admin & HOD only; scoped for HOD).
+ */
+export async function getPlacementSummaryReportAction(): Promise<
+  Result<PlacementSummaryReportData>
+> {
+  const guard = await requireAuth();
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const user = guard.data;
+
+  if (user.role !== "SYSTEM_ADMIN" && user.role !== "ACADEMIC_ADMIN") {
+    return scopeDenied();
+  }
+  const scope = await getProgrammeScope(user);
+  if (!scope.success) return scopeDenied();
+  return ReportsRepository.getPlacementSummaryReport(scope.data ?? undefined);
 }

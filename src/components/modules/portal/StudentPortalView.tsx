@@ -4,6 +4,8 @@ import React, { useState, useEffect, useTransition } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
+import { TactileButton } from "@/components/ui/tactile";
+import { GlassSurface } from "@/components/ui/glass";
 import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 import { StudentDocumentsTab } from "@/components/modules/students/StudentDocumentsTab";
 import {
@@ -25,6 +27,9 @@ import { getRecipientNoticesAction } from "@/lib/actions/notices";
 import { RecipientNoticeDetailModal } from "@/components/modules/portal/RecipientNoticeDetailModal";
 import { StudentTodayScheduleWidget } from "@/components/modules/portal/StudentTodayScheduleWidget";
 import { PortalCalendarView } from "@/components/modules/portal/PortalCalendarView";
+import { StudentLearningResourcesView } from "@/components/modules/portal/StudentLearningResourcesView";
+import { LeaveManagementPanel } from "@/components/modules/attendance/LeaveManagementPanel";
+import { SupportTicketingPanel } from "@/components/modules/help/SupportTicketingPanel";
 
 interface StudentPortalViewProps {
   initialProfile: StudentSelfProfileData;
@@ -38,8 +43,11 @@ type TabType =
   | "examinations"
   | "fees"
   | "documents"
+  | "resources"
   | "notices"
-  | "calendar";
+  | "calendar"
+  | "leave"
+  | "support";
 
 interface ReceiptModalData {
   id: string;
@@ -134,15 +142,27 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
     }
   };
 
-  // Sync tab state with URL parameter without triggering expensive Next.js RSC re-renders
-  const handleTabChange = (tab: TabType) => {
-    setActiveTab(tab);
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href);
-      url.searchParams.set("tab", tab);
-      window.history.replaceState(null, "", url.pathname + url.search);
-    }
+  const validStudentTabs = React.useMemo(
+    () =>
+      new Set<TabType>([
+        "overview",
+        "academics",
+        "timetable",
+        "attendance",
+        "examinations",
+        "fees",
+        "documents",
+        "resources",
+        "notices",
+        "calendar",
+        "leave",
+        "support",
+      ]),
+    []
+  );
 
+  // Lazy load data for a target tab when not already fetched
+  const ensureTabData = (tab: TabType) => {
     if (tab === "notices" && !notices && !isLoadingNotices) {
       fetchNotices();
     }
@@ -227,6 +247,28 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
           setIsLoadingFeeLedger(false);
         });
     }
+  };
+
+  // Synchronize activeTab when URL query param changes (Sidebar <Link> clicks, Back/Forward, direct nav)
+  useEffect(() => {
+    const rawTab = searchParams.get("tab") as TabType | null;
+    const nextTab: TabType = rawTab && validStudentTabs.has(rawTab) ? rawTab : "overview";
+    setActiveTab((prev) => (prev === nextTab ? prev : nextTab));
+    ensureTabData(nextTab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, validStudentTabs]);
+
+  // Sync tab state with URL parameter using pushState so Back/Forward and Sidebar stay in sync
+  const handleTabChange = (tab: TabType) => {
+    setActiveTab(tab);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("tab") !== tab) {
+        url.searchParams.set("tab", tab);
+        window.history.pushState(null, "", url.pathname + url.search);
+      }
+    }
+    ensureTabData(tab);
   };
 
   // Preload/refetch year-dependent datasets when selected academic year changes
@@ -323,7 +365,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
         if (!active) return;
         if (res.success && res.data) setNotices(res.data);
       })
-      .catch(() => {});
+      .catch(() => { });
 
     const handleNoticeStateChange = () => {
       getRecipientNoticesAction().then((res) => {
@@ -412,203 +454,197 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
     return true;
   });
 
+  const firstName = student.fullName.split(" ").filter(Boolean)[0] || student.fullName;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* =========================================================================
-          1. PRESTIGE ACADEMIC CREDENTIAL HEADER (University Identity & Vital Stats)
+          1. WELCOMING STUDENT CAMPUS HEADER (Bright, Personal, High-Contrast)
           ========================================================================= */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#071322] via-[#0B1928] to-[#122842] text-white p-6 sm:p-8 shadow-xl border border-slate-800">
-        <div className="absolute top-0 right-0 -mr-16 -mt-16 w-64 h-64 bg-radial from-blue-500/10 via-transparent to-transparent rounded-full pointer-events-none"></div>
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="flex items-start sm:items-center space-x-4 sm:space-x-5">
-            {/* Student Credential Avatar with Verified Laurel Seal */}
-            <div className="relative">
-              <div
-                className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl bg-gradient-to-tr from-[#1657D9] via-blue-600 to-indigo-600 border-2 border-white/20 flex items-center justify-center font-bold text-xl sm:text-2xl text-white shadow-lg shrink-0 tracking-wider"
-                aria-label={`Initials: ${initials}`}
-              >
-                {initials}
-              </div>
-              <div className="absolute -bottom-1 -right-1 h-6 w-6 rounded-full bg-emerald-500 border-2 border-[#0B1928] flex items-center justify-center shadow-xs">
-                <Icon name="check" className="h-3.5 w-3.5 text-white" />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <div className="flex items-center space-x-2 text-[10px] font-bold uppercase tracking-wider text-blue-300/80">
-                <span>R.P. Institute of Hospitality & Management</span>
-                <span>•</span>
-                <span>Univ. of Mumbai</span>
+      <div className="relative overflow-hidden rounded-2xl bg-white border border-slate-200 shadow-xs">
+        <div className="h-1.5 w-full bg-gradient-to-r from-[#0B1528] via-[#1657D9] to-[#D92534]" />
+        <div className="p-5 sm:p-7 space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="flex items-start sm:items-center gap-4">
+              {/* Student Avatar */}
+              <div className="relative shrink-0">
+                <div
+                  className="h-16 w-16 sm:h-18 sm:w-18 rounded-2xl bg-[#0B1528] border border-slate-200 flex items-center justify-center font-bold text-xl text-white shadow-sm tracking-wider"
+                  aria-label={`Initials: ${initials}`}
+                >
+                  {initials}
+                </div>
+                <div
+                  className="absolute -bottom-1 -right-1 h-5 w-5 rounded-full bg-emerald-500 border-2 border-white flex items-center justify-center shadow-2xs"
+                  title="Active Student Record"
+                >
+                  <Icon name="check" className="h-3 w-3 text-white" />
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-                  {student.fullName}
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-blue-50 text-[#1657D9] border border-blue-200">
+                    Student Portal
+                  </span>
+                  <span
+                    className={`text-[12px] font-semibold px-2.5 py-0.5 rounded-full border ${student.status === "ACTIVE"
+                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                      : "bg-slate-100 text-slate-700 border-slate-200"
+                      }`}
+                  >
+                    {activePlacement?.status || student.status}
+                  </span>
+                  {activePlacement?.academicYearCode && (
+                    <span className="text-[12px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-mono">
+                      AY {activePlacement.academicYearCode}
+                    </span>
+                  )}
+                </div>
+
+                <h1 className="text-xl sm:text-2xl font-bold font-serif tracking-tight text-[#0B1528]">
+                  Welcome back, {firstName}
                 </h1>
-                <span
-                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
-                    student.status === "ACTIVE"
-                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/30"
-                      : "bg-slate-500/20 text-slate-300 border-slate-400/30"
-                  }`}
-                  >
-                  {activePlacement?.status || student.status}
-                </span>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-400/30 font-mono">
-                  {activePlacement?.academicYearCode || "Academic year unavailable"}
-                </span>
-              </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
-                <span className="flex items-center space-x-1.5">
-                  <span className="text-slate-400 font-medium">PRN:</span>
-                  <strong className="font-mono text-white bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700/60">{student.prn}</strong>
-                </span>
-                <span className="text-slate-600">•</span>
-                <span className="flex items-center space-x-1.5">
-                  <span className="text-slate-400 font-medium">Roll No:</span>
-                  <strong className="font-mono text-white bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700/60">{student.rollNumber}</strong>
-                </span>
-              </div>
-
-              {activePlacement && (
-                <p className="text-xs text-blue-200/90 font-medium pt-0.5">
-                  {activePlacement.programmeName} • Semester {activePlacement.semesterNumber} ({activePlacement.divisionName})
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* Four High-Contrast Vital Stat Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 lg:pt-0 border-t lg:border-t-0 border-slate-800">
-            <div className="bg-[#0B1528]/80 backdrop-blur-xs rounded-xl p-3 border border-slate-800/90 min-w-[120px]">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                Curricular Load
-              </span>
-              <p className="text-sm font-extrabold text-white mt-1">
-                {curriculum
-                  ? `${curriculum.activeSubjects.length} subjects`
-                  : isLoadingCurriculum
-                    ? "Loading..."
-                    : "Unavailable"}
-              </p>
-              <span className="text-[10px] text-blue-400 font-medium">Semester curriculum, not registrations</span>
-            </div>
-
-            <div className="bg-[#0B1528]/80 backdrop-blur-xs rounded-xl p-3 border border-slate-800/90 min-w-[120px]">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                Fee Clearance
-              </span>
-              <p className="text-sm font-extrabold text-emerald-400 mt-1 flex items-center space-x-1">
-                <span>
-                  {feeLedger
-                    ? `₹${feeLedger.summary.outstandingBalance.toLocaleString("en-IN")} Due`
-                    : isLoadingFeeLedger
-                      ? "Loading..."
-                      : "Unavailable"}
-                </span>
-                {feeLedger?.summary.feeClearanceStatus === "CLEARED" && (
-                  <Icon name="check-circle" className="h-3.5 w-3.5 text-emerald-400" />
+                {activePlacement && (
+                  <p className="text-[14px] text-slate-700 font-medium">
+                    {activePlacement.programmeName} • Semester {activePlacement.semesterNumber} ({activePlacement.divisionName})
+                  </p>
                 )}
-              </p>
-              <span className="text-[10px] text-slate-400 font-medium">
-                {feeLedger?.summary.feeClearanceStatus.replaceAll("_", " ") || feeLedgerError || "Fee ledger status"}
-              </span>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-600 rpihm-tabular">
+                  <span>
+                    PRN: <strong className="font-mono text-[#0B1528]">{student.prn}</strong>
+                  </span>
+                  <span className="text-slate-300" aria-hidden="true">|</span>
+                  <span>
+                    Roll No: <strong className="font-mono text-[#0B1528]">{student.rollNumber}</strong>
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <div className="bg-[#0B1528]/80 backdrop-blur-xs rounded-xl p-3 border border-slate-800/90 min-w-[120px]">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                Compliance
-              </span>
-              <p className="text-sm font-extrabold text-blue-300 mt-1">
-                {documentsSummary.verifiedCount} Verified
-              </p>
-              <span className="text-[10px] text-slate-400 font-medium">{documentsSummary.totalCount} Documents</span>
-            </div>
+            {/* Compact Glass Quick-Glance Summary */}
+            <GlassSurface className="rounded-2xl border border-slate-200/80 shrink-0">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rpihm-tabular">
+                <div className="min-w-[92px]">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Subjects
+                  </span>
+                  <p className="text-[17px] font-bold text-[#0B1528] mt-0.5">
+                    {curriculum
+                      ? `${curriculum.activeSubjects.length}`
+                      : isLoadingCurriculum
+                        ? "…"
+                        : "—"}
+                  </p>
+                  <span className="text-[12px] text-slate-500">Semester plan</span>
+                </div>
 
-            <div className="bg-[#0B1528]/80 backdrop-blur-xs rounded-xl p-3 border border-slate-800/90 min-w-[120px]">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                Academic Mentor
-              </span>
-              <p className="text-xs font-bold text-slate-200 mt-1 truncate" title={student.mentorFaculty || "Not assigned"}>
-                {student.mentorFaculty || "Not assigned"}
-              </p>
-              <span className="text-[10px] text-slate-400 font-medium">Recorded mentor</span>
-            </div>
+                <div className="min-w-[100px]">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Fee Balance
+                  </span>
+                  <p className={`text-[17px] font-bold mt-0.5 ${feeLedger?.summary.outstandingBalance === 0 ? "text-emerald-700" : "text-[#0B1528]"}`}>
+                    {feeLedger
+                      ? `₹${feeLedger.summary.outstandingBalance.toLocaleString("en-IN")}`
+                      : isLoadingFeeLedger
+                        ? "…"
+                        : "—"}
+                  </p>
+                  <span className="text-[12px] text-slate-500">
+                    {feeLedger?.summary.feeClearanceStatus.replaceAll("_", " ") || "Ledger"}
+                  </span>
+                </div>
+
+                <div className="min-w-[88px]">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Documents
+                  </span>
+                  <p className="text-[17px] font-bold text-[#1657D9] mt-0.5">
+                    {documentsSummary.verifiedCount}/{documentsSummary.totalCount}
+                  </p>
+                  <span className="text-[12px] text-slate-500">Verified</span>
+                </div>
+
+                <div className="min-w-[100px]">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Mentor
+                  </span>
+                  <p className="text-[14px] font-bold text-[#0B1528] mt-1 truncate" title={student.mentorFaculty || "Not assigned"}>
+                    {student.mentorFaculty || "Not assigned"}
+                  </p>
+                  <span className="text-[12px] text-slate-500">Assigned</span>
+                </div>
+              </div>
+            </GlassSurface>
           </div>
+
+          {/* =====================================================================
+              2. STUDENT NAVIGATION BAR (Friendly Labels, Smooth Mobile Scroll)
+              ===================================================================== */}
+          <nav
+            className="flex items-center gap-1.5 overflow-x-auto pt-4 border-t border-slate-100"
+            aria-label="Student Portal Navigation"
+          >
+            {[
+              { id: "overview", label: "Home", icon: "dashboard" },
+              { id: "academics", label: "My Academics", icon: "academic-cap", count: curriculum ? curriculum.activeSubjects.length : undefined },
+              { id: "timetable", label: "Timetable", icon: "calendar" },
+              { id: "attendance", label: "Attendance", icon: "clipboard-check" },
+              { id: "examinations", label: "Examinations", icon: "award" },
+              { id: "fees", label: "Fees", icon: "currency-rupee" },
+              { id: "documents", label: "Documents", icon: "document-duplicate", count: documentsSummary.totalCount },
+              { id: "resources", label: "Learning Resources", icon: "book-open" },
+              { id: "notices", label: "Notices", icon: "bell" },
+              { id: "calendar", label: "Calendar", icon: "calendar" },
+              { id: "leave", label: "Leave", icon: "calendar" },
+              { id: "support", label: "Support", icon: "question-mark-circle" },
+            ].map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  id={`tab-btn-${tab.id}`}
+                  onClick={() => handleTabChange(tab.id as TabType)}
+                  className={`py-2 px-3.5 inline-flex items-center gap-2 rounded-xl text-[13px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${isActive
+                    ? "bg-[#0B1528] text-white shadow-xs"
+                    : "bg-slate-100/80 text-slate-700 hover:bg-slate-200/80"
+                    }`}
+                >
+                  <Icon
+                    name={tab.icon}
+                    className={`h-4 w-4 shrink-0 ${isActive ? "text-blue-200" : "text-slate-500"}`}
+                  />
+                  <span>{tab.label}</span>
+                  {tab.id === "notices" && (pendingAckCount > 0 || unreadNoticesCount > 0) && (
+                    <span className="flex items-center gap-1">
+                      {pendingAckCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#D92534] text-white font-bold text-[11px] leading-none" title="Pending mandatory acknowledgements">
+                          {pendingAckCount}
+                        </span>
+                      )}
+                      {unreadNoticesCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#1657D9] text-white font-bold text-[11px] leading-none" title="Unread notices">
+                          {unreadNoticesCount}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                  {tab.count !== undefined && (
+                    <span
+                      className={`py-0.5 px-1.5 rounded-full text-[11px] font-mono font-semibold leading-none ${isActive ? "bg-white/20 text-white" : "bg-white text-slate-700 border border-slate-200"
+                        }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
         </div>
-      </div>
-
-      {/* =========================================================================
-          2. WORKSPACE NAVIGATION SEGMENTED TABS (Sleek High-Contrast Bar)
-          ========================================================================= */}
-      <div className="bg-card-comfort rounded-xl border border-comfort p-1.5 shadow-2xs">
-        <nav className="flex space-x-1 sm:space-x-2 overflow-x-auto" aria-label="Student Portal Tabs">
-          {[
-            { id: "overview", label: "Academic Command Centre", icon: "dashboard" },
-            { id: "academics", label: "Academics & Curriculum", icon: "academic-cap", count: curriculum ? curriculum.activeSubjects.length : undefined },
-            { id: "timetable", label: "Class Schedule", icon: "calendar" },
-            { id: "attendance", label: "Attendance Ledger", icon: "clipboard-check" },
-            { id: "examinations", label: "Examinations", icon: "award" },
-            { id: "fees", label: "Fee Ledger", icon: "currency-rupee" },
-            { id: "documents", label: "Compliance Vault", icon: "document-duplicate", count: documentsSummary.totalCount },
-            { id: "notices", label: "Notices & Circulars", icon: "bell" },
-            { id: "calendar", label: "Events & Calendar", icon: "calendar" },
-          ].map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                id={`tab-btn-${tab.id}`}
-                onClick={() => handleTabChange(tab.id as TabType)}
-                className={`py-2 px-3 sm:px-3.5 inline-flex items-center space-x-2 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
-                  isActive
-                    ? "bg-[#1657D9] text-white font-semibold shadow-xs"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                }`}
-              >
-                <Icon
-                  name={tab.icon}
-                  className={`h-4 w-4 shrink-0 ${isActive ? "text-white" : "text-slate-500"}`}
-                />
-                <span>{tab.label}</span>
-                {tab.id === "notices" && (
-                  <span className="flex items-center space-x-1 ml-1.5">
-                    {pendingAckCount > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-white font-extrabold text-[10px]" title="Pending mandatory acknowledgements">
-                        {pendingAckCount}
-                      </span>
-                    )}
-                    {unreadNoticesCount > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-blue-600 text-white font-extrabold text-[10px]" title="Unread notices">
-                        {unreadNoticesCount}
-                      </span>
-                    )}
-                  </span>
-                )}
-                {tab.count !== undefined && (
-                  <span
-                    className={`ml-1 py-0.2 px-1.5 rounded-full text-[10px] font-mono font-semibold ${
-                      isActive ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-                {"badge" in tab && typeof tab.badge === "string" && tab.badge.length > 0 && (
-                  <span
-                    className={`ml-1 py-0.2 px-1.5 rounded-full text-[9px] font-bold ${
-                      isActive ? "bg-emerald-400 text-slate-900" : "bg-emerald-100 text-emerald-800"
-                    }`}
-                  >
-                    {tab.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
       </div>
 
       {/* =========================================================================
@@ -634,13 +670,13 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
+                <TactileButton
+                  variant="primary"
+                  size="sm"
                   onClick={() => handleTabChange("notices")}
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg transition-colors cursor-pointer shrink-0 shadow-xs"
                 >
                   Review Circulars →
-                </button>
+                </TactileButton>
               </div>
             )}
 
@@ -781,8 +817,9 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                         ? `${feeLedger.invoices.reduce((count, invoice) => count + invoice.receipts.length, 0)} receipts recorded`
                         : isLoadingFeeLedger ? "Loading receipts..." : "Receipt data unavailable"}
                     </span>
-                    <button
-                      type="button"
+                    <TactileButton
+                      variant="primary"
+                      size="sm"
                       onClick={() => {
                         const firstReceipt = feeLedger?.invoices?.[0]?.receipts?.[0];
                         if (firstReceipt) {
@@ -791,10 +828,9 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                           handleTabChange("fees");
                         }
                       }}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#1657D9] text-white hover:bg-blue-700 transition-colors cursor-pointer"
                     >
                       {feeLedger?.invoices.some((invoice) => invoice.receipts.length > 0) ? "View Receipt" : "View Fee Ledger"}
-                    </button>
+                    </TactileButton>
                   </div>
                 </div>
 
@@ -953,11 +989,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                           </td>
                           <td className="py-3 px-4">
                             <span
-                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
-                                sub.subjectType === "PRACTICAL_KITCHEN"
-                                  ? "bg-amber-50 text-amber-800 border-amber-200"
-                                  : "bg-blue-50 text-blue-800 border-blue-200"
-                              }`}
+                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${sub.subjectType === "PRACTICAL_KITCHEN"
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-blue-50 text-blue-800 border-blue-200"
+                                }`}
                             >
                               {sub.subjectType === "PRACTICAL_KITCHEN" ? "Kitchen Practical" : "Theory"}
                             </span>
@@ -1031,9 +1066,8 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                         className="p-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
                         <div className="flex items-start sm:items-center space-x-3">
-                          <div className={`h-8 w-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
-                            enr.status === "ENROLLED" ? "bg-blue-100 text-[#1657D9]" : "bg-slate-100 text-slate-600"
-                          }`}>
+                          <div className={`h-8 w-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${enr.status === "ENROLLED" ? "bg-blue-100 text-[#1657D9]" : "bg-slate-100 text-slate-600"
+                            }`}>
                             S{enr.semester.semesterNumber}
                           </div>
                           <div>
@@ -1051,13 +1085,12 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                             {new Date(enr.enrolledAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
                           </span>
                           <span
-                            className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] uppercase border ${
-                              enr.status === "ENROLLED"
-                                ? "bg-blue-50 text-[#1657D9] border-blue-200"
-                                : enr.status === "COMPLETED"
+                            className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] uppercase border ${enr.status === "ENROLLED"
+                              ? "bg-blue-50 text-[#1657D9] border-blue-200"
+                              : enr.status === "COMPLETED"
                                 ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                                 : "bg-slate-100 text-slate-700 border-slate-200"
-                            }`}
+                              }`}
                           >
                             {enr.status}
                           </span>
@@ -1122,7 +1155,7 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                 <h3 className="text-base font-bold text-amber-900">Enrolment Notice</h3>
                 <p className="text-xs text-amber-800 max-w-md mx-auto mt-1">
                   {timetableError === "No active semester enrolment found for authenticated student." ||
-                  timetableError.includes("enrolment")
+                    timetableError.includes("enrolment")
                     ? "No active semester enrolment found for your account. Please contact the Academic Office."
                     : timetableError}
                 </p>
@@ -1185,11 +1218,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                                     {entry.subject.title}
                                   </h4>
                                   <span
-                                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                                      entry.sessionType === "PRACTICAL_KITCHEN" || entry.sessionType === "PRACTICAL"
-                                        ? "bg-amber-50 text-amber-800 border-amber-200"
-                                        : "bg-slate-100 text-slate-700 border-slate-200"
-                                    }`}
+                                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${entry.sessionType === "PRACTICAL_KITCHEN" || entry.sessionType === "PRACTICAL"
+                                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                                      : "bg-slate-100 text-slate-700 border-slate-200"
+                                      }`}
                                   >
                                     {entry.sessionType === "PRACTICAL_KITCHEN"
                                       ? "Kitchen Practical"
@@ -1219,11 +1251,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
 
                             <div className="sm:self-center">
                               <span
-                                className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
-                                  entry.status === "ACTIVE" || entry.status === "SCHEDULED"
-                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                    : "bg-slate-100 text-slate-700 border-slate-200"
-                                }`}
+                                className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${entry.status === "ACTIVE" || entry.status === "SCHEDULED"
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : "bg-slate-100 text-slate-700 border-slate-200"
+                                  }`}
                               >
                                 {entry.status}
                               </span>
@@ -1463,15 +1494,14 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                                 </td>
                                 <td className="py-3 px-4 text-center">
                                   <span
-                                    className={`inline-block px-2.5 py-0.5 rounded-full font-semibold text-[10px] border ${
-                                      rec.status === "PRESENT"
-                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                        : rec.status === "LATE"
+                                    className={`inline-block px-2.5 py-0.5 rounded-full font-semibold text-[10px] border ${rec.status === "PRESENT"
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                      : rec.status === "LATE"
                                         ? "bg-amber-50 text-amber-700 border-amber-200"
                                         : rec.status === "EXCUSED"
-                                        ? "bg-indigo-50 text-indigo-700 border-indigo-200"
-                                        : "bg-rose-50 text-rose-700 border-rose-200"
-                                    }`}
+                                          ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                          : "bg-rose-50 text-rose-700 border-rose-200"
+                                      }`}
                                   >
                                     {rec.status}
                                   </span>
@@ -1569,10 +1599,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                           Semester {res.semester.semesterNumber} •{" "}
                           {res.publishedAt
                             ? `Officially published on ${new Date(res.publishedAt).toLocaleDateString("en-IN", {
-                                year: "numeric",
-                                month: "long",
-                                day: "numeric",
-                              })}`
+                              year: "numeric",
+                              month: "long",
+                              day: "numeric",
+                            })}`
                             : "Published Record"}
                         </p>
                       </div>
@@ -1580,15 +1610,14 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                       {/* Result Verdict Badge */}
                       <div className="sm:text-right">
                         <span
-                          className={`inline-block px-3.5 py-1.5 rounded-full font-bold text-xs border tracking-wide ${
-                            res.resultStatus === "PASSED"
-                              ? "bg-emerald-50 text-emerald-800 border-emerald-300 shadow-2xs"
-                              : res.resultStatus === "ATKT"
+                          className={`inline-block px-3.5 py-1.5 rounded-full font-bold text-xs border tracking-wide ${res.resultStatus === "PASSED"
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-300 shadow-2xs"
+                            : res.resultStatus === "ATKT"
                               ? "bg-amber-50 text-amber-800 border-amber-300 shadow-2xs"
                               : res.resultStatus === "FAILED"
-                              ? "bg-rose-50 text-rose-800 border-rose-300 shadow-2xs"
-                              : "bg-blue-50 text-blue-800 border-blue-300 shadow-2xs"
-                          }`}
+                                ? "bg-rose-50 text-rose-800 border-rose-300 shadow-2xs"
+                                : "bg-blue-50 text-blue-800 border-blue-300 shadow-2xs"
+                            }`}
                         >
                           {res.resultStatus}
                         </span>
@@ -1672,11 +1701,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                                 </td>
                                 <td className="py-3 px-4">
                                   <span
-                                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                                      sr.subjectType === "PRACTICAL_KITCHEN" || sr.subjectType === "PRACTICAL"
-                                        ? "bg-amber-50 text-amber-800 border-amber-200"
-                                        : "bg-blue-50 text-blue-800 border-blue-200"
-                                    }`}
+                                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${sr.subjectType === "PRACTICAL_KITCHEN" || sr.subjectType === "PRACTICAL"
+                                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                                      : "bg-blue-50 text-blue-800 border-blue-200"
+                                      }`}
                                   >
                                     {sr.subjectType === "PRACTICAL_KITCHEN" ? "Practical Kitchen" : "Theory"}
                                   </span>
@@ -1698,13 +1726,12 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                                 </td>
                                 <td className="py-3 px-4 text-center">
                                   <span
-                                    className={`inline-block px-2.5 py-0.5 rounded-full font-semibold text-[10px] border ${
-                                      sr.status === "PASS"
-                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                        : sr.status === "FAIL"
+                                    className={`inline-block px-2.5 py-0.5 rounded-full font-semibold text-[10px] border ${sr.status === "PASS"
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                      : sr.status === "FAIL"
                                         ? "bg-rose-50 text-rose-700 border-rose-200"
                                         : "bg-slate-100 text-slate-700 border-slate-200"
-                                    }`}
+                                      }`}
                                   >
                                     {sr.status}
                                   </span>
@@ -1740,15 +1767,14 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                 {feeLedger && (
                   <div className="flex items-center space-x-2 self-start sm:self-auto">
                     <span
-                      className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold border tracking-wider uppercase ${
-                        feeLedger.summary.feeClearanceStatus === "CLEARED"
-                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                          : feeLedger.summary.feeClearanceStatus === "PARTIALLY_CLEARED"
+                      className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold border tracking-wider uppercase ${feeLedger.summary.feeClearanceStatus === "CLEARED"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : feeLedger.summary.feeClearanceStatus === "PARTIALLY_CLEARED"
                           ? "bg-amber-50 text-amber-700 border-amber-200"
                           : feeLedger.summary.feeClearanceStatus === "PENDING_DUES"
-                          ? "bg-rose-50 text-rose-700 border-rose-200"
-                          : "bg-slate-100 text-slate-700 border-slate-200"
-                      }`}
+                            ? "bg-rose-50 text-rose-700 border-rose-200"
+                            : "bg-slate-100 text-slate-700 border-slate-200"
+                        }`}
                     >
                       <Icon
                         name={
@@ -1796,11 +1822,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                       Outstanding Balance
                     </div>
                     <div
-                      className={`text-xl font-extrabold ${
-                        feeLedger.summary.outstandingBalance > 0
-                          ? "text-rose-700"
-                          : "text-slate-900"
-                      }`}
+                      className={`text-xl font-extrabold ${feeLedger.summary.outstandingBalance > 0
+                        ? "text-rose-700"
+                        : "text-slate-900"
+                        }`}
                     >
                       ₹{feeLedger.summary.outstandingBalance.toLocaleString("en-IN")}
                     </div>
@@ -1900,13 +1925,12 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                           </div>
                         </div>
                         <span
-                          className={`inline-block px-3 py-1 rounded-full text-xs font-bold border tracking-wider uppercase ${
-                            inv.status === "PAID"
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              : inv.status === "PARTIAL"
+                          className={`inline-block px-3 py-1 rounded-full text-xs font-bold border tracking-wider uppercase ${inv.status === "PAID"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : inv.status === "PARTIAL"
                               ? "bg-amber-50 text-amber-700 border-amber-200"
                               : "bg-rose-50 text-rose-700 border-rose-200"
-                          }`}
+                            }`}
                         >
                           {inv.status}
                         </span>
@@ -2303,11 +2327,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                         key={status.id}
                         type="button"
                         onClick={() => setNoticeStatusFilter(status.id)}
-                        className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-all cursor-pointer ${
-                          noticeStatusFilter === status.id
-                            ? "bg-white text-[#1657D9] shadow-2xs"
-                            : "text-slate-600 hover:text-slate-900"
-                        }`}
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-all cursor-pointer ${noticeStatusFilter === status.id
+                          ? "bg-white text-[#1657D9] shadow-2xs"
+                          : "text-slate-600 hover:text-slate-900"
+                          }`}
                       >
                         {status.label}
                       </button>
@@ -2356,13 +2379,12 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                   return (
                     <div
                       key={n.id}
-                      className={`p-5 rounded-xl border transition-all bg-card-comfort shadow-2xs hover:shadow-xs ${
-                        isAckRequired && !isAcked
-                          ? "border-amber-300 ring-1 ring-amber-200/50"
-                          : isUnread
+                      className={`p-5 rounded-xl border transition-all bg-card-comfort shadow-2xs hover:shadow-xs ${isAckRequired && !isAcked
+                        ? "border-amber-300 ring-1 ring-amber-200/50"
+                        : isUnread
                           ? "border-blue-300 ring-1 ring-blue-100"
                           : "border-comfort hover:border-slate-300"
-                      }`}
+                        }`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                         <div className="space-y-2 flex-1 min-w-0">
@@ -2373,13 +2395,12 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                             </span>
 
                             <span
-                              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
-                                n.priority === "URGENT"
-                                  ? "bg-red-100 text-[#D92534] border border-red-200"
-                                  : n.priority === "HIGH"
+                              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${n.priority === "URGENT"
+                                ? "bg-red-100 text-[#D92534] border border-red-200"
+                                : n.priority === "HIGH"
                                   ? "bg-amber-100 text-amber-800 border border-amber-200"
                                   : "bg-slate-100 text-slate-600 border border-slate-200"
-                              }`}
+                                }`}
                             >
                               {n.priority}
                             </span>
@@ -2447,11 +2468,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
                           <button
                             type="button"
                             onClick={() => setSelectedNoticeForDetail(n)}
-                            className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 transition-all shadow-2xs cursor-pointer ${
-                              isAckRequired && !isAcked
-                                ? "bg-amber-600 hover:bg-amber-700 text-white shadow-xs"
-                                : "bg-[#1657D9] hover:bg-[#1348B2] text-white"
-                            }`}
+                            className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 transition-all shadow-2xs cursor-pointer ${isAckRequired && !isAcked
+                              ? "bg-amber-600 hover:bg-amber-700 text-white shadow-xs"
+                              : "bg-[#1657D9] hover:bg-[#1348B2] text-white"
+                              }`}
                           >
                             <span>{isAckRequired && !isAcked ? "Review & Acknowledge" : "Read Circular"}</span>
                             <Icon name="arrow-right" className="h-3.5 w-3.5" />
@@ -2466,6 +2486,13 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
           </div>
         )}
 
+        {/* TAB: LEARNING RESOURCES */}
+        {activeTab === "resources" && (
+          <div className="animate-fade-in">
+            <StudentLearningResourcesView />
+          </div>
+        )}
+
         {/* TAB 9: ACADEMIC CALENDAR & INSTITUTIONAL EVENTS */}
         {activeTab === "calendar" && (
           <div className="animate-fade-in">
@@ -2475,6 +2502,20 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({ initialPro
               contextSubtitle="Institutional master schedule of terms, examination windows, holidays, and workshops."
               departmentName={profile.activePlacement?.programmeName}
             />
+          </div>
+        )}
+
+        {/* TAB 10: LEAVE SELF-SERVICE */}
+        {activeTab === "leave" && (
+          <div className="animate-fade-in">
+            <LeaveManagementPanel />
+          </div>
+        )}
+
+        {/* TAB 11: HELP & SUPPORT TICKETING */}
+        {activeTab === "support" && (
+          <div className="animate-fade-in">
+            <SupportTicketingPanel />
           </div>
         )}
       </div>

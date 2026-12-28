@@ -58,6 +58,13 @@ export class AssessmentDivisionService {
     return assignment !== null;
   }
 
+  private static async validateBatchContext(componentId: string, divisionId: string) {
+    const component = await prisma.assessmentComponent.findUnique({ where: { id: componentId },
+      select: { subjectId: true, subject: { select: { semesterId: true } }, examSession: { select: { academicYearId: true } } } });
+    const division = await prisma.division.findUnique({ where: { id: divisionId }, select: { semesterId: true } });
+    return component && division?.semesterId === component.subject.semesterId ? component : null;
+  }
+
   /**
    * Retrieves authoritative roster for a division assessment.
    */
@@ -67,6 +74,7 @@ export class AssessmentDivisionService {
     user: AuthenticatedUser
   ): Promise<Result<{ component: unknown; division: unknown; submission: DivisionSubmissionDetails & { isLocked: boolean }; roster: DivisionRosterItem[] }>> {
     try {
+      if (!(await this.validateBatchContext(componentId, divisionId))) return { success: false, error: "Division does not match the assessment semester.", code: "INVALID_CONTEXT" };
       // Permission check
       if (!hasPermission(user.role, "ENTER_MARKS") && !hasPermission(user.role, "MODERATE_MARKS") && !hasPermission(user.role, "VIEW_RESULTS")) {
         return { success: false, error: "Unauthorized: Insufficient permissions to view marks roster", code: "FORBIDDEN" };
@@ -134,6 +142,7 @@ export class AssessmentDivisionService {
     const { componentId, divisionId, expectedVersion, entries, user } = params;
 
     try {
+      if (!(await this.validateBatchContext(componentId, divisionId))) return { success: false, error: "Division does not match the assessment semester.", code: "INVALID_CONTEXT" };
       if (!hasPermission(user.role, "ENTER_MARKS")) {
         return { success: false, error: "Unauthorized: ENTER_MARKS required", code: "FORBIDDEN" };
       }
@@ -144,7 +153,7 @@ export class AssessmentDivisionService {
       });
       if (!component) return { success: false, error: "Assessment component not found", code: "NOT_FOUND" };
 
-      if (component.examSession.status === "COMPLETED" || component.examSession.status === "ARCHIVED") {
+      if (["APPROVED", "PUBLISHED", "COMPLETED", "ARCHIVED"].includes(component.examSession.status)) {
         return { success: false, error: "Exam session is completed or archived", code: "SESSION_LOCKED" };
       }
 
@@ -152,6 +161,19 @@ export class AssessmentDivisionService {
         if (!user.staffId) return { success: false, error: "Faculty unlinked to staff", code: "FORBIDDEN" };
         const isAssigned = await AssessmentDivisionService.verifyFacultyAssignment(user.staffId, component.subjectId, divisionId);
         if (!isAssigned) return { success: false, error: "Faculty not assigned to teach this division", code: "FORBIDDEN" };
+      }
+
+      // Validate the draft before creating any submission state.
+      if (new Set(entries.map((entry) => entry.studentId)).size !== entries.length) {
+        return { success: false, error: "Duplicate student in marks payload", code: "VALIDATION_ERROR" };
+      }
+      const enrolled = await prisma.enrolment.findMany({ where: {
+        divisionId, academicYearId: component.examSession.academicYearId,
+        semesterId: component.subject.semesterId, status: "ENROLLED", student: { status: "ACTIVE" },
+      }, select: { studentId: true } });
+      const enrolledIds = new Set(enrolled.map((entry) => entry.studentId));
+      if (entries.some((entry) => !enrolledIds.has(entry.studentId))) {
+        return { success: false, error: "Marks contain a student outside the division roster", code: "ROSTER_MISMATCH" };
       }
 
       // Ensure batch submission record exists
@@ -168,7 +190,7 @@ export class AssessmentDivisionService {
       // Validate mark ranges
       for (const e of entries) {
         if (e.marksObtained !== null && e.marksObtained !== undefined) {
-          if (e.marksObtained < 0 || e.marksObtained > component.maxMarks) {
+          if (!Number.isFinite(e.marksObtained) || e.marksObtained < 0 || e.marksObtained > component.maxMarks) {
             return {
               success: false,
               error: `Mark (${e.marksObtained}) exceeds allowable range (0-${component.maxMarks})`,
@@ -223,7 +245,7 @@ export class AssessmentDivisionService {
 
           for (const e of entries) {
             const enrolmentId = enrolmentMap.get(e.studentId);
-            if (!enrolmentId) continue; // Skip non-enrolled students in draft mode
+            if (!enrolmentId) throw new Error("ROSTER_MISMATCH: Student is no longer enrolled in this division");
 
             const effectiveScore = e.marksObtained !== undefined ? e.marksObtained : null;
 
@@ -307,6 +329,7 @@ export class AssessmentDivisionService {
     const { componentId, divisionId, expectedVersion, entries, idempotencyKey, user } = params;
 
     try {
+      if (!(await this.validateBatchContext(componentId, divisionId))) return { success: false, error: "Division does not match the assessment semester.", code: "INVALID_CONTEXT" };
       if (!hasPermission(user.role, "ENTER_MARKS")) {
         return { success: false, error: "Unauthorized: ENTER_MARKS required", code: "FORBIDDEN" };
       }
@@ -321,7 +344,7 @@ export class AssessmentDivisionService {
       });
       if (!component) return { success: false, error: "Assessment component not found", code: "NOT_FOUND" };
 
-      if (component.examSession.status === "COMPLETED" || component.examSession.status === "ARCHIVED") {
+      if (["APPROVED", "PUBLISHED", "COMPLETED", "ARCHIVED"].includes(component.examSession.status)) {
         return { success: false, error: "Exam session is completed or archived", code: "SESSION_LOCKED" };
       }
 
@@ -348,7 +371,7 @@ export class AssessmentDivisionService {
           if (e.marksObtained === null || e.marksObtained === undefined) {
             return { success: false, error: `Student ${e.studentId} has unentered marks`, code: "INCOMPLETE_ROSTER" };
           }
-          if (e.marksObtained < 0 || e.marksObtained > component.maxMarks) {
+          if (!Number.isFinite(e.marksObtained) || e.marksObtained < 0 || e.marksObtained > component.maxMarks) {
             return {
               success: false,
               error: `Mark (${e.marksObtained}) exceeds allowable range (0-${component.maxMarks})`,
@@ -575,7 +598,7 @@ export class AssessmentDivisionService {
       if (!component) return { success: false, error: "Assessment component not found", code: "NOT_FOUND" };
 
       for (const adj of adjustments) {
-        if (adj.moderatedMarks < 0 || adj.moderatedMarks > component.maxMarks) {
+        if (!Number.isFinite(adj.moderatedMarks) || adj.moderatedMarks < 0 || adj.moderatedMarks > component.maxMarks) {
           return {
             success: false,
             error: `Moderated mark (${adj.moderatedMarks}) out of range (0-${component.maxMarks})`,
@@ -619,7 +642,11 @@ export class AssessmentDivisionService {
           for (const adj of adjustments) {
             const entry = await tx.studentAssessmentEntry.findUniqueOrThrow({
               where: { id: adj.entryId },
+              include: { enrolment: true },
             });
+            if (entry.componentId !== componentId || entry.enrolment.divisionId !== divisionId) {
+              throw new Error("Adjustment does not belong to this division batch.");
+            }
 
             const prevScore = entry.moderatedMarks ?? entry.marksObtained;
 

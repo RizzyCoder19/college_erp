@@ -15,6 +15,7 @@ import {
   CohortProgressionResult,
 } from "@/lib/dal/studentRepository";
 import { requirePermission } from "@/lib/auth/guards";
+import { getProgrammeScope, requireScopedStudent, requireScopedProgramme, scopeDenied } from "@/lib/auth/programmeScope";
 import { Result } from "@/lib/dal/types";
 import {
   AcademicProgressionService,
@@ -25,6 +26,14 @@ export async function getStudentsAction(params?: StudentFilterParams) {
   const guard = await requirePermission("READ_STUDENTS");
   if (!guard.success || !guard.data) return guard as Result<never>;
   const user = guard.data;
+  if (user.role === "ACADEMIC_ADMIN") {
+    const scope = await getProgrammeScope(user);
+    if (!scope.success || !scope.data) return scopeDenied();
+    // Strip all client-supplied authorization filters.
+    const { search, programmeId, status, page, pageSize } = params || {};
+    return StudentRepository.getStudents({ search, programmeId, status, page, pageSize,
+      scopedStudentIds: scope.data.studentIds, scopedProgrammeIds: scope.data.programmeIds });
+  }
 
   // Record-level authorization enforcement:
   // 1. STUDENT_VIEWER: Can only retrieve their own student record
@@ -36,7 +45,8 @@ export async function getStudentsAction(params?: StudentFilterParams) {
       };
     }
     return StudentRepository.getStudents({
-      ...params,
+      search: params?.search, programmeId: params?.programmeId, status: params?.status,
+      page: params?.page, pageSize: params?.pageSize,
       allowedStudentIds: [user.studentId],
     });
   }
@@ -65,7 +75,8 @@ export async function getStudentsAction(params?: StudentFilterParams) {
     }
 
     return StudentRepository.getStudents({
-      ...params,
+      search: params?.search, programmeId: params?.programmeId, status: params?.status,
+      page: params?.page, pageSize: params?.pageSize,
       allowedDivisionIds: assignedDivisionIds,
     });
   }
@@ -78,6 +89,13 @@ export async function getStudentByIdAction(id: string) {
   const guard = await requirePermission("READ_STUDENTS");
   if (!guard.success || !guard.data) return guard as Result<never>;
   const user = guard.data;
+  if (user.role === "ACADEMIC_ADMIN") {
+    const target = await requireScopedStudent(user, id);
+    if (!target.success || !target.data) return scopeDenied();
+    const scope = await getProgrammeScope(user);
+    if (!scope.success || !scope.data) return scopeDenied();
+    return StudentRepository.getStudentById(target.data, scope.data.programmeIds);
+  }
 
   // Record-level authorization enforcement:
   // 1. STUDENT_VIEWER: Can ONLY view their own dossier
@@ -123,7 +141,7 @@ export async function getStudentByIdAction(id: string) {
         code: "FORBIDDEN",
       };
     }
-    return StudentRepository.getStudentById(id);
+    return StudentRepository.getStudentById(id, undefined, assignedDivisionIds);
   }
 
   // 3. ACADEMIC_ADMIN and SYSTEM_ADMIN: Full institutional access
@@ -137,6 +155,13 @@ export async function getStudentDossierAction(
   const guard = await requirePermission("READ_STUDENTS");
   if (!guard.success || !guard.data) return guard as Result<never>;
   const user = guard.data;
+
+  if (user.role === "ACADEMIC_ADMIN") {
+    const target = await requireScopedStudent(user, id);
+    const scope = await getProgrammeScope(user);
+    if (!target.success || !target.data || !scope.success || !scope.data) return scopeDenied();
+    return StudentRepository.getStudentDossier360(target.data, { academicYearCode, programmeScope: scope.data });
+  }
 
   // Resolve target student ID first (handles UUID, PRN, or rollNumber in URL)
   let student = await prisma.student.findUnique({
@@ -212,6 +237,7 @@ export async function getStudentDossierAction(
     return StudentRepository.getStudentDossier360(resolvedId, {
       academicYearCode,
       publishedExamsOnly: true,
+      facultyDivisionIds: assignedDivisionIds,
     });
   }
 
@@ -222,14 +248,32 @@ export async function getStudentDossierAction(
 
 export async function createStudentAction(dto: CreateStudentDTO) {
   const guard = await requirePermission("WRITE_STUDENTS");
-  if (!guard.success) return guard as Result<never>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await requireScopedProgramme(guard.data, dto.programmeId);
+  if (!scope.success) return scope as Result<never>;
   return StudentRepository.createStudentWithEnrolment(dto);
 }
 
 export async function updateStudentAction(id: string, data: UpdateStudentDTO): Promise<Result<StudentWithEnrolment>> {
   const guard = await requirePermission("WRITE_STUDENTS");
-  if (!guard.success) return guard as Result<never>;
-  return StudentRepository.updateStudent(id, data);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const target = await requireScopedStudent(guard.data, id);
+  if (!target.success || !target.data) return scopeDenied();
+  if (guard.data.role === "ACADEMIC_ADMIN") {
+    const active = await prisma.enrolment.findMany({ where: { studentId: target.data, status: "ENROLLED",
+      academicYear: { isCurrent: true, status: "ACTIVE" } }, select: { programmeId: true, semesterId: true,
+      divisionId: true, academicYearId: true }, take: 2 });
+    if (active.length !== 1 || (["programmeId", "semesterId", "divisionId", "academicYearId"] as const)
+      .some(key => data[key] !== undefined && data[key] !== active[0][key])) return scopeDenied();
+    const { programmeId, semesterId, divisionId, academicYearId, ...profile } = data;
+    void programmeId; void semesterId; void divisionId; void academicYearId;
+    const updated = await StudentRepository.updateStudent(target.data, profile);
+    if (!updated.success) return updated;
+    const scope = await getProgrammeScope(guard.data);
+    if (!scope.success || !scope.data) return scopeDenied();
+    return StudentRepository.getStudentById(target.data, scope.data.programmeIds);
+  }
+  return StudentRepository.updateStudent(target.data, data);
 }
 
 export async function deleteStudentAction(id: string) {
@@ -240,13 +284,16 @@ export async function deleteStudentAction(id: string) {
 
 export async function validateEnrolmentPlacementAction(params: EnrolmentPlacementValidationParams) {
   const guard = await requirePermission("READ_STUDENTS");
-  if (!guard.success) return guard as Result<never>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await requireScopedProgramme(guard.data, params.programmeId);
+  if (!scope.success) return scope as Result<never>;
   return validateEnrolmentPlacement(params);
 }
 
 export async function diagnoseEnrolmentIntegrityAction() {
   const guard = await requirePermission("READ_STUDENTS");
-  if (!guard.success) return guard as Result<never>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "ACADEMIC_ADMIN") return scopeDenied();
   return StudentRepository.diagnoseEnrolmentIntegrity();
 }
 
@@ -268,6 +315,9 @@ export async function previewCohortProgressionAction(params: {
     };
   }
 
+  const scope = await requireScopedProgramme(user, params.programmeId);
+  if (!scope.success) return scope as Result<never>;
+
   return StudentRepository.previewCohortProgression(params);
 }
 
@@ -286,6 +336,15 @@ export async function executeCohortProgressionAction(
     };
   }
 
+  const scope = await getProgrammeScope(user);
+  if (!scope.success) return scope as Result<never>;
+  if (scope.data) {
+    const destination = await prisma.semester.findUnique({ where: { id: params.destinationSemesterId }, select: { programmeId: true } });
+    const source = await prisma.semester.findUnique({ where: { id: params.sourceSemesterId }, select: { programmeId: true } });
+    if (!source || !destination || !scope.data.programmeIds.includes(source.programmeId) ||
+      !scope.data.programmeIds.includes(destination.programmeId) ||
+      params.studentIds.some(id => !scope.data!.studentIds.includes(id))) return scopeDenied();
+  }
   return StudentRepository.executeCohortProgression(params);
 }
 
@@ -307,7 +366,15 @@ export async function progressSingleStudentAction(params: {
     };
   }
 
-  return StudentRepository.progressSingleStudent(params);
+  const target = await requireScopedStudent(user, params.studentId);
+  if (!target.success || !target.data) return scopeDenied();
+  const scope = await getProgrammeScope(user);
+  if (!scope.success) return scope as Result<never>;
+  if (scope.data) {
+    const dest = await prisma.semester.findUnique({ where: { id: params.destinationSemesterId }, select: { programmeId: true } });
+    if (!dest || !scope.data.programmeIds.includes(dest.programmeId)) return scopeDenied();
+  }
+  return StudentRepository.progressSingleStudent({ ...params, studentId: target.data });
 }
 
 export async function transferStudentDivisionAction(params: {
@@ -327,6 +394,10 @@ export async function transferStudentDivisionAction(params: {
     };
   }
 
+  const enrolment = await prisma.enrolment.findUnique({ where: { id: params.enrolmentId }, select: { studentId: true } });
+  if (!enrolment) return scopeDenied();
+  const target = await requireScopedStudent(user, enrolment.studentId);
+  if (!target.success) return scopeDenied();
   return AcademicProgressionService.transferStudentDivision({
     enrolmentId: params.enrolmentId,
     targetDivisionId: params.targetDivisionId,
@@ -342,6 +413,11 @@ export async function getStudentProgressionStatusAction(
   const guard = await requirePermission("READ_STUDENTS");
   if (!guard.success || !guard.data) return guard as Result<never>;
   const user = guard.data;
+  if (user.role === "ACADEMIC_ADMIN") {
+    const target = await requireScopedStudent(user, studentId);
+    if (!target.success || !target.data) return scopeDenied();
+    studentId = target.data;
+  }
 
   // Student viewers may only inspect their own progression status
   if (user.role === "STUDENT_VIEWER" && user.studentId !== studentId) {
@@ -352,6 +428,8 @@ export async function getStudentProgressionStatusAction(
     };
   }
 
-  return AcademicProgressionService.getStudentSelfProgression(studentId);
+  const scope = await getProgrammeScope(user);
+  if (!scope.success) return scopeDenied();
+  return AcademicProgressionService.getStudentSelfProgression(studentId, scope.data?.programmeIds);
 }
 

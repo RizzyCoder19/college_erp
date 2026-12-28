@@ -631,11 +631,11 @@ export async function getStudentSelfTimetable(
     };
   }
 
-  // Retrieve timetable strictly scoped to this placement (and viewing year if supplied)
+  // Retrieve timetable strictly scoped to this placement and its academic year
   const timetableRes = await TimetableRepository.getTimetable({
     semesterId: activeEnrolment.semesterId,
     divisionId: activeEnrolment.divisionId,
-    ...(ayFilterId ? { academicYearId: ayFilterId } : {}),
+    academicYearId: ayFilterId ?? activeEnrolment.academicYearId,
   });
 
   if (!timetableRes.success || !timetableRes.data) {
@@ -745,6 +745,7 @@ export async function getStudentSelfAttendance(
     },
     select: {
       id: true,
+      academicYearId: true,
       semesterId: true,
       divisionId: true,
     },
@@ -770,12 +771,12 @@ export async function getStudentSelfAttendance(
     };
   }
 
-  // Retrieve raw attendance summary via AttendanceRepository strictly scoped to placement & viewing year
+  // Retrieve raw attendance summary via AttendanceRepository strictly scoped to placement & academic year
   const summaryRes = await AttendanceRepository.getAttendanceSummary({
     studentId,
     semesterId: activeEnrolment.semesterId,
     divisionId: activeEnrolment.divisionId,
-    ...(ayFilterId ? { academicYearId: ayFilterId } : {}),
+    academicYearId: ayFilterId ?? activeEnrolment.academicYearId,
   });
   if (!summaryRes.success || !summaryRes.data) {
     return {
@@ -804,14 +805,14 @@ export async function getStudentSelfAttendance(
     }>;
   };
 
-  // Retrieve chronological session attendance records for this student in their active semester & viewing year
+  // Retrieve chronological session attendance records for this student in their placement & academic year
   const rawRecords = await prisma.attendanceRecord.findMany({
     where: {
       studentId,
       session: {
         status: { not: "CANCELLED" },
         semesterId: activeEnrolment.semesterId,
-        ...(ayFilterId ? { academicYearId: ayFilterId } : {}),
+        academicYearId: ayFilterId ?? activeEnrolment.academicYearId,
       },
     },
     include: {

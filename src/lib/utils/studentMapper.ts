@@ -72,6 +72,8 @@ export function mapStudentDbToRecord(dbStudent: StudentWithEnrolment): StudentRe
   const hasAnyAnomaly = enrolmentHistory.some((e) => e.hasHierarchyAnomaly);
 
   return {
+    photoStatus: dbStudent.photoDocument?.status === "VERIFIED" && dbStudent.photoDocument.studentId === dbStudent.id ? "VERIFIED" : "NONE",
+    photoUrl: dbStudent.photoDocument?.status === "VERIFIED" && dbStudent.photoDocument.studentId === dbStudent.id ? `/api/students/${dbStudent.id}/photo` : null,
     id: dbStudent.id,
     prn: dbStudent.prn || dbStudent.rollNumber,
     rollNumber: dbStudent.rollNumber,

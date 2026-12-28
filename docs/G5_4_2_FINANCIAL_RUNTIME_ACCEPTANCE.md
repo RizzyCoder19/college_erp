@@ -1,0 +1,9 @@
+# G.5.4.2 Financial runtime acceptance
+
+The preview at http://localhost:3018 was started from G:/rpihm-campusos with npm run start -- --port 3018 and process-level DATABASE_URL pointing to prisma/g4_8_integration_runtime.db, APP_ENV=test. Listener PID 22488 was node.exe under the repository's Next installation. An independent Prisma PRAGMA database_list returned the intended absolute path. The authenticated Brave Settings > System Health view reported prisma/g4_8_integration_runtime.db and 357 invoices, 243 receipts, 37 heads and 12 structures. This is application-side evidence alongside the process configuration.
+
+Brave's existing system administrator session displayed the finance overview with ₹1,63,31,432.25 demand, ₹82,83,465.99 collected and ₹80,47,966.26 outstanding. These match the all-record reconciliation. The invoice tab showed 357 records and a detail panel displayed linked receipts. The overview displayed 11 active structures; the database has 12 total structures. Student dossiers and report totals were not independently inspected in Brave.
+
+The eligible-student balance calculation now sums receipts and subtracts demand in integer paise. The focused test copied the runtime through SQLite's read-only backup API into a temporary fixture. It checked paise arithmetic, receipt ownership, overview demand, duplicate issuance, cancellation of a paid invoice, invalid payment and paid-invoice rejection, and partial/full payment. It passed for 357 source invoices. No transactions were written to the integration database by the test.
+
+Historical invoice line snapshots and an issue timestamp remain absent. The schema proposal in G5_4_FINANCIAL_RECONCILIATION_AND_LIFECYCLE.md awaits owner approval. Further acceptance should cover cancelled-invoice payment, cross-module report and dossier totals, and snapshot immutability after the approved design.

@@ -1,4 +1,5 @@
 import prisma from "@/lib/db";
+import type { ProgrammeScope } from "@/lib/auth/programmeScope";
 import { Prisma } from "@prisma/client";
 import { Result } from "./types";
 import {
@@ -157,8 +158,18 @@ export class ExamRepository {
    */
   static async createExamSession(dto: CreateExamSessionDTO): Promise<Result<{ id: string;[key: string]: unknown }>> {
     try {
-      if (!dto.name || !dto.sessionCode || !dto.academicYearId) {
+      if (!dto.name?.trim() || !dto.sessionCode?.trim() || !dto.academicYearId) {
         return { success: false, error: "Name, session code, and academic year are required" };
+      }
+      const start = new Date(dto.startDate);
+      const end = new Date(dto.endDate);
+      const year = await prisma.academicYear.findUnique({ where: { id: dto.academicYearId } });
+      if (!year || year.status !== "ACTIVE" || !Number.isFinite(start.getTime()) ||
+          !Number.isFinite(end.getTime()) || end < start || start < year.startDate || end > year.endDate) {
+        return { success: false, error: "Choose valid dates within an active academic year.", code: "INVALID_EXAM_CONTEXT" };
+      }
+      if (dto.status && !["PLANNING", "ACTIVE"].includes(dto.status)) {
+        return { success: false, error: "New sessions must be planning or active.", code: "INVALID_STATUS" };
       }
 
       const existing = await prisma.examSession.findUnique({
@@ -171,11 +182,11 @@ export class ExamRepository {
       const session = await prisma.examSession.create({
         data: {
           academicYearId: dto.academicYearId,
-          name: dto.name,
-          sessionCode: dto.sessionCode,
+          name: dto.name.trim(),
+          sessionCode: dto.sessionCode.trim(),
           sessionType: dto.sessionType || "REGULAR",
-          startDate: new Date(dto.startDate),
-          endDate: new Date(dto.endDate),
+          startDate: start,
+          endDate: end,
           status: dto.status || "PLANNING",
         },
       });
@@ -191,6 +202,11 @@ export class ExamRepository {
    */
   static async updateExamSessionStatus(id: string, status: string, publishedById?: string): Promise<Result<unknown>> {
     try {
+      const current = await prisma.examSession.findUnique({ where: { id }, select: { status: true } });
+      const transitions: Record<string, string[]> = { PLANNING: ["ACTIVE"], ACTIVE: ["EVALUATION"], EVALUATION: ["MODERATION"] };
+      if (!current || !transitions[current.status]?.includes(status)) {
+        return { success: false, error: "Use the result workflow for approval and publication.", code: "INVALID_STATUS" };
+      }
       const updateData: Prisma.ExamSessionUpdateInput = { status };
       if (status === "PUBLISHED" && publishedById) {
         updateData.publishedAt = new Date();
@@ -213,8 +229,22 @@ export class ExamRepository {
    */
   static async createAssessmentComponent(dto: CreateAssessmentComponentDTO): Promise<Result<{ id: string;[key: string]: unknown }>> {
     try {
-      if (dto.maxMarks <= 0) {
+      if (!dto.name?.trim() || !Number.isFinite(dto.maxMarks) || dto.maxMarks <= 0 ||
+          (dto.minPassingMarks != null && (!Number.isFinite(dto.minPassingMarks) || dto.minPassingMarks < 0 || dto.minPassingMarks > dto.maxMarks)) ||
+          (dto.weightagePercentage != null && (!Number.isFinite(dto.weightagePercentage) || dto.weightagePercentage < 0 || dto.weightagePercentage > 100))) {
         return { success: false, error: "Maximum marks must be greater than zero" };
+      }
+      const [session, subject] = await Promise.all([
+        prisma.examSession.findUnique({ where: { id: dto.examSessionId }, select: { status: true, academicYear: { select: { status: true } } } }),
+        prisma.subject.findUnique({ where: { id: dto.subjectId }, select: { status: true, semester: { select: { status: true, programme: { select: { status: true } } } } } }),
+      ]);
+      if (!session || !["PLANNING", "ACTIVE"].includes(session.status) || session.academicYear.status !== "ACTIVE" ||
+          !subject || subject.status !== "ACTIVE" || subject.semester.status !== "ACTIVE" || subject.semester.programme.status !== "ACTIVE") {
+        return { success: false, error: "Choose an active subject and a planning or active examination in an active year.", code: "INVALID_EXAM_CONTEXT" };
+      }
+      const configured = await prisma.assessmentComponent.findMany({ where: { examSessionId: dto.examSessionId, subjectId: dto.subjectId }, select: { weightagePercentage: true } });
+      if (dto.weightagePercentage != null && configured.reduce((sum, c) => sum + (c.weightagePercentage ?? 0), 0) + dto.weightagePercentage > 100) {
+        return { success: false, error: "Configured component weights exceed 100%.", code: "INVALID_WEIGHT" };
       }
 
       const existing = await prisma.assessmentComponent.findUnique({
@@ -280,7 +310,7 @@ export class ExamRepository {
    * Retrieves student roster for a component with current mark entries.
    * Joins Enrolment with Student and any existing StudentAssessmentEntry.
    */
-  static async getExamRosterForComponent(componentId: string): Promise<Result<{ component?: unknown; roster: Array<{ studentId: string; enrolmentId: string; rollNumber: string | null; prn: string; fullName: string; marksObtained: number | null; moderatedMarks: number | null; entryStatus: string; remarks: string | null; entryId: string | null }> }>> {
+  static async getExamRosterForComponent(componentId: string, scope?: import("@/lib/auth/programmeScope").ProgrammeScope | null): Promise<Result<{ component?: unknown; roster: Array<{ studentId: string; enrolmentId: string; rollNumber: string | null; prn: string; fullName: string; marksObtained: number | null; moderatedMarks: number | null; entryStatus: string; remarks: string | null; entryId: string | null }> }>> {
     try {
       const component = await prisma.assessmentComponent.findUnique({
         where: { id: componentId },
@@ -305,6 +335,7 @@ export class ExamRepository {
           semesterId: component.subject.semesterId,
           academicYearId: component.examSession.academicYearId,
           status: "ENROLLED",
+          ...(scope ? { studentId: { in: scope.studentIds }, programmeId: { in: scope.programmeIds } } : {}),
         },
         include: {
           student: true,
@@ -392,7 +423,7 @@ export class ExamRepository {
       }
 
       // Cannot enter marks if session is already PUBLISHED or ARCHIVED
-      if (component.examSession.status === "PUBLISHED" || component.examSession.status === "ARCHIVED") {
+      if (["APPROVED", "PUBLISHED", "ARCHIVED"].includes(component.examSession.status)) {
         return {
           success: false,
           error: `Cannot modify marks for session with status '${component.examSession.status}'. Use formal amendment.`,
@@ -417,9 +448,43 @@ export class ExamRepository {
         }
       }
 
-      // Validate entries
+      // Validate entries against enrolled semester/year AND (for faculty) matching year/division assignment
+      const enrolments = await prisma.enrolment.findMany({ where: {
+        id: { in: dto.entries.map(e => e.enrolmentId) }, semesterId: component.subject.semesterId,
+        academicYearId: component.examSession.academicYearId, status: "ENROLLED",
+      }, select: { id: true, studentId: true, divisionId: true } });
+      if (new Set(dto.entries.map(e => e.studentId)).size !== dto.entries.length ||
+          dto.entries.some(e => !enrolments.some(n => n.id === e.enrolmentId && n.studentId === e.studentId))) {
+        return { success: false, error: "Entries must match unique enrolled students for this assessment.", code: "INVALID_ROSTER" };
+      }
+
+      if (dto.isFacultyScoped && dto.facultyStaffId) {
+        const yearAssignments = component.subject.teachingAssignments.filter(
+          (ta) =>
+            ta.staffId === dto.facultyStaffId &&
+            (ta.academicYearId === null || ta.academicYearId === component.examSession.academicYearId)
+        );
+        if (yearAssignments.length === 0) {
+          return {
+            success: false,
+            error: "Faculty is not assigned to teach this subject in the exam session's academic year.",
+            code: "CROSS_YEAR_FACULTY_VIOLATION",
+          };
+        }
+        const coversAllDivisions = enrolments.every((enr) =>
+          yearAssignments.some((ta) => ta.divisionId === null || ta.divisionId === enr.divisionId)
+        );
+        if (!coversAllDivisions) {
+          return {
+            success: false,
+            error: "Faculty is not assigned to one or more students' enrolled divisions for this assessment.",
+            code: "CROSS_DIVISION_FACULTY_VIOLATION",
+          };
+        }
+      }
       for (const entry of dto.entries) {
         if (entry.marksObtained !== null && entry.marksObtained !== undefined) {
+          if (!Number.isFinite(entry.marksObtained)) return { success: false, error: "Marks must be finite.", code: "INVALID_MARKS" };
           if (entry.marksObtained < 0) {
             return {
               success: false,
@@ -490,10 +555,19 @@ export class ExamRepository {
         return { success: false, error: "Assessment entry not found", code: "NOT_FOUND" };
       }
 
-      if (dto.moderatedMarks < 0 || dto.moderatedMarks > entry.component.maxMarks) {
+      if (["PUBLISHED", "ARCHIVED"].includes(entry.component.examSession.status)) {
         return {
           success: false,
-          error: `Moderated marks (${dto.moderatedMarks}) must be between 0 and ${entry.component.maxMarks}`,
+          error: `Cannot moderate marks for session with status '${entry.component.examSession.status}'. Use formal amendment.`,
+          code: "SESSION_LOCKED",
+        };
+      }
+
+      if (!Number.isFinite(dto.moderatedMarks) || dto.moderatedMarks < 0 || dto.moderatedMarks > entry.component.maxMarks) {
+        return {
+          success: false,
+          error: `Moderated marks (${dto.moderatedMarks}) must be a finite number between 0 and ${entry.component.maxMarks}`,
+          code: "VALIDATION_ERROR",
         };
       }
 
@@ -609,10 +683,22 @@ export class ExamRepository {
   static async publishSessionResults(examSessionId: string, semesterId: string, publishedById: string): Promise<Result<unknown>> {
     try {
       const now = new Date();
-      await prisma.$transaction(async (tx) => {
-        // Update summaries for this session and semester
-        await tx.examResultSummary.updateMany({
+      const txResult = await prisma.$transaction(async (tx) => {
+        const summaries = await tx.examResultSummary.findMany({
           where: { examSessionId, semesterId },
+          select: { id: true, approvalStatus: true },
+        });
+        if (summaries.length === 0) {
+          throw new Error("NO_SUMMARIES_TO_PUBLISH");
+        }
+        const unapproved = summaries.filter((s) => s.approvalStatus !== "APPROVED");
+        if (unapproved.length > 0) {
+          throw new Error("UNAPPROVED_SUMMARIES_PRESENT");
+        }
+
+        // Update only APPROVED summaries for this session and semester
+        const updated = await tx.examResultSummary.updateMany({
+          where: { examSessionId, semesterId, approvalStatus: "APPROVED" },
           data: {
             approvalStatus: "PUBLISHED",
             publishedAt: now,
@@ -629,12 +715,25 @@ export class ExamRepository {
             publishedById,
           },
         });
+
+        return updated.count;
       });
 
-      return { success: true, data: { publishedAt: now } };
+      return { success: true, data: { publishedAt: now, count: txResult } };
     } catch (error) {
+      const msg = (error as Error).message;
+      if (msg === "NO_SUMMARIES_TO_PUBLISH") {
+        return { success: false, error: "No result summaries found to publish.", code: "NOT_FOUND" };
+      }
+      if (msg === "UNAPPROVED_SUMMARIES_PRESENT") {
+        return {
+          success: false,
+          error: "All result summaries must be APPROVED before publication. Direct publication of draft or already-published summaries is prohibited.",
+          code: "INVALID_STATUS_TRANSITION",
+        };
+      }
       console.error("[ExamRepository.publishSessionResults]", error);
-      return { success: false, error: (error as Error).message };
+      return { success: false, error: msg };
     }
   }
 
@@ -649,9 +748,12 @@ export class ExamRepository {
     programmeId?: string;
     subjectId?: string;
     isStudentViewer?: boolean;
-  }): Promise<Result<Array<{ id: string;[key: string]: unknown }>>> {
+  }, scope?: ProgrammeScope): Promise<Result<Array<{ id: string;[key: string]: unknown }>>> {
     try {
       const where: Prisma.ExamResultSummaryWhereInput = {};
+      if (scope) where.AND = [{ studentId: { in: scope.studentIds } },
+        { semester: { programmeId: { in: scope.programmeIds } } },
+        { enrolment: { programmeId: { in: scope.programmeIds } } }];
       if (filters.examSessionId) where.examSessionId = filters.examSessionId;
       if (filters.studentId) where.studentId = filters.studentId;
       if (filters.semesterId) {
@@ -711,10 +813,11 @@ export class ExamRepository {
         return { success: false, error: "Assessment entry not found", code: "NOT_FOUND" };
       }
 
-      if (dto.newScore < 0 || dto.newScore > entry.component.maxMarks) {
+      if (!Number.isFinite(dto.newScore) || dto.newScore < 0 || dto.newScore > entry.component.maxMarks) {
         return {
           success: false,
-          error: `Amended score (${dto.newScore}) must be between 0 and ${entry.component.maxMarks}`,
+          error: `Amended score (${dto.newScore}) must be a finite number between 0 and ${entry.component.maxMarks}`,
+          code: "VALIDATION_ERROR",
         };
       }
 

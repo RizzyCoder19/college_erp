@@ -4,6 +4,11 @@ import prisma from "@/lib/db";
 import { requireAuth } from "@/lib/auth/guards";
 import { Result } from "@/lib/dal/types";
 import { Prisma } from "@prisma/client";
+import { getProgrammeScope, scopeDenied } from "@/lib/auth/programmeScope";
+import { NoticesService } from "@/lib/services/noticesService";
+import { SupportTicketRepository } from "@/lib/dal/supportTicketRepository";
+import { AdmissionsRepository } from "@/lib/dal/admissionsRepository";
+import type { Role } from "@/lib/auth/roles";
 
 export interface SearchStudentResult {
   id: string;
@@ -18,7 +23,7 @@ export interface SearchStudentResult {
 export interface SearchFacultyResult {
   id: string;
   fullName: string;
-  employeeId: string;
+  employeeId?: string;
   designation: string;
   departmentName: string;
   status: string;
@@ -31,10 +36,37 @@ export interface SearchProgrammeResult {
   departmentName: string;
 }
 
+export interface SearchNoticeResult {
+  id: string;
+  title: string;
+  category: string;
+  priority: string;
+  publishedAt: Date | null;
+}
+
+export interface SearchTicketResult {
+  id: string;
+  ticketNumber: string;
+  subject: string;
+  status: string;
+  category: string;
+}
+
+export interface SearchAdmissionResult {
+  id: string;
+  applicationNumber: string;
+  applicantName: string;
+  programmeCode: string;
+  stage: string;
+}
+
 export interface UnifiedSearchResults {
   students: SearchStudentResult[];
   faculty: SearchFacultyResult[];
   programmes: SearchProgrammeResult[];
+  notices: SearchNoticeResult[];
+  tickets: SearchTicketResult[];
+  admissions: SearchAdmissionResult[];
 }
 
 /**
@@ -43,8 +75,7 @@ export interface UnifiedSearchResults {
  * Enforces strict server-side institutional authority hierarchy:
  * 1. System Admin (Principal - SYSTEM_ADMIN): Full institution-wide search across all students,
  *    faculty, programmes, and departments.
- * 2. Head of Department (HOD - ACADEMIC_ADMIN): Immediate subordinate to the Principal; retains
- *    unrestricted institution-wide visibility across all departments and programmes (NOT restricted to their own department).
+ * 2. Head of Department (HOD - ACADEMIC_ADMIN): Provisional programme-scoped student visibility.
  * 3. Faculty Member (FACULTY_MEMBER): Student search is strictly restricted to students within their
  *    authorized instructional cohorts (assigned divisions via TeachingAssignment) or mentees.
  * 4. Student Viewer (STUDENT_VIEWER): Strictly prohibited from enumerating peer students. May only retrieve
@@ -72,6 +103,9 @@ export async function unifiedGlobalSearchAction(
         students: [],
         faculty: [],
         programmes: [],
+        notices: [],
+        tickets: [],
+        admissions: [],
       },
     };
   }
@@ -95,9 +129,11 @@ export async function unifiedGlobalSearchAction(
     let studentPromise: Promise<RawStudentQueryResult[]> = Promise.resolve([]);
 
     if (user.role === "SYSTEM_ADMIN" || user.role === "ACADEMIC_ADMIN") {
-      // System Admin (Principal) and HOD: Full institution-wide search across all departments & programmes
+      const scope = await getProgrammeScope(user);
+      if (!scope.success) return scopeDenied();
       studentPromise = prisma.student.findMany({
         where: {
+          ...(scope.data ? { id: { in: scope.data.studentIds } } : {}),
           OR: [
             { fullName: { contains: q } },
             { rollNumber: { contains: q } },
@@ -108,6 +144,7 @@ export async function unifiedGlobalSearchAction(
         take: 6,
         include: {
           enrolments: {
+            ...(scope.data ? { where: { programmeId: { in: scope.data.programmeIds }, status: "ENROLLED" } } : {}),
             include: {
               programme: true,
               semester: true,
@@ -217,7 +254,7 @@ export async function unifiedGlobalSearchAction(
     interface RawFacultyQueryResult {
       id: string;
       fullName: string;
-      employeeId: string;
+      employeeId?: string;
       designation: string;
       status: string;
       department?: { name?: string | null } | null;
@@ -225,7 +262,7 @@ export async function unifiedGlobalSearchAction(
 
     let facultyPromise: Promise<RawFacultyQueryResult[]> = Promise.resolve([]);
 
-    if (user.role === "SYSTEM_ADMIN" || user.role === "ACADEMIC_ADMIN" || user.role === "FACULTY_MEMBER") {
+    if (user.role === "SYSTEM_ADMIN" || user.role === "ACADEMIC_ADMIN") {
       facultyPromise = prisma.staff.findMany({
         where: {
           OR: [
@@ -236,8 +273,37 @@ export async function unifiedGlobalSearchAction(
           ],
         },
         take: 6,
-        include: {
-          department: true,
+        select: {
+          id: true,
+          fullName: true,
+          employeeId: true,
+          designation: true,
+          status: true,
+          department: { select: { name: true } },
+        },
+        orderBy: { fullName: "asc" },
+      });
+    } else if (user.role === "FACULTY_MEMBER") {
+      facultyPromise = prisma.staff.findMany({
+        where: {
+          status: "ACTIVE",
+          OR: [
+            { fullName: { contains: q } },
+            { designation: { contains: q } },
+            { department: { name: { contains: q } } },
+            ...(user.staffId
+              ? [{ AND: [{ id: user.staffId }, { employeeId: { contains: q } }] }]
+              : []),
+          ],
+        },
+        take: 6,
+        select: {
+          id: true,
+          fullName: true,
+          employeeId: true,
+          designation: true,
+          status: true,
+          department: { select: { name: true } },
         },
         orderBy: { fullName: "asc" },
       });
@@ -252,8 +318,12 @@ export async function unifiedGlobalSearchAction(
           ],
         },
         take: 6,
-        include: {
-          department: true,
+        select: {
+          id: true,
+          fullName: true,
+          designation: true,
+          status: true,
+          department: { select: { name: true } },
         },
         orderBy: { fullName: "asc" },
       });
@@ -276,10 +346,81 @@ export async function unifiedGlobalSearchAction(
       orderBy: { name: "asc" },
     });
 
-    const [students, faculty, programmes] = await Promise.all([
+    // --------------------------------------------------------------------------
+    // 4. Institutional Notices (Strictly PUBLISHED, Latest, Non-Expired & Audience-Scoped)
+    // --------------------------------------------------------------------------
+    const now = new Date();
+    const audienceConditions: Prisma.InstitutionalNoticeWhereInput[] = [
+      { targetAudience: "CAMPUS_WIDE" },
+    ];
+
+    if (user.role === "STUDENT_VIEWER") {
+      const affiliation = await NoticesService.resolveUserAffiliation(user.id);
+      audienceConditions.push({ targetAudience: "STUDENTS_ONLY" });
+      if (affiliation.departmentId) {
+        audienceConditions.push({
+          targetAudience: "DEPARTMENT_SCOPED",
+          departmentId: affiliation.departmentId,
+        });
+      }
+      if (affiliation.programmeId) {
+        audienceConditions.push({
+          targetAudience: "PROGRAMME_SCOPED",
+          programmeId: affiliation.programmeId,
+        });
+      }
+    } else if (user.role === "FACULTY_MEMBER") {
+      const affiliation = await NoticesService.resolveUserAffiliation(user.id);
+      audienceConditions.push({ targetAudience: "FACULTY_ONLY" });
+      if (affiliation.departmentId) {
+        audienceConditions.push({
+          targetAudience: "DEPARTMENT_SCOPED",
+          departmentId: affiliation.departmentId,
+        });
+      }
+    } else if (user.role === "SYSTEM_ADMIN" || user.role === "ACADEMIC_ADMIN") {
+      audienceConditions.push(
+        { targetAudience: "STUDENTS_ONLY" },
+        { targetAudience: "FACULTY_ONLY" },
+        { targetAudience: "DEPARTMENT_SCOPED" },
+        { targetAudience: "PROGRAMME_SCOPED" }
+      );
+    }
+
+    const noticeWhere: Prisma.InstitutionalNoticeWhereInput = {
+      status: "PUBLISHED",
+      isLatest: true,
+      AND: [
+        { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        { OR: audienceConditions },
+        {
+          OR: [
+            { title: { contains: q } },
+            { content: { contains: q } },
+            { category: { contains: q } },
+          ],
+        },
+      ],
+    };
+
+    const noticesPromise = prisma.institutionalNotice.findMany({
+      where: noticeWhere,
+      take: 5,
+      orderBy: { publishedAt: "desc" },
+      select: {
+        id: true,
+        title: true,
+        category: true,
+        priority: true,
+        publishedAt: true,
+      },
+    });
+
+    const [students, faculty, programmes, notices] = await Promise.all([
       studentPromise,
       facultyPromise,
       programmesPromise,
+      noticesPromise,
     ]);
 
     const formattedStudents: SearchStudentResult[] = students.map((s) => {
@@ -296,14 +437,22 @@ export async function unifiedGlobalSearchAction(
       };
     });
 
-    const formattedFaculty: SearchFacultyResult[] = faculty.map((f) => ({
-      id: f.id,
-      fullName: f.fullName,
-      employeeId: f.employeeId,
-      designation: f.designation,
-      departmentName: f.department?.name || "General Department",
-      status: f.status,
-    }));
+    const canReadAnyEmployeeId =
+      user.role === "SYSTEM_ADMIN" || user.role === "ACADEMIC_ADMIN";
+
+    const formattedFaculty: SearchFacultyResult[] = faculty.map((f) => {
+      const includeEmployeeId =
+        canReadAnyEmployeeId ||
+        (user.role === "FACULTY_MEMBER" && Boolean(user.staffId) && f.id === user.staffId);
+      return {
+        id: f.id,
+        fullName: f.fullName,
+        ...(includeEmployeeId && f.employeeId ? { employeeId: f.employeeId } : {}),
+        designation: f.designation,
+        departmentName: f.department?.name || "General Department",
+        status: f.status,
+      };
+    });
 
     const formattedProgrammes: SearchProgrammeResult[] = programmes.map((p) => ({
       id: p.id,
@@ -312,12 +461,48 @@ export async function unifiedGlobalSearchAction(
       departmentName: p.department?.name || "Academic Department",
     }));
 
+    const formattedNotices: SearchNoticeResult[] = notices.map((n) => ({
+      id: n.id,
+      title: n.title,
+      category: n.category,
+      priority: n.priority,
+      publishedAt: n.publishedAt,
+    }));
+
+    const [ticketSearch, admissionSearch] = await Promise.all([
+      SupportTicketRepository.listTickets(
+        { id: user.id, role: user.role as Role },
+        { query: q }
+      ),
+      user.role === "SYSTEM_ADMIN" || user.role === "ACADEMIC_ADMIN"
+        ? AdmissionsRepository.listApplications(
+            { id: user.id, role: user.role as Role },
+            { query: q }
+          )
+        : Promise.resolve({ success: true as const, data: [] }),
+    ]);
+
     return {
       success: true,
       data: {
         students: formattedStudents,
         faculty: formattedFaculty,
         programmes: formattedProgrammes,
+        notices: formattedNotices,
+        tickets: ticketSearch.data.slice(0, 5).map((t) => ({
+          id: t.id,
+          ticketNumber: t.ticketNumber,
+          subject: t.subject,
+          status: t.status,
+          category: t.category,
+        })),
+        admissions: (admissionSearch.success ? admissionSearch.data : []).slice(0, 5).map((a) => ({
+          id: a.id,
+          applicationNumber: a.applicationNumber,
+          applicantName: a.applicant.fullName,
+          programmeCode: a.programmeCode,
+          stage: a.stage,
+        })),
       },
     };
   } catch (error) {

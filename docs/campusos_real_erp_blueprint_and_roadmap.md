@@ -1,5 +1,23 @@
 # RPIHM CampusOS — Master Architectural Blueprint & Strategic ERP Roadmap
 
+### G.19.7 bulk import workspace status
+
+The Student/Faculty CSV workspace is implemented against the durable import
+ledger and existing preview/processing services. Authenticated route tests use
+fresh disposable SQLite fixtures. Queueing does not process records without a
+managed worker. Manual Brave acceptance and a dedicated isolated preview remain
+pending; see `docs/G19_7_BULK_IMPORT_WORKSPACE_REPORT.md`.
+The shared module authorization registry now recognizes the `imports` route:
+SYSTEM_ADMIN and HOD access are allowed by existing permissions; faculty and
+student roles remain denied. This route-level correction has targeted regression
+coverage; manual browser acceptance remains pending.
+The focused route regression passed. The latest full TypeScript check remains
+blocked by the unrelated existing literal-comparison error recorded in the
+G.19.7 workspace report.
+The validation response now retains preview headers and sample rows, with
+targeted regression assertions for the response contract and defensive UI
+handling for absent headers.
+
 > **Institutional Context:** R. P. Institute of Hospitality & Management (RPIHM)  
 > **System Name:** CampusOS ERP  
 > **Technology Stack:** Next.js App Router (Turbopack), TypeScript, Tailwind CSS, Prisma ORM, SQLite (Development) / PostgreSQL (Target Production)  
@@ -959,3 +977,140 @@ Following the Next.js 16.4.6 security patch integration, a comprehensive authori
 
 
 
+### G.4.1 academic foundation — isolated demonstration batch
+
+The generator `scripts/g4_1_academic_foundation.py` copies `prisma/isolated_dev.db` into the dedicated `prisma/g4_1_academic_disposable.db`. Its adjacent versioned manifest identifies generated records as `INSTITUTIONAL_DEMONSTRATION`. It reuses academic masters and creates only synthetic student, faculty and enrolment records. The regression runner continues to use `isolated_test.db`. Initialization refuses an existing target; subsequent runs validate the batch without rewriting it. Operational transactions and portraits remain outside this batch.
+
+### G.4.2 teaching operations
+
+`scripts/g4_2_teaching_operations.py` extends the same disposable database and its adjacent manifest with year-scoped assignments, weekly slots, draft attendance sessions and student attendance records. The original manifest is backed up alongside it. Replay validates recorded IDs and row fingerprints without writes. Legacy unscoped records are preserved. Two enrolled divisions lack active subjects and are skipped. Room labels come from existing timetable entries, with no assumed capacity. The ERP UI has not been run against this dataset.
+
+The protected SHA-256 values before and after generation and replay were `ba4fb896d4a624df683a8afb6127968e398130685590bf80496eaeee638ff443` for `dev.db`, `cd094b4c51fed89d0e60549d1dcec0b8aa7d163b2f1f907b900647dfe49a3658` for `isolated_dev.db`, and `c2ec49f59af7c9b850c811642ba700ca011877370417219e34e88b4ded098833` for `isolated_test.db`. The disposable database was `5aadeba89aba3f07e442b10923700e1bb8b0490c321c48ccabe25ff9771663d8` before G.4.2 and `3c7e966968db6cd3985ea50684a0f87b5f88d0b1a0217a8a75f788f42990ac12` after generation and replay.
+### G.4.3 examination demonstration batch
+
+`scripts/g4_3_examination_foundation.py` adds an unpublished planning session, demonstration assessment components, draft division submissions, unmoderated marks and initialization audit events to the existing disposable database. The `g4.3` manifest entry records generated IDs and a row fingerprint. The previous manifest is retained as `g4_1_academic_disposable.db.manifest.g4_2_v1.bak`. No result summaries, publication, approvals or moderation decisions are generated. Components are illustrative and carry no ratified grading policy. Only scheduled cohorts with synthetic enrolled students are included.
+
+The disposable database SHA-256 changed from `3c7e966968db6cd3985ea50684a0f87b5f88d0b1a0217a8a75f788f42990ac12` to `3b376a8560d16bbd57c0c20c3f95b78d054d087404bc513be56de7520ed1f58f`. Replay preserved the latter hash and the manifest hash. Protected database hashes remained `ba4fb896d4a624df683a8afb6127968e398130685590bf80496eaeee638ff443` for `dev.db`, `cd094b4c51fed89d0e60549d1dcec0b8aa7d163b2f1f907b900647dfe49a3658` for `isolated_dev.db` and `c2ec49f59af7c9b850c811642ba700ca011877370417219e34e88b4ded098833` for `isolated_test.db`. Browser integration remains unverified.
+### G.4.5 notices and calendar demonstration batch
+
+The isolated generator `scripts/g4_5_notices_calendar_demonstration.py` adds 18 labelled draft notices and 10 labelled draft calendar events to the existing disposable database. The adjacent manifest records their IDs and row fingerprint, and the G.4.4 manifest is retained as a backup. No notices are published or acknowledged, and no event venues or bookings are confirmed. Notice scope supports campus, student, faculty, department and programme audiences; the existing schema has no semester or division notice scope. Calendar scope supports campus and department audiences.
+
+Integrity and foreign-key checks passed, and read-only replay preserved the database and manifest hashes. Browser integration remains unverified. At integration time, verify that persisted and retrieved Float amounts reconcile in Finance and that synthetic receipt references and remarks remain visibly distinguishable from genuine receipts.
+
+### G.4.4 finance demonstration batch
+
+`scripts/g4_4_finance_demonstration.py` extends the disposable database with fictional invoices, receipts and fee heads. The `g4.4` manifest records generated IDs and their fingerprint. Existing structures are reused where their heads reconcile. Receipts carry demonstration references and remarks. The existing finance sequence is advanced for issued numbers. Invoice items are represented by fee heads in the current schema.
+
+Calculations use integer paise, rounding positive decimal inputs half up at the boundary and converting to rupees for the existing Float fields. The generated batch reconciles INR 15,956,432.25 demand to INR 7,988,465.99 paid and INR 7,967,966.26 outstanding. These amounts are fictional. Replay validates without writing. Browser integration remains unverified.
+
+Protected database SHA-256 values before and after were `ba4fb896d4a624df683a8afb6127968e398130685590bf80496eaeee638ff443` for `dev.db`, `cd094b4c51fed89d0e60549d1dcec0b8aa7d163b2f1f907b900647dfe49a3658` for `isolated_dev.db` and `c2ec49f59af7c9b850c811642ba700ca011877370417219e34e88b4ded098833` for `isolated_test.db`. The disposable database changed from `3b376a8560d16bbd57c0c20c3f95b78d054d087404bc513be56de7520ed1f58f` to `cbb079472910b364a783e667beb2c198c908641134ddaecbd8705890aab07f99` and remained unchanged during replay.
+
+### G.4.6 facilities demonstration batch
+
+`scripts/g4_6_facilities_demonstration.py` adds 12 fictional resources, 8 maintenance requests and 20 pending booking requests to the disposable database. The versioned manifest records generated IDs and a row fingerprint; the G.4.5 manifest is backed up. Resources have no asserted location or capacity. Maintenance remains open or in progress without resolution dates, and bookings have no approver. Integrity, foreign-key and overlap checks passed, and replay left the database and manifest unchanged. Browser integration remains unverified.
+# G.5.3 roadmap addendum
+
+The shared ERP code remains in the main repository. The isolated runtime is for development and acceptance, with verified institutional onboarding planned separately. See [the environment and completion roadmap](G5_3_ENVIRONMENT_IDENTITY_AND_ROADMAP.md) for the current evidence and outstanding work.
+
+
+### G.5.4.3 financial acceptance
+
+Dossier and report reconciliation, cancelled-payment rejection and inactive structure exclusion were verified for the available dataset. Persistent browser screenshots and multiple-invoice student coverage remain outstanding. See [acceptance evidence](G5_4_3_FINANCIAL_CROSS_MODULE_ACCEPTANCE.md). Invoice snapshots and schema migration remain deferred.
+
+### G.6.4 examination lifecycle
+
+The existing examination workflow now has additional configuration and compilation checks and a separate result approval step. Official compilation and publication still depend on the institutional policy registry. Synthetic repository tests passed; authenticated browser acceptance remains outstanding. See [implementation evidence](G6_4_EXAMINATION_RESULTS_IMPLEMENTATION_REPORT.md). G.6.3 remains partially verified pending its separate review.
+# Product baseline reset — current working-tree addendum
+
+The actual local ERP preview is available at http://127.0.0.1:3036/login using the sanitized temporary R.4 database. See [the product baseline](CAMPUSOS_PRODUCT_BASELINE_RESET.md) for the runtime evidence, design comparison, advancement inventory and remaining approval boundaries. This is a development preview. Institutional production data and approval remain separate.
+
+The module workspace now loads its selected view dynamically and the shell shares one identity request. TypeScript and focused lint passed. A fresh synthetic login and six module navigations completed without recorded browser errors. Latency improvement remains unverified under controlled production conditions. Existing financial snapshot and academic acceptance limitations remain open.
+
+
+## Targeted dashboard recovery — 24 December 2026
+
+The light Liquid Glass dashboard retains its existing layout. The greeting reveal, programme distribution bar and Treasury series colours were corrected. A separate synthetic preview at http://127.0.0.1:3037/login uses a sanitized G.4 integration snapshot. The protected databases remain unchanged. See [the product baseline report](CAMPUSOS_PRODUCT_BASELINE_RESET.md) for data scope, limitations and the consolidation approval plan. Authenticated visual acceptance remains manual.
+
+## G.6.6 performance stabilization — 24 December 2026
+
+Assessment-card and attendance ledger reads are batched, and notice reads now provide reversible pending feedback. Request-scoped academic lookups and responsive dashboard image sizing preserve the existing interface. TypeScript and lint error checks passed. Repository profiling and its limitations are recorded in the [performance report](G6_6_PERFORMANCE_OPTIMIZATION_REPORT.md). Authenticated rendering and production-mode timings remain unverified.
+
+### G.16 PostgreSQL staging preparation — 27 December 2026
+
+An offline PostgreSQL schema and candidate migration chain are prepared alongside the
+unchanged SQLite configuration. The [staging report](POSTGRESQL_STAGING_AND_DEPLOYMENT_REPORT.md)
+records provider risks, field-specific precision decisions, transfer and acceptance
+gates. Live PostgreSQL validation and provisioning require separate authorization.
+
+### G.18.1 programme compatibility — 27 December 2026
+
+All existing programmes remain supported. BSCIT, BSCDS-AI and BSCCS are
+validation priorities. Admissions now resolves persisted active programmes for
+new applications, with role scope enforced separately. Individual HOD authority
+remains unconfirmed. See the [G.18.1 report](G18_1_PROGRAMME_COMPATIBILITY_AND_PRIORITY_VALIDATION_REPORT.md)
+for focused test evidence and outstanding acceptance work.
+
+### G.18.2-R1 authorization regression closure — 27 December 2026
+
+A fresh isolated SQLite fixture was used to verify assigned-faculty dossier
+payload boundaries, nested directory enrolment filtering, forged faculty and
+HOD directory filters, rejected cross-role student mutations, one permitted
+administrator update, and database integrity. The targeted run passed 16/16
+checks. TypeScript and focused ESLint passed. This is automated backend
+evidence; manual authenticated browser acceptance remains outstanding. See the
+[G.18.2-R1 report](G18_2_R1_SECURITY_REGRESSION_REPORT.md).
+
+### G.18.2-R2 HOD dashboard scope — 27 December 2026
+
+Dashboard aggregates and recent activity now consume server-resolved
+provisional programme scope, with a SYSTEM_ADMIN institution-wide control.
+The synthetic BSCIT student's most recent placement and published result are
+aligned. Eight targeted checks passed against a fresh disposable SQLite
+fixture. Individual HOD assignments remain provisional; see the
+[G.18.2-R2 evidence report](G18_2_R2_HOD_DASHBOARD_SCOPE_AND_FIXTURE_REPORT.md).
+
+### G.19.1 bulk import reliability — 27 December 2026
+
+Exact student/faculty replay classification now requires all identity fields to
+match one existing record. The isolated CSV action passed targeted 1,000,
+2,500 and 10,000-row runs and a later-chunk rollback/retry check. The current
+workflow still lacks a file-upload UI, durable import history and whole-file
+resumability; the 1 MB default Server Action cap also blocks the tested 10,000
+row payload over HTTP. See the
+[G.19.1 audit](G19_1_BULK_IMPORT_RELIABILITY_AUDIT.md).
+
+### G.19.8 managed import worker and reliability closure — 28 December 2026
+
+A separately launched Node worker now discovers queued imports, due retries and
+expired leases, using the existing claim/fencing processor. Validation totals
+are stored separately from execution totals, and the import workspace can
+stream all persisted row errors through an authorized bounded CSV export.
+Disposable SQLite evidence covered competing worker processes on 501 Student
+rows, Faculty processing, chunk-boundary resume, expired-lease recovery,
+cancellation, and complete error export. This remains **PARTIALLY VERIFIED**:
+the worker is not supervised by an OS service, browser acceptance and 10k/25k
+managed-worker stress are outstanding, and the full TypeScript command reports
+an unrelated `TS2367` in `scripts/test_targeted_correction_pass.ts`. See the
+[G.19.8 report](G19_8_MANAGED_IMPORT_WORKER_REPORT.md).
+
+Follow-up: a `PREVIEW_FAILED` on the older SQLite schema was traced to the
+absence of G.19.8's three validation-count columns. The preview lifecycle now
+supports both schema versions and derives legacy validation counts from saved
+row outcomes without migrating `dev.db`. A fresh legacy-schema fixture passed
+validation, approval, queueing and count preservation; the normal G.19.8
+disposable worker test also passed after this correction. The canonical
+database remains unchanged. Details and remaining limits are recorded in the
+G.19.8 report.
+
+### G.20-A consolidated current-state planning baseline — 28 December 2026
+
+The G.20-A read-only audit reconciles current repository evidence with the
+older plans above. The new [Master PRD](CAMPUSOS_MASTER_PRD.md), [Technical
+Blueprint](CAMPUSOS_TECHNICAL_BLUEPRINT.md), [Master Roadmap](CAMPUSOS_MASTER_ROADMAP.md),
+and [Requirements Traceability](CAMPUSOS_REQUIREMENTS_TRACEABILITY.md) are the
+current consolidated planning references; [G20-A audit report](G20_A_CURRENT_STATE_AUDIT_REPORT.md)
+records evidence, uncertainty and inventory. This dated pointer does not rewrite
+historical milestone findings. G20-A ran no tests and changed no source, schema,
+configuration or databases. Overall readiness remains partial: HOD account scope,
+finance/exam policy gates, supervised import worker, PostgreSQL rehearsal,
+comprehensive browser acceptance and operational recovery remain open.

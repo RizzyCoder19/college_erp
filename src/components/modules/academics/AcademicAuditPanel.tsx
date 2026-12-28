@@ -50,7 +50,7 @@ export const AcademicAuditPanel: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs text-xs">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs text-[13px]">
         <div className="flex flex-wrap items-center gap-2.5">
           <select
             value={entityType}

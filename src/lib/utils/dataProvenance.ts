@@ -1,4 +1,4 @@
-export type DataOrigin = "PROTOTYPE_SYNTHETIC" | "VERIFIED_INSTITUTIONAL";
+export type DataOrigin = "PROTOTYPE_SYNTHETIC" | "VERIFIED_INSTITUTIONAL" | "INSTITUTIONAL_DEMONSTRATION";
 
 export interface ProvenanceValidationResult {
   valid: boolean;

@@ -1,0 +1,541 @@
+/* ==========================================================================
+   RPIHM CampusOS — Unified Liquid Glass, Neo-Skeuomorphic & Motion Primitives
+   Milestone G.3.5.8
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   Layer A: Liquid Glass Surfaces (3-Tier: liquid | frosted | solid)
+   -------------------------------------------------------------------------- */
+.rpihm-glass-surface {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transition:
+    box-shadow var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    border-color var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    background-color var(--rpihm-dur-hover) var(--rpihm-ease-enter);
+}
+
+.rpihm-glass-backdrop {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.rpihm-glass-surface[data-glass-tier="frosted"] .rpihm-glass-backdrop,
+.rpihm-glass-surface[data-glass-tier="liquid"] .rpihm-glass-backdrop {
+  -webkit-backdrop-filter: blur(var(--rpihm-glass-blur-md)) saturate(145%);
+  backdrop-filter: blur(var(--rpihm-glass-blur-md)) saturate(145%);
+}
+
+.rpihm-glass-surface[data-intensity="subtle"] .rpihm-glass-backdrop {
+  background: var(--rpihm-glass-bg-subtle);
+  -webkit-backdrop-filter: blur(var(--rpihm-glass-blur-sm)) saturate(135%);
+  backdrop-filter: blur(var(--rpihm-glass-blur-sm)) saturate(135%);
+}
+
+.rpihm-glass-surface[data-intensity="medium"] .rpihm-glass-backdrop {
+  background: var(--rpihm-glass-bg-medium);
+}
+
+.rpihm-glass-surface[data-intensity="strong"] .rpihm-glass-backdrop {
+  background: var(--rpihm-glass-bg-strong);
+  -webkit-backdrop-filter: blur(var(--rpihm-glass-blur-lg)) saturate(155%);
+  backdrop-filter: blur(var(--rpihm-glass-blur-lg)) saturate(155%);
+}
+
+.rpihm-glass-surface[data-glass-tier="solid"] .rpihm-glass-backdrop {
+  background: #FFFFFF;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.rpihm-glass-surface[data-glass-tier="solid"] {
+  border: 1px solid #CBD5E1;
+  box-shadow: var(--rpihm-depth-raised);
+}
+
+/* Specular rim adapted from liquid-dashboard .lg-rim */
+.rpihm-glass-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.25px;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(255, 255, 255, 0.42) 22%,
+    rgba(148, 163, 184, 0.22) 52%,
+    rgba(22, 87, 217, 0.24) 82%,
+    rgba(255, 255, 255, 0.72) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+.rpihm-glass-surface[data-glass-tier="solid"] .rpihm-glass-rim {
+  display: none;
+}
+
+/* Inner refraction glow adapted from liquid-dashboard .lg-glow */
+.rpihm-glass-inner-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 0 14px rgba(255, 255, 255, 0.24),
+    inset -1.5px -2px 8px -4px rgba(11, 21, 40, 0.12);
+}
+
+.rpihm-glass-interactive-light {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(
+    220px circle at var(--gx, 50%) var(--gy, 30%),
+    rgba(255, 255, 255, calc(var(--gactive, 0) * 0.45)),
+    rgba(22, 87, 217, calc(var(--gactive, 0) * 0.08)) 45%,
+    transparent 74%
+  );
+}
+
+/* --------------------------------------------------------------------------
+   Layer B: Neo-Skeuomorphic Tactile Controls
+   -------------------------------------------------------------------------- */
+.rpihm-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  border-radius: 0.75rem;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    transform var(--rpihm-dur-press) var(--rpihm-ease-enter),
+    box-shadow var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    background-color var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    border-color var(--rpihm-dur-hover) var(--rpihm-ease-enter);
+}
+
+.rpihm-btn:focus-visible {
+  outline: 2px solid var(--rpihm-blue);
+  outline-offset: 2px;
+}
+
+.rpihm-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: var(--rpihm-depth-pressed);
+}
+
+.rpihm-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+.rpihm-btn-primary {
+  color: #FFFFFF;
+  background: linear-gradient(180deg, #16305C 0%, #0B1528 100%);
+  border: 1px solid #070E1C;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 2px 6px -1px rgba(11, 21, 40, 0.34),
+    0 1px 2px rgba(11, 21, 40, 0.22);
+}
+
+.rpihm-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #1C3B70 0%, #0F2447 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    0 4px 12px -2px rgba(22, 87, 217, 0.34);
+}
+
+.rpihm-btn-secondary {
+  color: #0F172A;
+  background: linear-gradient(180deg, #FFFFFF 0%, #F1F5F9 100%);
+  border: 1px solid #CBD5E1;
+  box-shadow: var(--rpihm-depth-raised);
+}
+
+.rpihm-btn-secondary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
+  border-color: #94A3B8;
+  box-shadow: var(--rpihm-depth-raised-hover);
+}
+
+.rpihm-btn-glass {
+  color: #0B1528;
+  background: rgba(255, 255, 255, 0.72);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 8px -2px rgba(11, 21, 40, 0.14);
+}
+
+.rpihm-btn-glass:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(22, 87, 217, 0.32);
+}
+
+.rpihm-btn-destructive {
+  color: #FFFFFF;
+  background: linear-gradient(180deg, #E12D3C 0%, #B91C2A 100%);
+  border: 1px solid #991B1B;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 2px 6px -1px rgba(217, 37, 52, 0.34);
+}
+
+.rpihm-btn-destructive:hover:not(:disabled) {
+  background: linear-gradient(180deg, #EF3A49 0%, #C81E2E 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    0 4px 12px -2px rgba(217, 37, 52, 0.38);
+}
+
+/* Recessed Neo-Skeuomorphic Input */
+.rpihm-input-recessed {
+  width: 100%;
+  border-radius: 0.75rem;
+  background: linear-gradient(180deg, #F1F5F9 0%, #F8FAFC 45%, #FFFFFF 100%);
+  border: 1px solid #CBD5E1;
+  color: #0F172A;
+  font-size: 0.9375rem;
+  box-shadow: var(--rpihm-depth-recessed);
+  transition:
+    border-color var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    background-color var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    box-shadow var(--rpihm-dur-hover) var(--rpihm-ease-enter);
+}
+
+.rpihm-input-recessed::placeholder {
+  color: #64748B;
+}
+
+.rpihm-input-recessed:focus {
+  outline: none;
+  background: #FFFFFF;
+  border-color: var(--rpihm-blue);
+  box-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.06),
+    0 0 0 3px rgba(22, 87, 217, 0.16);
+}
+
+.rpihm-input-recessed[aria-invalid="true"] {
+  border-color: var(--rpihm-red);
+  background: #FEF2F2;
+  box-shadow:
+    inset 0 1px 2px rgba(217, 37, 52, 0.08),
+    0 0 0 3px rgba(217, 37, 52, 0.14);
+}
+
+.rpihm-input-recessed:disabled {
+  opacity: 0.62;
+  background: #E2E8F0;
+  cursor: not-allowed;
+}
+
+/* Tactile Toggle Switch */
+.rpihm-toggle-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 46px;
+  height: 26px;
+  padding: 2px;
+  border-radius: 9999px;
+  background: #CBD5E1;
+  border: 1px solid #94A3B8;
+  box-shadow: inset 0 2px 4px rgba(15, 23, 42, 0.18);
+  cursor: pointer;
+  transition:
+    background-color 180ms var(--rpihm-ease-enter),
+    border-color 180ms var(--rpihm-ease-enter),
+    box-shadow 180ms var(--rpihm-ease-enter);
+}
+
+.rpihm-toggle-track[aria-checked="true"] {
+  background: linear-gradient(180deg, #1657D9 0%, #0F2447 100%);
+  border-color: #0B1528;
+  box-shadow: inset 0 1px 3px rgba(7, 14, 28, 0.35);
+}
+
+.rpihm-toggle-track:focus-visible {
+  outline: 2px solid var(--rpihm-blue);
+  outline-offset: 2px;
+}
+
+.rpihm-toggle-track:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.rpihm-toggle-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #FFFFFF 0%, #F1F5F9 100%);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow:
+    inset 0 1px 0 #FFFFFF,
+    0 1px 3px rgba(15, 23, 42, 0.28);
+  transform: translateX(0);
+  transition: transform 180ms var(--rpihm-ease-enter);
+}
+
+.rpihm-toggle-track[aria-checked="true"] .rpihm-toggle-thumb {
+  transform: translateX(20px);
+}
+
+/* Tactile Card Separation — kept solid crisp white for dense tables, forms & rosters */
+.rpihm-card-tactile {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 1rem;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 2px 6px -2px rgba(11, 21, 40, 0.06),
+    0 8px 20px -8px rgba(11, 21, 40, 0.06);
+  transition:
+    box-shadow var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    border-color var(--rpihm-dur-hover) var(--rpihm-ease-enter);
+}
+
+/* --------------------------------------------------------------------------
+   Layer C: Global Liquid Glass Integration Utilities (G.3.7.2)
+   GPU-friendly frosted optical layers that visibly refract the ambient canvas
+   without expensive per-card SVG displacement filters.
+   -------------------------------------------------------------------------- */
+.rpihm-glass-panel {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(244, 249, 255, 0.56) 55%,
+    rgba(255, 255, 255, 0.66) 100%
+  );
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    inset 0 1px 0 #FFFFFF,
+    inset 0 -1px 0 rgba(22, 87, 217, 0.08),
+    0 0 0 1px rgba(15, 23, 42, 0.06),
+    0 12px 32px -12px rgba(11, 21, 40, 0.16),
+    0 2px 8px -2px rgba(11, 21, 40, 0.06);
+  transition:
+    box-shadow var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    border-color var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    background-color var(--rpihm-dur-hover) var(--rpihm-ease-enter);
+}
+
+.rpihm-glass-panel:hover {
+  border-color: rgba(255, 255, 255, 0.94);
+  box-shadow:
+    inset 0 1px 0 #FFFFFF,
+    inset 0 -1px 0 rgba(22, 87, 217, 0.10),
+    0 0 0 1px rgba(22, 87, 217, 0.12),
+    0 14px 36px -12px rgba(11, 21, 40, 0.18),
+    0 4px 12px -4px rgba(11, 21, 40, 0.08);
+}
+
+.rpihm-glass-panel-navy {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(19, 41, 75, 0.36) 55%,
+    rgba(7, 19, 34, 0.42) 100%
+  );
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(56, 189, 248, 0.08),
+    0 8px 24px -10px rgba(2, 6, 23, 0.52);
+  transition:
+    transform var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    border-color var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    background-color var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    box-shadow var(--rpihm-dur-hover) var(--rpihm-ease-enter);
+}
+
+.rpihm-glass-panel-navy:hover {
+  transform: translateY(-2px);
+  border-color: rgba(125, 211, 252, 0.38);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 14px 32px -10px rgba(2, 6, 23, 0.65);
+}
+
+.rpihm-glass-frame-navy {
+  background:
+    radial-gradient(640px circle at 12% 0%, rgba(56, 189, 248, 0.20), transparent 58%),
+    radial-gradient(520px circle at 92% 100%, rgba(217, 37, 52, 0.16), transparent 55%),
+    linear-gradient(155deg, rgba(11, 25, 48, 0.88) 0%, rgba(7, 19, 34, 0.92) 60%, rgba(11, 21, 40, 0.89) 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 0 0 1px rgba(56, 189, 248, 0.10),
+    0 16px 38px -14px rgba(7, 14, 28, 0.44);
+}
+
+.rpihm-glass-sidebar {
+  background:
+    radial-gradient(380px circle at 50% 0%, rgba(22, 87, 217, 0.30), transparent 60%),
+    radial-gradient(340px circle at 10% 96%, rgba(217, 37, 52, 0.18), transparent 54%),
+    linear-gradient(180deg, rgba(7, 14, 28, 0.90) 0%, rgba(11, 21, 40, 0.88) 55%, rgba(7, 14, 28, 0.93) 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  box-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.12),
+    8px 0 32px -12px rgba(7, 14, 28, 0.40);
+}
+
+.rpihm-glass-popover {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(248, 251, 255, 0.86) 100%
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    inset 0 1px 0 #FFFFFF,
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 24px 48px -12px rgba(7, 14, 28, 0.26);
+}
+
+.rpihm-glass-chip {
+  background: rgba(255, 255, 255, 0.66);
+  -webkit-backdrop-filter: blur(12px) saturate(145%);
+  backdrop-filter: blur(12px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 0 0 1px rgba(15, 23, 42, 0.07),
+    0 2px 8px -2px rgba(11, 21, 40, 0.08);
+}
+
+.rpihm-glass-tile {
+  background: rgba(255, 255, 255, 0.62);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 0 0 1px rgba(15, 23, 42, 0.06),
+    0 2px 6px -2px rgba(11, 21, 40, 0.06);
+  transition:
+    transform var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    background-color var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    border-color var(--rpihm-dur-hover) var(--rpihm-ease-enter),
+    box-shadow var(--rpihm-dur-hover) var(--rpihm-ease-enter);
+}
+
+.rpihm-glass-tile:hover {
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(22, 87, 217, 0.34);
+  box-shadow:
+    inset 0 1px 0 #FFFFFF,
+    0 8px 20px -8px rgba(22, 87, 217, 0.22);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .rpihm-glass-panel,
+  .rpihm-glass-popover,
+  .rpihm-glass-chip,
+  .rpihm-glass-tile,
+  .rpihm-card-tactile {
+    background: #FFFFFF;
+  }
+  .rpihm-glass-frame-navy,
+  .rpihm-glass-sidebar {
+    background: #0B1528;
+  }
+  .rpihm-glass-panel-navy {
+    background: rgba(15, 32, 60, 0.92);
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .rpihm-glass-panel:hover,
+  .rpihm-glass-panel-navy:hover,
+  .rpihm-glass-tile:hover {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rpihm-btn,
+  .rpihm-input-recessed,
+  .rpihm-toggle-track,
+  .rpihm-toggle-thumb,
+  .rpihm-glass-surface,
+  .rpihm-glass-panel,
+  .rpihm-glass-panel-navy,
+  .rpihm-glass-tile,
+  .rpihm-card-tactile,
+  .rpihm-grow-x,
+  .rpihm-grow-y,
+  .rpihm-draw-path,
+  .rpihm-tile-pop {
+    transition: none !important;
+    transform: none !important;
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Layer D: Self-Growing Data Visualisation Transitions (slow, silky load + scroll)
+   -------------------------------------------------------------------------- */
+.rpihm-grow-x {
+  transform-origin: left center;
+  transition:
+    width 1350ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 1300ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 700ms ease-out;
+}
+
+.rpihm-grow-y {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  transition:
+    transform 1300ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 700ms ease-out;
+}
+
+.rpihm-draw-path {
+  transition:
+    stroke-dashoffset 1900ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 700ms ease-out;
+}
+
+.rpihm-tile-pop {
+  transform-box: fill-box;
+  transform-origin: center center;
+  transition:
+    transform 1100ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 750ms ease-out;
+}

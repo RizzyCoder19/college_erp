@@ -47,7 +47,7 @@ export function AnimatedLampLogin() {
   const [isShaking, setIsShaking] = useState(false);
 
   // Lamp state (Turned OFF by default; pulling cord turns on the lamp & reveals login card)
-  const [isOn, setIsOn] = useState(false);
+  const [isOn, setIsOn] = useState(true);
   const [themeIndex, setThemeIndex] = useState(-1);
   const [mobilePhase, setMobilePhase] = useState<"unlit" | "revealing" | "form-only">("unlit");
 

@@ -2,8 +2,8 @@
 
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { getStaffAction, createStaffAction, updateStaffAction, deleteStaffAction } from "@/lib/actions/faculty";
-import { getCurrentUserAction } from "@/lib/actions/auth";
 import { hasPermission } from "@/lib/auth/roles";
+import { useWorkspaceIdentity } from "@/components/layout/WorkspaceIdentityContext";
 import { getDepartmentsAction } from "@/lib/actions/academics";
 import { DepartmentWithCounts } from "@/lib/dal/academicRepository";
 import { mapStaffDbToRecord } from "@/lib/utils/facultyMapper";
@@ -17,6 +17,7 @@ import {
 } from "@/lib/utils/reconciliationEngine";
 import Link from "next/link";
 import { Icon } from "@/components/common/Icon";
+import { ModuleSearchInput } from "@/components/common/ui";
 import { IdentityPhoto } from "@/components/common/IdentityPhoto";
 import { buildCsvDocument } from "@/lib/utils/csv";
 import { AnimatedReveal } from "@/components/common/AnimatedReveal";
@@ -44,12 +45,24 @@ export const FacultyView: React.FC = () => {
   const [departments, setDepartments] = useState<DepartmentWithCounts[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [isDesktopView, setIsDesktopView] = useState(true);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const update = () => setIsDesktopView(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDepartment, setSelectedDepartment] = useState("all");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [selectedEmployment, setSelectedEmployment] = useState("all");
+  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [sortBy, setSortBy] = useState<"name" | "workload" | "department" | "staffId">("name");
 
   // Prototype Data Inspection & Reconciliation State
   const [prototypeRecords, setPrototypeRecords] = useState<FacultyRecord[]>([]);
@@ -65,11 +78,12 @@ export const FacultyView: React.FC = () => {
   const [requestDeleteFaculty, setRequestDeleteFaculty] = useState<FacultyRecord | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // User Permissions and Account Provisioning State
-  const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
-  const [canWrite, setCanWrite] = useState<boolean>(true);
-  const [canDelete, setCanDelete] = useState<boolean>(true);
-  const [canManageAccounts, setCanManageAccounts] = useState<boolean>(false);
+  // User Permissions and Account Provisioning State (reuses shared WorkspaceIdentityContext)
+  const currentUser = useWorkspaceIdentity();
+  const currentUserRole = currentUser?.role ?? null;
+  const canWrite = currentUser ? hasPermission(currentUser.role, "WRITE_FACULTY") : false;
+  const canDelete = currentUser ? hasPermission(currentUser.role, "DELETE_FACULTY") : false;
+  const canManageAccounts = currentUser ? hasPermission(currentUser.role, "ADMIN_ALL") : false;
   const [provisionModalOpen, setProvisionModalOpen] = useState<boolean>(false);
   const [preselectedProvisionStaff, setPreselectedProvisionStaff] = useState<FacultyRecord | null>(null);
 
@@ -77,7 +91,10 @@ export const FacultyView: React.FC = () => {
     setIsLoading(true);
     setServerError(null);
     try {
-      const fetchRes = await fetchAllAuthoritativeFaculty();
+      const [fetchRes, deptRes] = await Promise.all([
+        fetchAllAuthoritativeFaculty(),
+        getDepartmentsAction(),
+      ]);
       if (!fetchRes.success) {
         setServerError(fetchRes.error);
         // Do NOT replace existing state with an empty/incomplete list on failure
@@ -85,7 +102,6 @@ export const FacultyView: React.FC = () => {
         setFacultyList(fetchRes.data);
       }
 
-      const deptRes = await getDepartmentsAction();
       if (deptRes.success && deptRes.data) {
         setDepartments(deptRes.data);
       }
@@ -110,22 +126,13 @@ export const FacultyView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    getCurrentUserAction().then((res) => {
-      if (res.success && res.data) {
-        const r = res.data.role;
-        setCurrentUserRole(r);
-        setCanWrite(hasPermission(r, "WRITE_FACULTY"));
-        setCanDelete(hasPermission(r, "DELETE_FACULTY"));
-        setCanManageAccounts(hasPermission(r, "ADMIN_ALL"));
-      }
-    });
-  }, []);
-
-  useEffect(() => {
     let active = true;
     const init = async () => {
       try {
-        const fetchRes = await fetchAllAuthoritativeFaculty();
+        const [fetchRes, deptRes] = await Promise.all([
+          fetchAllAuthoritativeFaculty(),
+          getDepartmentsAction(),
+        ]);
         if (!active) return;
         if (!fetchRes.success) {
           setServerError(fetchRes.error);
@@ -133,8 +140,6 @@ export const FacultyView: React.FC = () => {
           setFacultyList(fetchRes.data);
         }
 
-        const deptRes = await getDepartmentsAction();
-        if (!active) return;
         if (deptRes.success && deptRes.data) {
           setDepartments(deptRes.data);
         }
@@ -298,17 +303,18 @@ export const FacultyView: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Filter logic
+  // Filter & sort logic
   const filteredFaculty = useMemo(() => {
-    return facultyList.filter((f) => {
+    const matches = facultyList.filter((f) => {
+      const q = searchQuery.trim().toLowerCase();
       const matchesSearch =
-        searchQuery.trim() === "" ||
-        f.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        f.staffId.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        f.designation.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        f.department.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        f.qualification.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        f.teachingSubjects.some((s) => s.toLowerCase().includes(searchQuery.toLowerCase()));
+        q === "" ||
+        f.fullName.toLowerCase().includes(q) ||
+        f.staffId.toLowerCase().includes(q) ||
+        f.designation.toLowerCase().includes(q) ||
+        f.department.toLowerCase().includes(q) ||
+        f.qualification.toLowerCase().includes(q) ||
+        f.teachingSubjects.some((s) => s.toLowerCase().includes(q));
 
       const matchesDepartment = selectedDepartment === "all" || f.departmentId === selectedDepartment || f.department === selectedDepartment;
       const matchesCategory = selectedCategory === "all" || f.category === selectedCategory;
@@ -317,7 +323,30 @@ export const FacultyView: React.FC = () => {
 
       return matchesSearch && matchesDepartment && matchesCategory && matchesStatus && matchesEmployment;
     });
-  }, [facultyList, searchQuery, selectedDepartment, selectedCategory, selectedStatus, selectedEmployment]);
+
+    return [...matches].sort((a, b) => {
+      if (sortBy === "workload") return b.workloadHours - a.workloadHours || a.fullName.localeCompare(b.fullName);
+      if (sortBy === "department") return a.department.localeCompare(b.department) || a.fullName.localeCompare(b.fullName);
+      if (sortBy === "staffId") return a.staffId.localeCompare(b.staffId);
+      return a.fullName.localeCompare(b.fullName);
+    });
+  }, [facultyList, searchQuery, selectedDepartment, selectedCategory, selectedStatus, selectedEmployment, sortBy]);
+
+  // Real department breakdown for interactive navigation tabs & composition bar
+  const departmentBreakdown = useMemo(() => {
+    const colors = ["#1657D9", "#D92534", "#0F766E", "#6366F1", "#B45309", "#475569"];
+    const map = new Map<string, { id: string; name: string; count: number; totalHours: number }>();
+    for (const f of facultyList) {
+      const key = f.departmentId || f.department;
+      const existing = map.get(key) ?? { id: key, name: f.department, count: 0, totalHours: 0 };
+      existing.count += 1;
+      existing.totalHours += f.workloadHours;
+      map.set(key, existing);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.count - a.count)
+      .map((item, idx) => ({ ...item, color: colors[idx % colors.length] }));
+  }, [facultyList]);
 
   // Aggregate Metrics
   const metrics = useMemo(() => {
@@ -554,116 +583,175 @@ export const FacultyView: React.FC = () => {
       )}
 
       {/* Breadcrumb Navigation */}
-      <nav aria-label="Breadcrumb" className="flex items-center space-x-2 text-xs text-slate-500">
-        <Link href="/" className="hover:text-[#1657D9] flex items-center space-x-1 font-medium transition-colors">
+      <nav aria-label="Breadcrumb" className="flex items-center space-x-2 text-[13px] text-slate-500">
+        <Link href="/" className="hover:text-[#0B1528] flex items-center space-x-1.5 font-medium transition-colors">
           <Icon name="arrow-left" className="h-3.5 w-3.5" />
           <span>Dashboard</span>
         </Link>
-        <span>/</span>
-        <span className="text-slate-400">Modules</span>
-        <span>/</span>
-        <span className="text-slate-900 font-semibold">Faculty & Staff Leadership</span>
+        <span className="text-slate-300">/</span>
+        <span className="text-slate-500">Personnel</span>
+        <span className="text-slate-300">/</span>
+        <span className="text-[#0B1528] font-semibold">Faculty &amp; Staff Leadership</span>
       </nav>
 
-      {/* Module Header */}
+      {/* Redesigned Institutional Navy Leadership Header */}
       <AnimatedReveal>
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-2xs relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-96 h-96 bg-gradient-to-bl from-blue-50/50 via-slate-50/20 to-transparent pointer-events-none rounded-full blur-3xl -mr-20 -mt-20" />
+        <section className="rounded-2xl bg-[#0B1528] text-white border border-slate-800/80 shadow-lg overflow-hidden relative">
+          <div className="h-[3px] w-full bg-gradient-to-r from-[#D92534] via-[#B91C1C] to-[#1657D9]" />
+          <div className="absolute -right-24 -top-24 w-96 h-96 rounded-full bg-[#1657D9]/15 blur-3xl pointer-events-none" />
+          <div className="absolute left-1/3 -bottom-24 w-80 h-80 rounded-full bg-[#D92534]/10 blur-3xl pointer-events-none" />
 
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 relative z-10">
-            <div>
-              <div className="flex items-center space-x-2.5 mb-1.5">
-                <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#1657D9] border border-blue-200/60 flex items-center justify-center">
-                  <Icon name="briefcase" className="w-4 h-4" />
+          <div className="relative z-10 p-6 sm:p-7 space-y-6">
+            <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-5">
+              <div className="space-y-2 max-w-2xl">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#D92534]/20 text-rose-200 border border-[#D92534]/35">
+                    <Icon name="briefcase" className="w-3.5 h-3.5" />
+                    Faculty &amp; Staff Directory
+                  </span>
+                  <span className="text-[12px] text-slate-400 font-medium">
+                    R. P. Institute of Hospitality &amp; Management
+                  </span>
                 </div>
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                  Faculty & Staff Management
+                <h1 className="text-2xl sm:text-3xl font-bold font-serif tracking-tight text-white">
+                  Academic &amp; Administrative Personnel
                 </h1>
-                <span className="hidden sm:inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  Live SQLite Database • AY 2026 – 27
-                </span>
+                <p className="text-[14px] text-slate-300 leading-relaxed">
+                  Manage teaching faculty, culinary instructors, laboratory specialists, and administrative staff with live department workload and verified account linkage.
+                </p>
               </div>
-              <p className="text-xs sm:text-sm text-slate-600 max-w-2xl leading-relaxed">
-                Centralized academic roster for culinary master chefs, computing professorship, visiting lecturers, and technical laboratory personnel.
-              </p>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={loadData}
+                  disabled={isLoading}
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 text-[13px] font-semibold text-slate-200 hover:text-white bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 rounded-xl transition-colors cursor-pointer"
+                  title="Refresh live faculty records"
+                >
+                  <Icon name="arrow-path" className={`w-4 h-4 ${isLoading ? "animate-spin text-rose-300" : ""}`} />
+                  <span>Refresh</span>
+                </button>
+
+                {prototypeRecords.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setReconcileModalOpen(true)}
+                    className="inline-flex items-center gap-2 px-3.5 py-2.5 text-[13px] font-semibold text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 rounded-xl transition-colors cursor-pointer"
+                    title="Inspect and reconcile uncommitted prototype faculty records"
+                  >
+                    <Icon name="archive-box" className="w-4 h-4 text-amber-300" />
+                    <span>Data Tools ({prototypeRecords.length})</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={exportCSV}
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 text-[13px] font-semibold text-slate-200 hover:text-white bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 rounded-xl transition-colors cursor-pointer"
+                >
+                  <Icon name="arrow-down-tray" className="w-4 h-4" />
+                  <span>Export CSV</span>
+                </button>
+
+                {canManageAccounts && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreselectedProvisionStaff(null);
+                      setProvisionModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-3.5 py-2.5 text-[13px] font-semibold text-white bg-white/[0.12] hover:bg-white/[0.2] border border-white/20 rounded-xl transition-colors cursor-pointer"
+                    title="Provision a login account for an institutional staff member"
+                  >
+                    <Icon name="key" className="w-4 h-4 text-blue-300" />
+                    <span>Provision Login</span>
+                  </button>
+                )}
+
+                {canWrite && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormMode("add");
+                      setFormFaculty(null);
+                      setFormModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 text-[13px] font-semibold text-white bg-[#D92534] hover:bg-[#B91C1C] rounded-xl transition-colors shadow-sm cursor-pointer"
+                  >
+                    <Icon name="plus" className="w-4 h-4" />
+                    <span>Add Staff Member</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={loadData}
-                disabled={isLoading}
-                className="inline-flex items-center space-x-1.5 px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
-                title="Refresh records from SQLite database"
-              >
-                <Icon name="arrow-path" className={`w-3.5 h-3.5 ${isLoading ? "animate-spin text-[#1657D9]" : ""}`} />
-                <span className="hidden sm:inline">Refresh Live Records</span>
-              </button>
+            {/* Unified Institutional Overview Band + Proportional Department Distribution */}
+            <div className="pt-5 border-t border-white/10 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+              <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-4 rpihm-tabular">
+                <div className="border-l-2 border-white/25 pl-3.5">
+                  <div className="text-[12px] font-medium text-slate-400">Total Roster</div>
+                  <div className="text-2xl font-bold text-white mt-0.5">{metrics.total}</div>
+                  <div className="text-[12px] text-slate-400">Personnel</div>
+                </div>
+                <div className="border-l-2 border-[#D92534] pl-3.5">
+                  <div className="text-[12px] font-medium text-slate-400">Teaching &amp; Chefs</div>
+                  <div className="text-2xl font-bold text-white mt-0.5">{metrics.teachingCount}</div>
+                  <div className="text-[12px] text-rose-200/90">Instructors</div>
+                </div>
+                <div className="border-l-2 border-emerald-400 pl-3.5">
+                  <div className="text-[12px] font-medium text-slate-400">Active On-Duty</div>
+                  <div className="text-2xl font-bold text-white mt-0.5">{metrics.activeCount}</div>
+                  <div className="text-[12px] text-emerald-300/90">In Labs &amp; Desks</div>
+                </div>
+                <div className="border-l-2 border-blue-400 pl-3.5">
+                  <div className="text-[12px] font-medium text-slate-400">Avg. Workload</div>
+                  <div className="text-2xl font-bold text-white mt-0.5">{metrics.avgWorkload}</div>
+                  <div className="text-[12px] text-blue-200/90">hrs / week</div>
+                </div>
+              </div>
 
-              {prototypeRecords.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setReconcileModalOpen(true)}
-                  className="inline-flex items-center space-x-1.5 px-3 py-2 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors shadow-2xs"
-                  title="Inspect and reconcile uncommitted prototype faculty records"
-                >
-                  <Icon name="archive-box" className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Data Tools</span>
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                    {prototypeRecords.length}
-                  </span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={exportCSV}
-                className="inline-flex items-center space-x-1.5 px-3 py-2 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors shadow-2xs"
-              >
-                <Icon name="arrow-down-tray" className="w-3.5 h-3.5" />
-                <span>Export CSV</span>
-              </button>
-
-              {canManageAccounts && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPreselectedProvisionStaff(null);
-                    setProvisionModalOpen(true);
-                  }}
-                  className="inline-flex items-center space-x-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl transition-colors shadow-2xs cursor-pointer"
-                  title="Provision a login account for an institutional staff member"
-                >
-                  <Icon name="key" className="w-3.5 h-3.5 text-[#1657D9]" />
-                  <span>Provision Account</span>
-                </button>
-              )}
-
-              {canWrite && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFormMode("add");
-                    setFormFaculty(null);
-                    setFormModalOpen(true);
-                  }}
-                  className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1657D9] hover:bg-blue-700 rounded-xl transition-colors shadow-sm"
-                >
-                  <Icon name="plus" className="w-3.5 h-3.5" />
-                  <span>Add Staff Member</span>
-                </button>
-              )}
+              {/* Department Composition Distribution Bar */}
+              <div className="lg:col-span-5 space-y-2.5 bg-white/[0.05] border border-white/10 rounded-xl p-4">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="font-semibold text-slate-200">Department Composition</span>
+                  <span className="text-slate-400 rpihm-tabular">{departmentBreakdown.length} departments</span>
+                </div>
+                {metrics.total > 0 ? (
+                  <>
+                    <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-white/10 gap-0.5">
+                      {departmentBreakdown.map((d) => (
+                        <div
+                          key={d.id}
+                          style={{ width: `${(d.count / metrics.total) * 100}%`, backgroundColor: d.color }}
+                          title={`${d.name}: ${d.count} staff (${d.totalHours} hrs/wk)`}
+                          className="h-full transition-all duration-300"
+                        />
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-slate-300">
+                      {departmentBreakdown.slice(0, 4).map((d) => (
+                        <span key={d.id} className="inline-flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: d.color }} />
+                          <span className="truncate max-w-[150px]">{d.name}</span>
+                          <strong className="text-white rpihm-tabular">{d.count}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-[12px] text-slate-400">No department distribution data yet.</p>
+                )}
+              </div>
             </div>
           </div>
-        </div>
+        </section>
       </AnimatedReveal>
-
-
 
       {/* Server Connection Error Alert */}
       {serverError && (
-        <div className="p-4 rounded-2xl bg-red-50 border border-red-200 shadow-2xs flex items-center justify-between gap-3 text-red-900">
-          <div className="flex items-center space-x-3 text-xs">
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 shadow-2xs flex items-center justify-between gap-3 text-red-900">
+          <div className="flex items-center space-x-3 text-[13px]">
             <Icon name="exclamation-circle" className="h-5 w-5 text-red-600 shrink-0" />
             <div>
               <span className="font-bold">Database Connection Warning: </span>
@@ -673,469 +761,494 @@ export const FacultyView: React.FC = () => {
           <button
             type="button"
             onClick={loadData}
-            className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
+            className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[13px] font-semibold shrink-0 cursor-pointer"
           >
             Retry
           </button>
         </div>
       )}
 
-      {/* Metric Overview Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Total Staff Roster</span>
-            <div className="w-7 h-7 rounded-lg bg-blue-50 text-[#1657D9] flex items-center justify-center">
-              <Icon name="users" className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline space-x-2">
-            <span className="text-2xl font-bold text-slate-900">{metrics.total}</span>
-            <span className="text-[11px] text-slate-400">Personnel</span>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Teaching & Chefs</span>
-            <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
-              <Icon name="academic-cap" className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline space-x-2">
-            <span className="text-2xl font-bold text-slate-900">{metrics.teachingCount}</span>
-            <span className="text-[11px] text-amber-600 font-medium">Instructors</span>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Active On-Duty</span>
-            <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
-              <Icon name="check-circle" className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline space-x-2">
-            <span className="text-2xl font-bold text-slate-900">{metrics.activeCount}</span>
-            <span className="text-[11px] text-emerald-600 font-medium">In Labs & Desks</span>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Average Workload</span>
-            <div className="w-7 h-7 rounded-lg bg-purple-50 text-purple-700 flex items-center justify-center">
-              <Icon name="clock" className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline space-x-2">
-            <span className="text-2xl font-bold text-slate-900">{metrics.avgWorkload}</span>
-            <span className="text-[11px] text-purple-600 font-medium">hrs / week</span>
-          </div>
-        </div>
+      {/* Interactive Department Navigation Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Filter by department">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={selectedDepartment === "all"}
+          onClick={() => setSelectedDepartment("all")}
+          className={`px-4 py-2 rounded-lg text-[13px] font-semibold whitespace-nowrap transition-all cursor-pointer border ${
+            selectedDepartment === "all"
+              ? "bg-[#0B1528] text-white border-[#0B1528] shadow-xs"
+              : "bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+          }`}
+        >
+          All Departments <span className="ml-1.5 opacity-75 rpihm-tabular">{facultyList.length}</span>
+        </button>
+        {departmentBreakdown.map((dept) => {
+          const isActive = selectedDepartment === dept.id || selectedDepartment === dept.name;
+          return (
+            <button
+              key={dept.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setSelectedDepartment(dept.id)}
+              className={`px-3.5 py-2 rounded-lg text-[13px] font-semibold whitespace-nowrap transition-all cursor-pointer border inline-flex items-center gap-2 ${
+                isActive
+                  ? "bg-[#0B1528] text-white border-[#0B1528] shadow-xs"
+                  : "bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: isActive ? "#FB7185" : dept.color }} />
+              <span>{dept.name}</span>
+              <span className="opacity-70 rpihm-tabular">{dept.count}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Search & Multi-Axis Filter Bar */}
-      <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs space-y-3">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          {/* Search Input */}
-          <div className="md:col-span-4 relative">
-            <Icon
-              name="magnifying-glass"
-              className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
-            />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by name, staff ID, subject, cabin..."
-              className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#1657D9]"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-              >
-                <Icon name="x-mark" className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+      {/* Search, Filters, Sorting & View Switcher — Balanced Two-Row Institutional Toolbar */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <ModuleSearchInput
+            id="faculty-search-input"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="Search faculty by name, staff ID, designation, department, qualification, or subject..."
+            ariaLabel="Search faculty and staff"
+            className="flex-1 lg:max-w-2xl"
+          />
 
-          {/* Department Filter */}
-          <div className="md:col-span-3">
-            <select
-              value={selectedDepartment}
-              onChange={(e) => setSelectedDepartment(e.target.value)}
-              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#1657D9]"
+          {/* View Mode Toggle (Desktop) */}
+          <div className="hidden lg:inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 shrink-0 w-48 h-11 items-center">
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              className={`flex-1 h-9 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-all cursor-pointer ${
+                viewMode === "grid" ? "bg-white text-[#0B1528] shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
             >
-              <option value="all">All Departments</option>
-              {departments && departments.length > 0 ? (
-                departments.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} ({d.code})
-                  </option>
-                ))
-              ) : (
-                <>
-                  <option value="Hospitality & Culinary Arts">Hospitality & Culinary Arts</option>
-                  <option value="Technology & Computing">Technology & Computing</option>
-                  <option value="Administrative & Student Affairs">Administrative & Student Affairs</option>
-                </>
-              )}
-            </select>
-          </div>
-
-          {/* Category Filter */}
-          <div className="md:col-span-2">
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#1657D9]"
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                <rect x="14" y="14" width="7" height="7" rx="1.5" />
+              </svg>
+              <span>Cards</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              className={`flex-1 h-9 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-all cursor-pointer ${
+                viewMode === "table" ? "bg-white text-[#0B1528] shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
             >
-              <option value="all">All Categories</option>
-              <option value="Teaching Faculty">Teaching Faculty</option>
-              <option value="Culinary Instructor">Culinary Instructor</option>
-              <option value="Technical Lab Staff">Technical Lab Staff</option>
-              <option value="Administrative Staff">Administrative Staff</option>
-            </select>
-          </div>
-
-          {/* Status Filter */}
-          <div className="md:col-span-3 flex gap-2">
-            <select
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
-              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#1657D9]"
-            >
-              <option value="all">All Statuses</option>
-              <option value="Active">Active</option>
-              <option value="In Lab / Kitchen">In Lab / Kitchen</option>
-              <option value="On Leave">On Leave</option>
-              <option value="Sabbatical">Sabbatical</option>
-            </select>
-
-            <select
-              value={selectedEmployment}
-              onChange={(e) => setSelectedEmployment(e.target.value)}
-              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#1657D9]"
-            >
-              <option value="all">All Appointments</option>
-              <option value="Full-Time Permanent">Permanent</option>
-              <option value="Visiting / Adjunct">Visiting</option>
-              <option value="Industry Expert">Industry Expert</option>
-            </select>
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                <path strokeLinecap="round" d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+              <span>Register</span>
+            </button>
           </div>
         </div>
 
-        {/* Active Filter Indicators */}
-        {(searchQuery || selectedDepartment !== "all" || selectedCategory !== "all" || selectedStatus !== "all" || selectedEmployment !== "all") && (
-          <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs text-slate-500">
-            <div className="flex items-center space-x-2">
-              <span>Showing <strong>{filteredFaculty.length}</strong> of {facultyList.length} staff records</span>
-            </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
+          {/* Category Filter */}
+          <select
+            value={selectedCategory}
+            onChange={(e) => setSelectedCategory(e.target.value)}
+            aria-label="Filter by category"
+            className="w-full h-10 px-3 text-[13px] rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0B1528]/15 focus:border-[#0B1528]"
+          >
+            <option value="all">All Categories</option>
+            <option value="Teaching Faculty">Teaching Faculty</option>
+            <option value="Culinary Instructor">Culinary Instructor</option>
+            <option value="Technical Lab Staff">Technical Lab Staff</option>
+            <option value="Administrative Staff">Administrative Staff</option>
+          </select>
+
+          {/* Status Filter */}
+          <select
+            value={selectedStatus}
+            onChange={(e) => setSelectedStatus(e.target.value)}
+            aria-label="Filter by status"
+            className="w-full h-10 px-3 text-[13px] rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0B1528]/15 focus:border-[#0B1528]"
+          >
+            <option value="all">All Statuses</option>
+            <option value="Active">Active</option>
+            <option value="In Lab / Kitchen">In Lab / Kitchen</option>
+            <option value="On Leave">On Leave</option>
+            <option value="Sabbatical">Sabbatical</option>
+          </select>
+
+          {/* Appointment Filter */}
+          <select
+            value={selectedEmployment}
+            onChange={(e) => setSelectedEmployment(e.target.value)}
+            aria-label="Filter by appointment type"
+            className="w-full h-10 px-3 text-[13px] rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0B1528]/15 focus:border-[#0B1528]"
+          >
+            <option value="all">All Appointments</option>
+            <option value="Full-Time Permanent">Permanent</option>
+            <option value="Visiting / Adjunct">Visiting</option>
+            <option value="Industry Expert">Industry Expert</option>
+          </select>
+
+          {/* Sort Control */}
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as "name" | "workload" | "department" | "staffId")}
+            aria-label="Sort faculty records"
+            className="w-full h-10 px-3 text-[13px] rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0B1528]/15 focus:border-[#0B1528]"
+          >
+            <option value="name">Sort: Name (A–Z)</option>
+            <option value="workload">Sort: Workload (High–Low)</option>
+            <option value="department">Sort: Department</option>
+            <option value="staffId">Sort: Staff ID</option>
+          </select>
+        </div>
+
+        {/* Result Count & Reset Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100 text-[13px] text-slate-600">
+          <span>
+            Showing <strong className="text-[#0B1528] rpihm-tabular">{filteredFaculty.length}</strong> of{" "}
+            <strong className="text-[#0B1528] rpihm-tabular">{facultyList.length}</strong> personnel
+          </span>
+          {(searchQuery || selectedDepartment !== "all" || selectedCategory !== "all" || selectedStatus !== "all" || selectedEmployment !== "all") && (
             <button
               type="button"
               onClick={clearAllFilters}
-              className="text-[#1657D9] hover:underline font-semibold text-xs flex items-center space-x-1"
+              className="text-[#D92534] hover:underline font-semibold text-[13px] flex items-center gap-1 cursor-pointer"
             >
-              <Icon name="arrow-path" className="w-3 h-3" />
+              <Icon name="arrow-path" className="w-3.5 h-3.5" />
               <span>Reset Filters</span>
             </button>
-          </div>
-        )}
-      </div>
-
-      {/* Directory Count Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-        <div>
-          Showing <strong className="text-slate-800">{filteredFaculty.length}</strong> of{" "}
-          <strong className="text-slate-800">{facultyList.length}</strong> faculty &amp; staff records
+          )}
         </div>
       </div>
 
-      {/* Staff Register: Desktop Table View */}
-      <div className="hidden lg:block bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                <th className="py-3.5 px-4">Faculty / Staff Member</th>
-                <th className="py-3.5 px-4">Staff ID</th>
-                <th className="py-3.5 px-4">Department & Category</th>
-                <th className="py-3.5 px-4">Workload</th>
-                <th className="py-3.5 px-4">Assigned Subjects</th>
-                <th className="py-3.5 px-4">Status</th>
-                <th className="py-3.5 px-4">Campus Location</th>
-                <th className="py-3.5 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
-              {filteredFaculty.map((fac) => (
-                <tr key={fac.id} className="hover:bg-slate-50/80 transition-colors group">
-                  {/* Name and Designation */}
-                  <td className="py-3.5 px-4">
-                    <div className="flex items-center space-x-3">
-                      <Link href={`/modules/faculty/${fac.id}`} className="shrink-0" title="Open Faculty Dossier">
-                        <IdentityPhoto fullName={fac.fullName} status="NONE" size="sm" />
-                      </Link>
-                      <div>
+      {/* Loading Skeleton */}
+      {isLoading && facultyList.length === 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" aria-label="Loading faculty directory">
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <div key={n} className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 animate-pulse">
+              <div className="flex items-center gap-3.5">
+                <div className="w-14 h-14 rounded-full bg-slate-200 shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-4 w-3/4 bg-slate-200 rounded" />
+                  <div className="h-3 w-1/2 bg-slate-100 rounded" />
+                </div>
+              </div>
+              <div className="h-2.5 w-full bg-slate-100 rounded-full" />
+              <div className="h-8 w-full bg-slate-100 rounded-lg" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Portrait-First Faculty Directory Cards (Default Desktop + All Mobile/Tablet) */}
+      {(!isDesktopView || viewMode === "grid") && filteredFaculty.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {filteredFaculty.map((fac) => {
+            const isTeaching = fac.category === "Teaching Faculty" || fac.category === "Culinary Instructor";
+            return (
+              <article
+                key={fac.id}
+                className={`bg-white rounded-xl border border-slate-200 hover:border-slate-300 shadow-2xs hover:shadow-md transition-all flex flex-col overflow-hidden ${
+                  isTeaching ? "border-t-[3px] border-t-[#D92534]" : "border-t-[3px] border-t-[#0B1528]"
+                }`}
+              >
+                <div className="p-5 flex-1 space-y-4">
+                  {/* Top Identity Row */}
+                  <div className="flex items-start gap-3.5">
+                    <Link href={`/modules/faculty/${fac.id}`} className="shrink-0" title="Open Faculty Dossier">
+                      <IdentityPhoto
+                        fullName={fac.fullName}
+                        photoUrl={fac.photoUrl}
+                        status={fac.photoStatus}
+                        identityKind="faculty"
+                        identityId={fac.id}
+                        size="xl"
+                        className="ring-2 ring-slate-100 shadow-xs"
+                      />
+                    </Link>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
                         <Link
                           href={`/modules/faculty/${fac.id}`}
-                          className="font-semibold text-slate-900 group-hover:text-[#1657D9] hover:underline transition-colors block"
+                          className="text-[15.5px] font-bold text-[#0B1528] hover:text-[#1657D9] hover:underline leading-snug line-clamp-1"
                         >
                           {fac.fullName}
                         </Link>
-                        <div className="text-[11px] text-slate-500">{fac.designation}</div>
-                        {fac.hasUserAccount ? (
-                          <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <span className="w-1 h-1 rounded-full bg-emerald-500"></span>
-                            {fac.userAccountRole === "ACADEMIC_ADMIN" ? "HOD / Academic Admin" : fac.userAccountRole}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-100 text-slate-500 border border-slate-200">
-                            No Login Account
-                          </span>
-                        )}
+                      </div>
+                      <p className="text-[13px] font-medium text-slate-600 mt-0.5 line-clamp-1">{fac.designation}</p>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                        <span className="font-mono text-[12px] font-bold text-[#1657D9] bg-blue-50 border border-blue-200/70 px-2 py-0.5 rounded">
+                          {fac.staffId}
+                        </span>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[12px] font-semibold border ${getStatusBadge(
+                            fac.status
+                          )}`}
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-current mr-1.5" />
+                          {fac.status}
+                        </span>
                       </div>
                     </div>
-                  </td>
+                  </div>
 
-                  {/* Staff ID */}
-                  <td className="py-3.5 px-4 font-mono font-bold text-xs text-[#1657D9]">
-                    <Link href={`/modules/faculty/${fac.id}`} className="hover:underline" title="Open Faculty Dossier">
-                      {fac.staffId}
-                    </Link>
-                  </td>
-
-                  {/* Department & Category */}
-                  <td className="py-3.5 px-4">
+                  {/* Department, Category & Account Linkage */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
                     <span
-                      className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${getDepartmentPill(
+                      className={`inline-block px-2.5 py-0.5 rounded-md text-[12px] font-semibold border ${getDepartmentPill(
                         fac.department
                       )}`}
                     >
                       {fac.department}
                     </span>
-                    <div className="text-[11px] text-slate-400 mt-0.5">{fac.category}</div>
-                  </td>
+                    <span className="text-[12px] font-medium text-slate-500">{fac.category}</span>
+                  </div>
 
-                  {/* Workload */}
-                  <td className="py-3.5 px-4">
-                    <div className="font-semibold text-slate-800">{fac.workloadHours} hrs/wk</div>
-                    <div className="w-20 h-1.5 bg-slate-100 rounded-full mt-1 overflow-hidden">
+                  {/* Workload Meter */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[13px]">
+                      <span className="text-slate-600 font-medium">Weekly Workload</span>
+                      <span className="font-bold text-[#0B1528] rpihm-tabular">{fac.workloadHours} hrs / week</span>
+                    </div>
+                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-[#1657D9] rounded-full"
+                        className={`h-full rounded-full transition-all duration-300 ${isTeaching ? "bg-[#D92534]" : "bg-[#0B1528]"}`}
                         style={{ width: `${Math.min(100, (fac.workloadHours / 28) * 100)}%` }}
                       />
                     </div>
-                  </td>
+                  </div>
 
-                  {/* Assigned Subjects */}
-                  <td className="py-3.5 px-4 max-w-xs">
-                    <div className="flex flex-wrap gap-1">
-                      {fac.teachingSubjects.slice(0, 2).map((sub, i) => (
-                        <span
-                          key={i}
-                          className="inline-block px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[10px] font-medium truncate max-w-[140px]"
-                          title={sub}
-                        >
-                          {sub}
+                  {/* Subjects / Location */}
+                  <div className="space-y-2">
+                    {fac.teachingSubjects.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {fac.teachingSubjects.slice(0, 3).map((sub, i) => (
+                          <span
+                            key={i}
+                            className="inline-block px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[12px] font-medium truncate max-w-[180px]"
+                            title={sub}
+                          >
+                            {sub}
+                          </span>
+                        ))}
+                        {fac.teachingSubjects.length > 3 && (
+                          <span className="text-[12px] text-slate-500 font-semibold self-center">
+                            +{fac.teachingSubjects.length - 3} more
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-slate-500">
+                      <span className="truncate">{fac.officeLocation || "Campus assigned"}</span>
+                      {fac.hasUserAccount ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          {fac.userAccountRole === "ACADEMIC_ADMIN" ? "HOD" : "Portal Linked"}
                         </span>
-                      ))}
-                      {fac.teachingSubjects.length > 2 && (
-                        <span className="text-[10px] text-slate-400 font-semibold self-center">
-                          +{fac.teachingSubjects.length - 2}
-                        </span>
+                      ) : (
+                        <span className="text-slate-400 shrink-0">No login</span>
                       )}
                     </div>
-                  </td>
+                  </div>
+                </div>
 
-                  {/* Status */}
-                  <td className="py-3.5 px-4">
-                    <span
-                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${getStatusBadge(
-                        fac.status
-                      )}`}
+                {/* Tactile Card Action Footer */}
+                <div className="px-5 py-3 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <Link
+                    href={`/modules/faculty/${fac.id}`}
+                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#0B1528] hover:text-[#1657D9] transition-colors"
+                  >
+                    <span>Open Dossier</span>
+                    <Icon name="arrow-right" className="w-3.5 h-3.5" />
+                  </Link>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setDetailFaculty(fac)}
+                      className="p-2 rounded-lg text-slate-500 hover:text-[#0B1528] hover:bg-slate-200/70 transition-colors cursor-pointer"
+                      title="Quick View Dossier"
                     >
-                      <span className="w-1.5 h-1.5 rounded-full bg-current mr-1.5" />
-                      {fac.status}
-                    </span>
-                  </td>
-
-                  {/* Location */}
-                  <td className="py-3.5 px-4 text-slate-600 max-w-[160px] truncate" title={fac.officeLocation}>
-                    {fac.officeLocation}
-                  </td>
-
-                  {/* Actions */}
-                  <td className="py-3.5 px-4 text-right">
-                    <div className="flex items-center justify-end space-x-1.5">
+                      <Icon name="eye" className="w-4 h-4" />
+                    </button>
+                    {canManageAccounts && !fac.hasUserAccount && (
                       <button
                         type="button"
-                        onClick={() => setDetailFaculty(fac)}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#1657D9] hover:bg-blue-50 transition-colors"
-                        title="View Academic Dossier"
+                        onClick={() => {
+                          setPreselectedProvisionStaff(fac);
+                          setProvisionModalOpen(true);
+                        }}
+                        className="p-2 rounded-lg text-[#1657D9] hover:bg-blue-50 transition-colors cursor-pointer"
+                        title="Provision User Account"
                       >
-                        <Icon name="eye" className="w-4 h-4" />
+                        <Icon name="key" className="w-4 h-4" />
                       </button>
-                      {canManageAccounts && !fac.hasUserAccount && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPreselectedProvisionStaff(fac);
-                            setProvisionModalOpen(true);
-                          }}
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#1657D9] hover:bg-blue-50 transition-colors cursor-pointer"
-                          title="Provision User Account"
-                        >
-                          <Icon name="key" className="w-4 h-4 text-[#1657D9]" />
-                        </button>
-                      )}
-                      {canWrite && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFormMode("edit");
-                            setFormFaculty(fac);
-                            setFormModalOpen(true);
-                          }}
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition-colors"
-                          title="Edit Record"
-                        >
-                          <Icon name="pencil" className="w-4 h-4" />
-                        </button>
-                      )}
-                      {canDelete ? (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteFaculty(fac)}
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors"
-                          title="Delete Record"
-                        >
-                          <Icon name="trash" className="w-4 h-4" />
-                        </button>
-                      ) : currentUserRole === "ACADEMIC_ADMIN" ? (
-                        <button
-                          type="button"
-                          onClick={() => setRequestDeleteFaculty(fac)}
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-amber-600 hover:text-amber-700 hover:bg-amber-50 transition-colors"
-                          title="Request Deletion (Principal Approval Required)"
-                        >
-                          <Icon name="shield-check" className="w-4 h-4" />
-                        </button>
-                      ) : null}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    )}
+                    {canWrite && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormMode("edit");
+                          setFormFaculty(fac);
+                          setFormModalOpen(true);
+                        }}
+                        className="p-2 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                        title="Edit Record"
+                      >
+                        <Icon name="pencil" className="w-4 h-4" />
+                      </button>
+                    )}
+                    {canDelete ? (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteFaculty(fac)}
+                        className="p-2 rounded-lg text-slate-500 hover:text-[#D92534] hover:bg-rose-50 transition-colors cursor-pointer"
+                        title="Delete Record"
+                      >
+                        <Icon name="trash" className="w-4 h-4" />
+                      </button>
+                    ) : currentUserRole === "ACADEMIC_ADMIN" ? (
+                      <button
+                        type="button"
+                        onClick={() => setRequestDeleteFaculty(fac)}
+                        className="p-2 rounded-lg text-amber-600 hover:bg-amber-50 transition-colors cursor-pointer"
+                        title="Request Deletion (Principal Approval Required)"
+                      >
+                        <Icon name="shield-check" className="w-4 h-4" />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
         </div>
-      </div>
+      )}
 
-      {/* Staff Register: Mobile & Tablet Card View */}
-      <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-4">
-        {filteredFaculty.map((fac) => (
-          <div
-            key={fac.id}
-            className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex flex-col justify-between space-y-3"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-9 h-9 rounded-full bg-[#0B1528] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-2xs">
-                  {fac.avatarInitial || fac.fullName.charAt(0)}
-                </div>
-                <div>
-                  <h4 className="font-bold text-slate-900 text-sm leading-snug">{fac.fullName}</h4>
-                  <p className="text-xs text-slate-500">{fac.designation}</p>
-                </div>
-              </div>
-              <span
-                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${getStatusBadge(
-                  fac.status
-                )}`}
-              >
-                {fac.status}
-              </span>
-            </div>
-
-            <div className="space-y-1.5 text-xs">
-              <div className="flex items-center justify-between text-slate-600">
-                <span className="text-slate-400">Staff ID</span>
-                <span className="font-mono font-bold text-[#1657D9]">{fac.staffId}</span>
-              </div>
-              <div className="flex items-center justify-between text-slate-600">
-                <span className="text-slate-400">Department</span>
-                <span className="font-medium text-slate-800 text-right">{fac.department}</span>
-              </div>
-              <div className="flex items-center justify-between text-slate-600">
-                <span className="text-slate-400">Workload</span>
-                <span className="font-semibold text-slate-800">{fac.workloadHours} hrs / week</span>
-              </div>
-              <div className="pt-1">
-                <span className="text-slate-400 block mb-1">Subjects</span>
-                <div className="flex flex-wrap gap-1">
-                  {fac.teachingSubjects.map((sub, i) => (
-                    <span key={i} className="px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded text-[10px] font-medium">
-                      {sub}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-              <span className="text-[11px] text-slate-400 truncate max-w-[150px]">{fac.officeLocation}</span>
-              <div className="flex items-center space-x-1">
-                <button
-                  type="button"
-                  onClick={() => setDetailFaculty(fac)}
-                  className="px-2.5 py-1 text-xs font-semibold text-[#1657D9] bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
-                >
-                  Dossier
-                </button>
-                {canWrite && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFormMode("edit");
-                      setFormFaculty(fac);
-                      setFormModalOpen(true);
-                    }}
-                    className="p-1 text-slate-500 hover:text-amber-600"
-                    title="Edit"
-                  >
-                    <Icon name="pencil" className="w-4 h-4" />
-                  </button>
-                )}
-                {canDelete ? (
-                  <button
-                    type="button"
-                    onClick={() => setDeleteFaculty(fac)}
-                    className="p-1 text-slate-500 hover:text-red-600"
-                    title="Delete"
-                  >
-                    <Icon name="trash" className="w-4 h-4" />
-                  </button>
-                ) : currentUserRole === "ACADEMIC_ADMIN" ? (
-                  <button
-                    type="button"
-                    onClick={() => setRequestDeleteFaculty(fac)}
-                    className="p-1 text-amber-600 hover:text-amber-700"
-                    title="Request Deletion (Principal Approval Required)"
-                  >
-                    <Icon name="shield-check" className="w-4 h-4" />
-                  </button>
-                ) : null}
-              </div>
-            </div>
+      {/* Upgraded Readable Register Table (Desktop Register Toggle) */}
+      {isDesktopView && viewMode === "table" && filteredFaculty.length > 0 && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#0B1528] text-slate-200 text-[12px] font-semibold uppercase tracking-wider">
+                  <th className="py-3.5 px-4">Faculty / Staff Member</th>
+                  <th className="py-3.5 px-4">Staff ID</th>
+                  <th className="py-3.5 px-4">Department &amp; Category</th>
+                  <th className="py-3.5 px-4">Workload</th>
+                  <th className="py-3.5 px-4">Assigned Subjects</th>
+                  <th className="py-3.5 px-4">Status</th>
+                  <th className="py-3.5 px-4">Location</th>
+                  <th className="py-3.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-[13.5px]">
+                {filteredFaculty.map((fac) => (
+                  <tr key={fac.id} className="hover:bg-slate-50/80 transition-colors group">
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center space-x-3">
+                        <Link href={`/modules/faculty/${fac.id}`} className="shrink-0" title="Open Faculty Dossier">
+                          <IdentityPhoto fullName={fac.fullName} photoUrl={fac.photoUrl} status={fac.photoStatus} identityKind="faculty" identityId={fac.id} size="lg" />
+                        </Link>
+                        <div>
+                          <Link
+                            href={`/modules/faculty/${fac.id}`}
+                            className="font-semibold text-[#0B1528] group-hover:text-[#1657D9] hover:underline transition-colors block"
+                          >
+                            {fac.fullName}
+                          </Link>
+                          <div className="text-[12px] text-slate-500">{fac.designation}</div>
+                          {fac.hasUserAccount ? (
+                            <span className="inline-flex items-center gap-1 mt-0.5 text-[12px] font-semibold text-emerald-700">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              {fac.userAccountRole === "ACADEMIC_ADMIN" ? "HOD / Academic Admin" : fac.userAccountRole}
+                            </span>
+                          ) : (
+                            <span className="inline-block mt-0.5 text-[12px] text-slate-400">No login account</span>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4 font-mono font-bold text-[13px] text-[#1657D9]">
+                      <Link href={`/modules/faculty/${fac.id}`} className="hover:underline">
+                        {fac.staffId}
+                      </Link>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <span className={`inline-block px-2 py-0.5 rounded-md text-[12px] font-semibold border ${getDepartmentPill(fac.department)}`}>
+                        {fac.department}
+                      </span>
+                      <div className="text-[12px] text-slate-500 mt-0.5">{fac.category}</div>
+                    </td>
+                    <td className="py-3.5 px-4 rpihm-tabular">
+                      <div className="font-semibold text-[#0B1528]">{fac.workloadHours} hrs/wk</div>
+                      <div className="w-24 h-1.5 bg-slate-100 rounded-full mt-1 overflow-hidden">
+                        <div
+                          className="h-full bg-[#D92534] rounded-full"
+                          style={{ width: `${Math.min(100, (fac.workloadHours / 28) * 100)}%` }}
+                        />
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4 max-w-xs">
+                      <div className="flex flex-wrap gap-1">
+                        {fac.teachingSubjects.slice(0, 2).map((sub, i) => (
+                          <span key={i} className="inline-block px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[12px] font-medium truncate max-w-[150px]" title={sub}>
+                            {sub}
+                          </span>
+                        ))}
+                        {fac.teachingSubjects.length > 2 && (
+                          <span className="text-[12px] text-slate-500 font-semibold self-center">+{fac.teachingSubjects.length - 2}</span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-semibold border ${getStatusBadge(fac.status)}`}>
+                        <span className="w-1.5 h-1.5 rounded-full bg-current mr-1.5" />
+                        {fac.status}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-slate-600 max-w-[160px] truncate" title={fac.officeLocation}>
+                      {fac.officeLocation}
+                    </td>
+                    <td className="py-3.5 px-4 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <button type="button" onClick={() => setDetailFaculty(fac)} className="p-2 rounded-lg text-slate-500 hover:text-[#1657D9] hover:bg-blue-50 transition-colors cursor-pointer" title="View Academic Dossier">
+                          <Icon name="eye" className="w-4 h-4" />
+                        </button>
+                        {canManageAccounts && !fac.hasUserAccount && (
+                          <button type="button" onClick={() => { setPreselectedProvisionStaff(fac); setProvisionModalOpen(true); }} className="p-2 rounded-lg text-[#1657D9] hover:bg-blue-50 transition-colors cursor-pointer" title="Provision User Account">
+                            <Icon name="key" className="w-4 h-4" />
+                          </button>
+                        )}
+                        {canWrite && (
+                          <button type="button" onClick={() => { setFormMode("edit"); setFormFaculty(fac); setFormModalOpen(true); }} className="p-2 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer" title="Edit Record">
+                            <Icon name="pencil" className="w-4 h-4" />
+                          </button>
+                        )}
+                        {canDelete ? (
+                          <button type="button" onClick={() => setDeleteFaculty(fac)} className="p-2 rounded-lg text-slate-500 hover:text-[#D92534] hover:bg-rose-50 transition-colors cursor-pointer" title="Delete Record">
+                            <Icon name="trash" className="w-4 h-4" />
+                          </button>
+                        ) : currentUserRole === "ACADEMIC_ADMIN" ? (
+                          <button type="button" onClick={() => setRequestDeleteFaculty(fac)} className="p-2 rounded-lg text-amber-600 hover:bg-amber-50 transition-colors cursor-pointer" title="Request Deletion (Principal Approval Required)">
+                            <Icon name="shield-check" className="w-4 h-4" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        ))}
-      </div>
+        </div>
+      )}
 
       {/* No Results State */}
-      {filteredFaculty.length === 0 && (
+      {!isLoading && filteredFaculty.length === 0 && (
         <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center shadow-2xs">
           <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
             <Icon name="magnifying-glass" className="w-6 h-6" />

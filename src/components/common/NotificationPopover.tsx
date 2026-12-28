@@ -71,7 +71,7 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
   return (
     <div
       ref={containerRef}
-      className="absolute right-0 top-full mt-2 w-80 sm:w-96 rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10 border border-slate-200 z-50 overflow-hidden text-xs group hover:border-[#1657D9]/40 transition-all"
+      className="absolute right-0 top-full mt-2 w-80 sm:w-96 rounded-2xl rpihm-glass-popover z-50 overflow-hidden text-xs group hover:border-[#1657D9]/40 transition-all"
       role="menu"
       aria-orientation="vertical"
     >

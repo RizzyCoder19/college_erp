@@ -272,6 +272,26 @@ export class FacilitiesRepository {
       const booking = await prisma.resourceBooking.findUnique({ where: { id: input.bookingId } });
       if (!booking) return { success: false, error: "Booking not found.", code: "NOT_FOUND" };
 
+      // Lifecycle guards (Batch 3 Workstream B1)
+      if (booking.status === "CANCELLED") {
+        if (input.decision === "CANCELLED") {
+          // Idempotent repeat cancellation — preserve original audit metadata
+          return { success: true, data: { id: booking.id, status: "CANCELLED" } };
+        }
+        return {
+          success: false,
+          error: "Cancelled bookings cannot be approved or modified.",
+          code: "INVALID_STATE",
+        };
+      }
+      if (booking.status === "REJECTED" && input.decision === "CANCELLED") {
+        return {
+          success: false,
+          error: "Rejected bookings cannot be cancelled.",
+          code: "INVALID_STATE",
+        };
+      }
+
       if (input.decision === "APPROVED") {
         const conflict = await prisma.resourceBooking.findFirst({
           where: {
@@ -320,6 +340,14 @@ export class FacilitiesRepository {
       return { success: false, error: "Resource and maintenance title are required.", code: "VALIDATION_ERROR" };
     }
     try {
+      const resource = await prisma.campusResource.findUnique({ where: { id: input.resourceId }, select: { id: true, status: true } });
+      if (!resource) {
+        return { success: false, error: "Resource not found.", code: "NOT_FOUND" };
+      }
+      if (resource.status === "RETIRED") {
+        return { success: false, error: "Cannot log maintenance for a retired resource.", code: "INVALID_STATE" };
+      }
+
       const created = await prisma.resourceMaintenance.create({
         data: {
           resourceId: input.resourceId,
@@ -338,6 +366,27 @@ export class FacilitiesRepository {
     }
   }
 
+  static async updateResourceStatus(input: {
+    resourceId: string;
+    status: string;
+  }): Promise<Result<{ id: string; status: string }>> {
+    const status = (input.status || "").toUpperCase();
+    if (!(VALID_RESOURCE_STATUSES as readonly string[]).includes(status)) {
+      return { success: false, error: `Invalid status '${status}'.`, code: "VALIDATION_ERROR" };
+    }
+    try {
+      const updated = await prisma.campusResource.update({
+        where: { id: input.resourceId },
+        data: { status },
+        select: { id: true, status: true },
+      });
+      return { success: true, data: updated };
+    } catch (err) {
+      console.error("[FacilitiesRepository.updateResourceStatus]", err);
+      return { success: false, error: "Failed to update resource status.", code: "DATABASE_ERROR" };
+    }
+  }
+
   static async updateMaintenanceStatus(input: {
     maintenanceId: string;
     status: string;
@@ -347,6 +396,21 @@ export class FacilitiesRepository {
       return { success: false, error: `Invalid maintenance status '${status}'.`, code: "VALIDATION_ERROR" };
     }
     try {
+      const existing = await prisma.resourceMaintenance.findUnique({
+        where: { id: input.maintenanceId },
+        select: { id: true, status: true },
+      });
+      if (!existing) {
+        return { success: false, error: "Maintenance record not found.", code: "NOT_FOUND" };
+      }
+      if (existing.status === "RESOLVED" && status !== "RESOLVED") {
+        return {
+          success: false,
+          error: "Resolved maintenance records cannot be reopened. Log a new maintenance ticket instead.",
+          code: "INVALID_STATE",
+        };
+      }
+
       const updated = await prisma.resourceMaintenance.update({
         where: { id: input.maintenanceId },
         data: {

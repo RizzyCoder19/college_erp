@@ -5,19 +5,29 @@ import Link from "next/link";
 import Image from "next/image";
 import { Icon } from "@/components/common/Icon";
 import { ModuleData } from "@/types/campus";
-import { AcademicsView } from "@/components/modules/AcademicsView";
-import { StudentsView } from "@/components/modules/students/StudentsView";
-import { FacultyView } from "@/components/modules/faculty/FacultyView";
-import { AttendanceView } from "@/components/modules/attendance/AttendanceView";
-import { ExaminationsView } from "@/components/modules/examinations/ExaminationsView";
-import { FinanceView } from "@/components/modules/finance/FinanceView";
-import ReportsView from "@/components/modules/reports/ReportsView";
-import SettingsView from "@/components/modules/settings/SettingsView";
-import { NoticesView } from "@/components/modules/notices/NoticesView";
-import { CalendarView } from "@/components/modules/calendar/CalendarView";
-import { HelpSupportView } from "@/components/modules/help/HelpSupportView";
-import { PlacementsView } from "@/components/modules/placements/PlacementsView";
-import { FacilitiesView } from "@/components/modules/facilities/FacilitiesView";
+import dynamic from "next/dynamic";
+
+// Each module is loaded when selected, keeping unrelated consoles out of the
+// initial client bundle. Keep server rendering enabled for the selected view.
+const loading = () => (
+  <div role="status" className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
+    Loading module workspace…
+  </div>
+);
+const AcademicsView = dynamic(() => import("@/components/modules/AcademicsView").then(m => m.AcademicsView), { loading });
+const StudentsView = dynamic(() => import("@/components/modules/students/StudentsView").then(m => m.StudentsView), { loading });
+const FacultyView = dynamic(() => import("@/components/modules/faculty/FacultyView").then(m => m.FacultyView), { loading });
+const AttendanceView = dynamic(() => import("@/components/modules/attendance/AttendanceView").then(m => m.AttendanceView), { loading });
+const TimetableView = dynamic(() => import("@/components/modules/timetable/TimetableView").then(m => m.TimetableView), { loading });
+const ExaminationsView = dynamic(() => import("@/components/modules/examinations/ExaminationsView").then(m => m.ExaminationsView), { loading });
+const FinanceView = dynamic(() => import("@/components/modules/finance/FinanceView").then(m => m.FinanceView), { loading });
+const ReportsView = dynamic(() => import("@/components/modules/reports/ReportsView"), { loading });
+const SettingsView = dynamic(() => import("@/components/modules/settings/SettingsView"), { loading });
+const NoticesView = dynamic(() => import("@/components/modules/notices/NoticesView").then(m => m.NoticesView), { loading });
+const CalendarView = dynamic(() => import("@/components/modules/calendar/CalendarView").then(m => m.CalendarView), { loading });
+const HelpSupportView = dynamic(() => import("@/components/modules/help/HelpSupportView").then(m => m.HelpSupportView), { loading });
+const PlacementsView = dynamic(() => import("@/components/modules/placements/PlacementsView").then(m => m.PlacementsView), { loading });
+const FacilitiesView = dynamic(() => import("@/components/modules/facilities/FacilitiesView").then(m => m.FacilitiesView), { loading });
 
 interface ModulePlaceholderProps {
   module: ModuleData;
@@ -41,7 +51,7 @@ export const ModulePlaceholder: React.FC<ModulePlaceholderProps> = ({ module }) 
   }
 
   if (module.slug === "timetable") {
-    return <AttendanceView initialTab="timetable" />;
+    return <TimetableView />;
   }
 
   if (module.slug === "examinations") {

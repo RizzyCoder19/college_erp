@@ -8,13 +8,22 @@ import { Result } from "@/lib/dal/types";
 
 export async function getStaffAction(params?: StaffFilterParams) {
   const guard = await requirePermission("READ_FACULTY");
-  if (!guard.success) return guard as Result<never>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "FACULTY_MEMBER") {
+    if (!guard.data.staffId) return { success: false as const, error: "Linked staff profile required.", code: "FORBIDDEN" };
+    const row = await FacultyRepository.getStaffById(guard.data.staffId);
+    if (!row.success || !row.data) return { success: false as const, error: row.error ?? "Staff profile not found.", code: row.code };
+    return { success: true as const, data: { items: [row.data], total: 1, page: 1, pageSize: 1, totalPages: 1 } };
+  }
   return FacultyRepository.getStaff(params);
 }
 
 export async function getStaffByIdAction(id: string) {
   const guard = await requirePermission("READ_FACULTY");
-  if (!guard.success) return guard as Result<never>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "FACULTY_MEMBER" && (!guard.data.staffId || guard.data.staffId !== id)) {
+    return { success: false as const, error: "Access denied.", code: "FORBIDDEN" };
+  }
   return FacultyRepository.getStaffById(id);
 }
 

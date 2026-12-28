@@ -1,4 +1,5 @@
 import prisma from "@/lib/db";
+import type { ProgrammeScope } from "@/lib/auth/programmeScope";
 import { Result } from "@/lib/dal/types";
 
 export interface DivisionRosterItem {
@@ -426,6 +427,36 @@ export class AssessmentDivisionRepository {
         },
       });
 
+      const componentIds = [...new Set(assignments.flatMap((a) =>
+        a.subject.assessmentComponents.filter((c) => c.examSession.status !== "ARCHIVED").map((c) => c.id)
+      ))];
+      const divisionIds = [...new Set(assignments.flatMap((a) =>
+        (a.division ? [a.division] : a.subject.semester.divisions).map((d) => d.id)
+      ))];
+      const [submissions, enrolmentCounts, gradedEntries] = componentIds.length && divisionIds.length
+        ? await Promise.all([
+            prisma.assessmentDivisionSubmission.findMany({
+              where: { componentId: { in: componentIds }, divisionId: { in: divisionIds } },
+              include: { submittedBy: { select: { fullName: true } } },
+            }),
+            prisma.enrolment.groupBy({
+              by: ["divisionId", "semesterId"],
+              where: { divisionId: { in: divisionIds }, status: "ENROLLED", student: { status: "ACTIVE" } },
+              _count: { id: true },
+            }),
+            prisma.studentAssessmentEntry.findMany({
+              where: { componentId: { in: componentIds }, enrolment: { divisionId: { in: divisionIds } }, marksObtained: { not: null } },
+              select: { componentId: true, enrolment: { select: { divisionId: true } } },
+            }),
+          ])
+        : [[], [], []];
+      const submissionsByPair = new Map(submissions.map((s) => [JSON.stringify([s.componentId, s.divisionId]), s]));
+      const enrolledByPair = new Map(enrolmentCounts.map((e) => [JSON.stringify([e.semesterId, e.divisionId]), e._count.id]));
+      const gradedByPair = new Map<string, number>();
+      for (const entry of gradedEntries) {
+        const key = JSON.stringify([entry.componentId, entry.enrolment.divisionId]);
+        gradedByPair.set(key, (gradedByPair.get(key) ?? 0) + 1);
+      }
       const cards: FacultyAssessmentCardDTO[] = [];
 
       for (const a of assignments) {
@@ -437,34 +468,9 @@ export class AssessmentDivisionRepository {
           if (comp.examSession.status === "ARCHIVED") continue;
 
           for (const div of divisions) {
-            const sub = await prisma.assessmentDivisionSubmission.findUnique({
-              where: {
-                componentId_divisionId: {
-                  componentId: comp.id,
-                  divisionId: div.id,
-                },
-              },
-              include: {
-                submittedBy: { select: { fullName: true } },
-              },
-            });
-
-            const enrolledCount = await prisma.enrolment.count({
-              where: {
-                divisionId: div.id,
-                semesterId: a.subject.semesterId,
-                status: "ENROLLED",
-                student: { status: "ACTIVE" },
-              },
-            });
-
-            const gradedCount = await prisma.studentAssessmentEntry.count({
-              where: {
-                componentId: comp.id,
-                enrolment: { divisionId: div.id },
-                marksObtained: { not: null },
-              },
-            });
+            const sub = submissionsByPair.get(JSON.stringify([comp.id, div.id]));
+            const enrolledCount = enrolledByPair.get(JSON.stringify([a.subject.semesterId, div.id])) ?? 0;
+            const gradedCount = gradedByPair.get(JSON.stringify([comp.id, div.id])) ?? 0;
 
             cards.push({
               componentId: comp.id,
@@ -547,10 +553,11 @@ export class AssessmentDivisionRepository {
     subjectId?: string;
     divisionId?: string;
     status?: string;
-  }): Promise<Result<AdministrativeOverviewResultDTO>> {
+  }, scope?: ProgrammeScope): Promise<Result<AdministrativeOverviewResultDTO>> {
     try {
       const components = await prisma.assessmentComponent.findMany({
         where: {
+          ...(scope ? { AND: [{ subject: { semester: { programmeId: { in: scope.programmeIds } } } }] } : {}),
           ...(filters?.examSessionId ? { examSessionId: filters.examSessionId } : {}),
           ...(filters?.subjectId ? { subjectId: filters.subjectId } : {}),
           subject: {

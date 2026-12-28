@@ -7,6 +7,7 @@ import { StudentRepository } from "@/lib/dal/studentRepository";
 import { isValidDocumentCategory, DocumentCategory } from "@/lib/storage/validation";
 import { getStorageStatus, StorageStatus } from "@/lib/storage";
 import { Result } from "@/lib/dal/types";
+import { requireScopedStudent, scopeDenied } from "@/lib/auth/programmeScope";
 
 /**
  * Server Action: Retrieve the current document storage configuration status.
@@ -30,6 +31,7 @@ export async function getStudentDocumentsAction(studentId: string) {
   const auth = await requireAuth();
   if (!auth.success || !auth.data) return auth as Result<never>;
   const user = auth.data;
+  if (!(await requireScopedStudent(user, studentId)).success) return scopeDenied();
 
   if (user.role === "STUDENT_VIEWER") {
     if (!user.studentId || user.studentId !== studentId) {
@@ -73,6 +75,7 @@ export async function uploadStudentDocumentAction(formData: FormData) {
       code: "VALIDATION_FAILED",
     };
   }
+  if (!(await requireScopedStudent(user, studentId)).success) return scopeDenied();
 
   if (typeof categoryRaw !== "string" || !isValidDocumentCategory(categoryRaw)) {
     return {
@@ -168,6 +171,10 @@ export async function verifyStudentDocumentAction(params: {
       code: "VALIDATION_FAILED",
     };
   }
+  if (user.role === "ACADEMIC_ADMIN") {
+    const doc = await prisma.studentDocument.findUnique({ where: { id: params.documentId }, select: { studentId: true } });
+    if (!doc || !(await requireScopedStudent(user, doc.studentId)).success) return scopeDenied();
+  }
 
   if (params.decision !== "VERIFIED" && params.decision !== "REJECTED") {
     return {
@@ -235,6 +242,7 @@ export async function replaceStudentDocumentAction(formData: FormData) {
       code: "NOT_FOUND",
     };
   }
+  if (!(await requireScopedStudent(user, existingDoc.studentId)).success) return scopeDenied();
 
   if (user.role === "STUDENT_VIEWER") {
     if (!user.studentId || user.studentId !== existingDoc.studentId) {

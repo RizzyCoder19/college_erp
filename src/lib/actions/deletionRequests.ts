@@ -2,6 +2,7 @@
 
 import { requireAuth, requirePermission } from "@/lib/auth/guards";
 import { Result } from "@/lib/dal/types";
+import { requireScopedStudent, requireScopedAcademicEntity, scopeDenied } from "@/lib/auth/programmeScope";
 import {
   DeletionRequestService,
   SubmitDeletionRequestInput,
@@ -30,6 +31,9 @@ export async function submitDeletionRequestAction(
         code: "UNAUTHORIZED",
       };
     }
+
+    if (input.entityType === "STUDENT" && !(await requireScopedStudent(guard.data, input.targetRecordId)).success) return scopeDenied();
+    if (input.entityType === "DIVISION" && !(await requireScopedAcademicEntity(guard.data, "Division", input.targetRecordId)).success) return scopeDenied();
 
     return await DeletionRequestService.submitRequest(guard.data, input);
   } catch (err: unknown) {
@@ -146,6 +150,9 @@ export async function inspectTargetEntityAction(
         code: "UNAUTHORIZED",
       };
     }
+
+    if (entityType === "STUDENT" && !(await requireScopedStudent(guard.data, targetRecordId)).success) return scopeDenied();
+    if (entityType === "DIVISION" && !(await requireScopedAcademicEntity(guard.data, "Division", targetRecordId)).success) return scopeDenied();
 
     return await DeletionRequestService.inspectTargetEntity(entityType, targetRecordId);
   } catch (err: unknown) {

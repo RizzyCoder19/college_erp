@@ -125,6 +125,7 @@ export const MODULE_REQUIRED_PERMISSIONS: Record<string, Permission[]> = {
   facilities: ["READ_FACULTY", "MANAGE_ACADEMICS"],
   calendar: ["READ_STUDENTS", "READ_FACULTY", "MANAGE_ACADEMICS"],
   notices: ["READ_STUDENTS", "READ_FACULTY", "MANAGE_ACADEMICS"],
+  imports: ["MANAGE_ACADEMICS"],
 };
 
 export const EXCLUDED_MODULE_SLUGS = ["library", "hostel", "transport"] as const;
@@ -148,6 +149,7 @@ export const SUPPORTED_MODULE_SLUGS = [
   "notices",
   "reports",
   "settings",
+  "imports",
 ] as const;
 export type SupportedModuleSlug = (typeof SUPPORTED_MODULE_SLUGS)[number];
 

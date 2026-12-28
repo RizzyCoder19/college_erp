@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useTransition, useCallback, useRef } from "react";
+import React, { useState, useEffect, useTransition, useCallback, useRef, useMemo } from "react";
 import Link from "next/link";
+import { ModuleSearchInput } from "@/components/common/ui";
 import {
   getFinanceOverviewAction,
   getFeeStructuresAction,
@@ -24,6 +25,9 @@ import {
 import { getProgrammesAction, getAcademicYearsAction } from "@/lib/actions/academics";
 import { StudentFeeLedgerSummary } from "@/lib/dal/feeRepository";
 import { formatInr } from "@/lib/utils/money";
+import { TactileButton } from "@/components/ui/tactile";
+import { GlassSurface } from "@/components/ui/glass";
+import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 import { FinanceInvoicesTab } from "./FinanceInvoicesTab";
 import { FinancePaymentsTab } from "./FinancePaymentsTab";
 import { FinanceReportsTab } from "./FinanceReportsTab";
@@ -50,11 +54,27 @@ type FinanceTab =
   | "reports";
 
 export function FinanceView() {
+  const { selectedYearCode } = useAcademicYear();
   const [activeTab, setActiveTab] = useState<FinanceTab>("overview");
   const [preselectedInvoiceId, setPreselectedInvoiceId] = useState<string | undefined>(undefined);
   const [overview, setOverview] = useState<FinanceOverviewResult | null>(null);
   const [structures, setStructures] = useState<FeeStructureActionItem[]>([]);
   const [defaulters, setDefaulters] = useState<DefaulterItem[]>([]);
+  const [defaulterSearch, setDefaulterSearch] = useState("");
+
+  const filteredDefaulters = useMemo(() => {
+    const q = defaulterSearch.trim().toLowerCase();
+    if (!q) return defaulters;
+    return defaulters.filter((d) =>
+      d.fullName.toLowerCase().includes(q) ||
+      d.prn.toLowerCase().includes(q) ||
+      d.rollNumber.toLowerCase().includes(q) ||
+      d.studentId.toLowerCase().includes(q) ||
+      d.programmeCode.toLowerCase().includes(q) ||
+      (d.programmeName || "").toLowerCase().includes(q) ||
+      (d.status || "").toLowerCase().includes(q)
+    );
+  }, [defaulters, defaulterSearch]);
   const [programmes, setProgrammes] = useState<ProgrammeOption[]>([]);
   const [academicYears, setAcademicYears] = useState<AcademicYearOption[]>([]);
   const [isPending, startTransition] = useTransition();
@@ -444,101 +464,157 @@ export function FinanceView() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Module Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-5">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Student Fee Ledgers & Accounts
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Institutional fee structures, demand invoices, cashier collections, and double-entry clearance ledgers.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="inline-flex items-center justify-center px-4 py-2 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition shadow-xs cursor-pointer"
+    <div className="space-y-5">
+      {/* Finance & Fee Management Studio Header */}
+      <div className="relative overflow-hidden rounded-2xl rpihm-glass-panel">
+        <div className="h-1.5 w-full bg-gradient-to-r from-[#0B1528] via-[#1657D9] to-[#D92534]" />
+        <div className="p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-bold bg-[#0B1528] text-white">
+                  Finance &amp; Fee Management Studio
+                </span>
+                {selectedYearCode && (
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-blue-50 text-[#1657D9] border border-blue-200 font-mono">
+                    AY {selectedYearCode}
+                  </span>
+                )}
+              </div>
+              <h1 className="text-xl sm:text-2xl font-bold font-serif tracking-tight text-[#0B1528]">
+                Fee Ledgers, Collections &amp; Accounts
+              </h1>
+              <p className="text-[13px] text-slate-600 max-w-2xl">
+                Institutional fee structures, demand invoices, validated receipts, outstanding dues, and auditable student fee ledgers.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {overview && (
+                <GlassSurface className="rounded-xl border border-slate-200/80 hidden sm:block">
+                  <div className="flex items-center gap-3 px-3.5 py-2 text-[12px] rpihm-tabular">
+                    <span className="text-slate-600">
+                      Collected: <strong className="text-emerald-700">{overview.collectionRate}%</strong>
+                    </span>
+                    <span className="text-slate-300">|</span>
+                    <span className="text-slate-600">
+                      Pending Accounts: <strong className="text-[#D92534]">{defaulters.length}</strong>
+                    </span>
+                  </div>
+                </GlassSurface>
+              )}
+
+              <TactileButton
+                variant="secondary"
+                size="md"
+                onClick={loadData}
+                disabled={isPending}
+              >
+                {isPending ? "Refreshing..." : "Refresh"}
+              </TactileButton>
+
+              <TactileButton
+                variant="primary"
+                size="md"
+                id="finance-create-structure-btn"
+                onClick={() => setShowCreateModal(true)}
+              >
+                + Create Fee Structure
+              </TactileButton>
+            </div>
+          </div>
+
+          {/* 7-Section Finance Studio Navigation */}
+          <div
+            role="tablist"
+            aria-label="Finance workspace sections"
+            className="flex items-center gap-1.5 overflow-x-auto pt-3 border-t border-slate-100"
           >
-            + Create Fee Structure
-          </button>
+            {(
+              [
+                { id: "overview", label: "Overview" },
+                { id: "structures", label: `Fee Structures (${structures.length})` },
+                { id: "invoices", label: "Invoices" },
+                { id: "payments", label: "Payments & Receipts" },
+                { id: "ledgers", label: "Student Ledgers" },
+                { id: "defaulters", label: `Defaulters (${defaulters.length})` },
+                { id: "reports", label: "Reports" },
+              ] as Array<{ id: FinanceTab; label: string }>
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  id={`finance-tab-${tab.id}`}
+                  role="tab"
+                  type="button"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-3.5 py-2 rounded-xl text-[13px] font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                    active
+                      ? "bg-[#0B1528] text-white shadow-xs"
+                      : "bg-slate-100/80 text-slate-700 hover:bg-slate-200/80"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
       {/* Alert Messaging */}
       {message && (
         <div
-          className={`p-4 rounded-xl text-sm font-medium border flex items-center justify-between ${message.type === "success"
-            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-            : "bg-rose-50 text-rose-800 border-rose-200"
-            }`}
+          className={`p-4 rounded-xl text-[13px] font-medium border flex items-center justify-between ${
+            message.type === "success"
+              ? "bg-emerald-50 text-emerald-900 border-emerald-200"
+              : "bg-rose-50 text-rose-900 border-rose-200"
+          }`}
         >
           <span>{message.text}</span>
-          <button onClick={() => setMessage(null)} className="text-slate-400 hover:text-slate-600 text-xs cursor-pointer">
-            ✕ Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Institutional Financial Overview Cards */}
-      {overview && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="p-5 bg-white rounded-xl border border-slate-200 shadow-xs">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Demand Raised</span>
-            <div className="text-2xl font-bold text-slate-900 mt-2">₹{overview.totalDemand.toLocaleString()}</div>
-            <span className="text-xs text-slate-400 mt-1 block">{overview.totalInvoices} active invoices</span>
-          </div>
-          <div className="p-5 bg-white rounded-xl border border-slate-200 shadow-xs">
-            <span className="text-xs font-semibold text-emerald-600 uppercase tracking-wider">Collected Dues</span>
-            <div className="text-2xl font-bold text-emerald-600 mt-2">₹{overview.totalCollected.toLocaleString()}</div>
-            <span className="text-xs text-slate-400 mt-1 block">{overview.totalReceipts} payment receipts</span>
-          </div>
-          <div className="p-5 bg-white rounded-xl border border-slate-200 shadow-xs">
-            <span className="text-xs font-semibold text-rose-600 uppercase tracking-wider">Outstanding Dues</span>
-            <div className="text-2xl font-bold text-rose-600 mt-2">₹{overview.totalOutstanding.toLocaleString()}</div>
-            <span className="text-xs text-slate-400 mt-1 block">{defaulters.length} accounts with balance</span>
-          </div>
-          <div className="p-5 bg-white rounded-xl border border-slate-200 shadow-xs">
-            <span className="text-xs font-semibold text-blue-600 uppercase tracking-wider">Collection Efficiency</span>
-            <div className="text-2xl font-bold text-blue-600 mt-2">{overview.collectionRate}%</div>
-            <span className="text-xs text-slate-400 mt-1 block">{overview.totalStructures} cohorts configured</span>
-          </div>
-        </div>
-      )}
-
-      {/* 7-Section Finance Workspace Navigation */}
-      <div
-        role="tablist"
-        aria-label="Finance workspace sections"
-        className="flex overflow-x-auto border-b border-slate-200 gap-1 sm:gap-2 text-xs sm:text-sm font-semibold"
-      >
-        {(
-          [
-            { id: "overview", label: "Finance Overview" },
-            { id: "structures", label: `Fee Structures (${structures.length})` },
-            { id: "invoices", label: "Student Invoices" },
-            { id: "payments", label: "Payments & Receipts" },
-            { id: "ledgers", label: "Student Ledgers" },
-            { id: "defaulters", label: `Defaulters (${defaulters.length})` },
-            { id: "reports", label: "Finance Reports" },
-          ] as Array<{ id: FinanceTab; label: string }>
-        ).map((tab) => (
           <button
-            key={tab.id}
-            role="tab"
             type="button"
-            aria-selected={activeTab === tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-3 py-3 whitespace-nowrap transition border-b-2 cursor-pointer ${
-              activeTab === tab.id
-                ? "border-[#1657D9] text-[#1657D9]"
-                : "border-transparent text-slate-500 hover:text-slate-800"
-            }`}
+            onClick={() => setMessage(null)}
+            className="text-slate-600 hover:text-slate-900 font-bold text-[12px] cursor-pointer"
           >
-            {tab.label}
+            Dismiss
           </button>
-        ))}
-      </div>
+        </div>
+      )}
+
+      {/* Institutional Financial Overview KPIs */}
+      {overview && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="p-4 sm:p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs rpihm-tabular">
+            <span className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">Active Demand</span>
+            <div className="text-2xl font-bold font-serif text-[#0B1528] mt-1.5">
+              ₹{overview.totalDemand.toLocaleString("en-IN")}
+            </div>
+            <span className="text-[12px] text-slate-500 mt-1 block">{overview.totalInvoices} active invoices</span>
+          </div>
+          <div className="p-4 sm:p-5 bg-white rounded-2xl border border-emerald-200 shadow-2xs rpihm-tabular">
+            <span className="text-[12px] font-bold text-emerald-700 uppercase tracking-wider">Collected</span>
+            <div className="text-2xl font-bold font-serif text-emerald-700 mt-1.5">
+              ₹{overview.totalCollected.toLocaleString("en-IN")}
+            </div>
+            <span className="text-[12px] text-slate-500 mt-1 block">{overview.totalReceipts} payment receipts</span>
+          </div>
+          <div className="p-4 sm:p-5 bg-white rounded-2xl border border-rose-200 shadow-2xs rpihm-tabular">
+            <span className="text-[12px] font-bold text-[#D92534] uppercase tracking-wider">Outstanding</span>
+            <div className="text-2xl font-bold font-serif text-[#D92534] mt-1.5">
+              ₹{overview.totalOutstanding.toLocaleString("en-IN")}
+            </div>
+            <span className="text-[12px] text-slate-500 mt-1 block">{defaulters.length} accounts with balance</span>
+          </div>
+          <div className="p-4 sm:p-5 bg-white rounded-2xl border border-blue-200 shadow-2xs rpihm-tabular">
+            <span className="text-[12px] font-bold text-[#1657D9] uppercase tracking-wider">Collection Rate</span>
+            <div className="text-2xl font-bold font-serif text-[#1657D9] mt-1.5">{overview.collectionRate}%</div>
+            <span className="text-[12px] text-slate-500 mt-1 block">{overview.totalStructures} fee structures</span>
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: Executive Finance Overview */}
       {activeTab === "overview" && (
@@ -679,24 +755,16 @@ export function FinanceView() {
             <div ref={searchContainerRef} className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4 relative">
               <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Find Student Account</h2>
               <form onSubmit={handleSearchSubmit} className="space-y-3">
-                <div className="relative">
-                  <input
-                    type="text"
-                    placeholder="Search by Student Name, PRN, or Roll..."
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setShowSearchDropdown(true);
-                    }}
-                    onFocus={() => setShowSearchDropdown(true)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-                  />
-                  {isSearching && (
-                    <div className="absolute right-3 top-2.5 text-xs text-slate-400 font-medium animate-pulse">
-                      Searching...
-                    </div>
-                  )}
-                </div>
+                <ModuleSearchInput
+                  value={searchQuery}
+                  onChange={(val) => {
+                    setSearchQuery(val);
+                    setShowSearchDropdown(true);
+                  }}
+                  isLoading={isSearching}
+                  placeholder="Search by Student Name, PRN, or Roll..."
+                  ariaLabel="Find student account"
+                />
 
                 {/* Autocomplete Dropdown */}
                 {showSearchDropdown && (
@@ -1233,48 +1301,74 @@ export function FinanceView() {
       {/* TAB 3: Outstanding Defaulters */}
       {activeTab === "defaulters" && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="p-4 border-b border-slate-200 flex justify-between items-center">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Outstanding Defaulters Register</h2>
-              <p className="text-xs text-slate-500 mt-0.5">Accounts with unpaid or overdue demand invoices</p>
+          <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/70 space-y-3">
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <div>
+                <h2 className="text-[14px] font-bold text-[#0B1528] uppercase tracking-wider">Outstanding Defaulters Register</h2>
+                <p className="text-[12.5px] text-slate-600 mt-0.5">Accounts with unpaid or overdue demand invoices</p>
+              </div>
+              <span className="text-[12px] font-bold px-3 py-1 bg-rose-50 text-[#D92534] border border-rose-200 rounded-full rpihm-tabular">
+                {defaulterSearch.trim()
+                  ? `${filteredDefaulters.length} of ${defaulters.length} Pending`
+                  : `${defaulters.length} Accounts Pending`}
+              </span>
             </div>
-            <span className="text-xs font-bold px-2.5 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-full">
-              {defaulters.length} Accounts Pending
-            </span>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <ModuleSearchInput
+                id="finance-defaulters-search"
+                value={defaulterSearch}
+                onChange={setDefaulterSearch}
+                placeholder="Search defaulter by name, PRN, roll, student ID, or programme..."
+                ariaLabel="Search outstanding defaulters"
+                className="flex-1 max-w-xl"
+              />
+              {defaulterSearch.trim() !== "" && (
+                <button
+                  type="button"
+                  onClick={() => setDefaulterSearch("")}
+                  className="text-[13px] font-semibold text-[#D92534] hover:underline self-start sm:self-center cursor-pointer whitespace-nowrap"
+                >
+                  Clear search
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
+            <table className="w-full text-left text-[13px]">
+              <thead className="bg-slate-50 text-slate-600 uppercase tracking-wider text-[12px] border-b border-slate-200">
                 <tr>
-                  <th className="p-3">Student</th>
-                  <th className="p-3">PRN / Roll</th>
-                  <th className="p-3">Programme</th>
-                  <th className="p-3 text-right">Total Demand</th>
-                  <th className="p-3 text-right">Paid</th>
-                  <th className="p-3 text-right">Outstanding</th>
-                  <th className="p-3 text-center">Action</th>
+                  <th className="p-3.5">Student</th>
+                  <th className="p-3.5">PRN / Roll</th>
+                  <th className="p-3.5">Programme</th>
+                  <th className="p-3.5 text-right">Total Demand</th>
+                  <th className="p-3.5 text-right">Paid</th>
+                  <th className="p-3.5 text-right">Outstanding</th>
+                  <th className="p-3.5 text-center">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {defaulters.length > 0 ? (
-                  defaulters.map((d) => (
+                {filteredDefaulters.length > 0 ? (
+                  filteredDefaulters.map((d) => (
                     <tr key={d.studentId} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="p-3 font-bold text-slate-900">{d.fullName}</td>
-                      <td className="p-3 font-mono text-slate-600">{d.prn}</td>
-                      <td className="p-3 text-slate-600">
+                      <td className="p-3.5 font-bold text-[#0B1528]">{d.fullName}</td>
+                      <td className="p-3.5 font-mono text-slate-600">
+                        <div>{d.prn}</div>
+                        <div className="text-[12px] text-slate-400">{d.rollNumber}</div>
+                      </td>
+                      <td className="p-3.5 text-slate-700">
                         {d.programmeCode} (Sem {d.semesterNumber})
                       </td>
-                      <td className="p-3 text-right font-mono font-medium text-slate-900">
+                      <td className="p-3.5 text-right font-mono font-medium text-slate-900">
                         ₹{d.totalDemand.toLocaleString()}
                       </td>
-                      <td className="p-3 text-right font-mono text-emerald-700">
+                      <td className="p-3.5 text-right font-mono text-emerald-700">
                         ₹{d.totalPaid.toLocaleString()}
                       </td>
-                      <td className="p-3 text-right font-mono font-bold text-rose-700">
+                      <td className="p-3.5 text-right font-mono font-bold text-[#D92534]">
                         ₹{d.outstandingBalance.toLocaleString()}
                       </td>
-                      <td className="p-3 text-center">
+                      <td className="p-3.5 text-center">
                         <button
                           onClick={() => {
                             setActiveTab("overview");
@@ -1285,7 +1379,7 @@ export function FinanceView() {
                               }
                             });
                           }}
-                          className="px-3 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded font-semibold transition cursor-pointer"
+                          className="px-3 py-1.5 bg-blue-50 text-[#1657D9] hover:bg-blue-100 border border-blue-200 rounded-lg font-semibold transition cursor-pointer"
                         >
                           Collect Fee
                         </button>
@@ -1294,8 +1388,23 @@ export function FinanceView() {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={7} className="p-8 text-center text-slate-400">
-                      No outstanding accounts found. All fee invoices are fully settled!
+                    <td colSpan={7} className="p-10 text-center text-slate-500 space-y-2">
+                      {defaulterSearch.trim() !== "" ? (
+                        <>
+                          <p className="font-semibold text-slate-700">
+                            No matching defaulters found for &ldquo;{defaulterSearch.trim()}&rdquo;.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setDefaulterSearch("")}
+                            className="mt-1 text-[13px] font-semibold text-[#1657D9] hover:underline cursor-pointer"
+                          >
+                            Clear search to show all {defaulters.length} pending accounts
+                          </button>
+                        </>
+                      ) : (
+                        <p>No outstanding accounts found. All fee invoices are fully settled!</p>
+                      )}
                     </td>
                   </tr>
                 )}

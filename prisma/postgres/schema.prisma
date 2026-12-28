@@ -1,0 +1,1633 @@
+// Generated from prisma/schema.prisma by scripts/prepare_postgres_staging.mjs.
+// RPIHM CampusOS -- Foundational Relational Data Model (Phase 1 & Phase 2)
+// Designed for R. P. Institute of Hospitality & Management
+
+datasource db {
+  provider = "postgresql"
+  url      = env("STAGING_DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../node_modules/.prisma/campusos-postgres-staging"
+}
+
+// -------------------------------------------------------------
+// 1. Academic Master Data
+// -------------------------------------------------------------
+
+model AcademicYear {
+  id            String         @id @default(uuid())
+  code          String         @unique // e.g. 2026-27
+  name          String // e.g. Academic Year 2026-2027
+  startDate     DateTime
+  endDate       DateTime
+  isCurrent     Boolean        @default(false)
+  status        String         @default("ACTIVE") // ACTIVE, INACTIVE, ARCHIVED
+  archivedAt    DateTime?
+  terms         AcademicTerm[]
+  feeStructures FeeStructure[]
+  enrolments    Enrolment[]
+  examSessions  ExamSession[]
+  academicEvents AcademicEvent[]
+  academicPolicies AcademicPolicy[]
+  governanceMeetings GovernanceMeeting[]
+  teachingAssignments TeachingAssignment[]
+  timetableEntries TimetableEntry[]
+  attendanceSessions AttendanceSession[]
+  placementDrives    PlacementDrive[]
+  resourceBookings   ResourceBooking[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([status])
+}
+
+model AcademicTerm {
+  id             String       @id @default(uuid())
+  academicYearId String
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  termType       String // ODD, EVEN, ANNUAL
+  name           String // e.g. Odd Semester Term
+  startDate      DateTime
+  endDate        DateTime
+  isCurrent      Boolean      @default(false)
+  academicEvents AcademicEvent[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([academicYearId])
+}
+
+model Department {
+  id         String      @id @default(uuid())
+  code       String      @unique // e.g. CUL, HOSP, MGMT
+  name       String // e.g. Department of Culinary Arts
+  hodStaffId String?     @unique
+  status     String      @default("ACTIVE") // ACTIVE, INACTIVE, ARCHIVED
+  archivedAt DateTime?
+  programmes Programme[]
+  staff      Staff[]
+  notices    InstitutionalNotice[]
+  academicEvents AcademicEvent[]
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  @@index([status])
+}
+
+model Programme {
+  id            String         @id @default(uuid())
+  code          String         @unique // e.g. BSC-HS, BA-CUL
+  name          String // e.g. B.Sc. in Hospitality Studies
+  degreeLevel   String // UNDERGRADUATE, POSTGRADUATE, DIPLOMA
+  durationYears Int            @default(3)
+  departmentId  String
+  department    Department     @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  status        String         @default("ACTIVE") // ACTIVE, INACTIVE, ARCHIVED
+  archivedAt    DateTime?
+  semesters     Semester[]
+  enrolments    Enrolment[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  FeeStructure  FeeStructure[]
+  notices       InstitutionalNotice[]
+
+  @@index([departmentId])
+  @@index([status])
+}
+
+model Semester {
+  id                  String              @id @default(uuid())
+  programmeId         String
+  programme           Programme           @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  semesterNumber      Int // 1 to 6
+  termType            String // ODD, EVEN
+  status              String              @default("ACTIVE") // ACTIVE, INACTIVE, ARCHIVED
+  archivedAt          DateTime?
+  subjects            Subject[]
+  divisions           Division[]
+  enrolments          Enrolment[]
+  timetableEntries    TimetableEntry[]
+  attendanceSessions  AttendanceSession[]
+  examResultSummaries ExamResultSummary[]
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  @@unique([programmeId, semesterNumber])
+  @@index([programmeId])
+  @@index([status])
+}
+
+model Subject {
+  id                   String                @id @default(uuid())
+  code                 String                @unique // e.g. FP-101, FBM-201
+  title                String // e.g. Food Production I
+  credits              Float                 @default(4.0)
+  subjectType          String                @default("THEORY") // THEORY, PRACTICAL_KITCHEN
+  semesterId           String
+  semester             Semester              @relation(fields: [semesterId], references: [id], onDelete: Restrict)
+  status               String                @default("ACTIVE") // ACTIVE, INACTIVE, ARCHIVED
+  archivedAt           DateTime?
+  teachingAssignments  TeachingAssignment[]
+  assessmentComponents AssessmentComponent[]
+  subjectResults       SubjectResultEntry[]
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  TimetableEntry       TimetableEntry[]
+  AttendanceSession    AttendanceSession[]
+
+  @@index([semesterId])
+  @@index([status])
+}
+
+model Division {
+  id                  String               @id @default(uuid())
+  name                String // e.g. Division A, Batch K1
+  semesterId          String
+  semester            Semester             @relation(fields: [semesterId], references: [id], onDelete: Restrict)
+  maxCapacity         Int                  @default(60)
+  status              String               @default("ACTIVE") // ACTIVE, INACTIVE, ARCHIVED
+  archivedAt          DateTime?
+  enrolments          Enrolment[]
+  teachingAssignments TeachingAssignment[]
+  assessmentSubmissions   AssessmentDivisionSubmission[]
+  assessmentLifecycleAudits AssessmentDivisionLifecycleAudit[]
+  idempotencyRecords      AssessmentSubmissionIdempotency[]
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  TimetableEntry      TimetableEntry[]
+  AttendanceSession   AttendanceSession[]
+
+  @@unique([semesterId, name])
+  @@index([semesterId])
+  @@index([status])
+}
+
+// -------------------------------------------------------------
+// 2. Student & Staff Entities
+// -------------------------------------------------------------
+
+model Student {
+  id                       String                   @id @default(uuid())
+  rollNumber               String                   @unique // e.g. RPIHM-2026-001
+  prn                      String                   @unique // Permanent Registration Number: 202601640001001
+  fullName                 String
+  email                    String                   @unique
+  phone                    String
+  dob                      DateTime
+  gender                   String? // MALE, FEMALE, OTHER
+  bloodGroup               String?
+  status                   String                   @default("ACTIVE") // ACTIVE, INACTIVE, SUSPENDED, ALUMNI
+  currentSemester          Int                      @default(1)
+  guardianName             String?
+  guardianRelationship     String?
+  guardianPhone            String?
+  attendanceRate           Float?
+  mentorFaculty            String?
+  enrolments               Enrolment[]
+  attendanceRecords        AttendanceRecord[]
+  studentAssessmentEntries StudentAssessmentEntry[]
+  examResultSummaries      ExamResultSummary[]
+  feeInvoices              StudentFeeInvoice[]
+  feeReceipts              FeeReceipt[]
+  userAccount              UserAccount?
+  documents                StudentDocument[]
+  photoDocumentId          String?                  @unique
+  photoDocument            StudentDocument?         @relation("StudentVerifiedPhoto", fields: [photoDocumentId], references: [id], onDelete: SetNull)
+  placementApplications    PlacementApplication[]
+  createdAt                DateTime                 @default(now())
+  updatedAt                DateTime                 @updatedAt
+
+  @@index([status])
+}
+
+model Staff {
+  id                  String               @id @default(uuid())
+  employeeId          String               @unique // e.g. RPIHM-FAC-001
+  fullName            String
+  email               String               @unique
+  phone               String
+  designation         String // e.g. Executive Chef Instructor
+  category            String // TEACHING, TECHNICAL, ADMINISTRATIVE
+  departmentId        String
+  department          Department           @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  dateOfJoining       DateTime
+  status              String               @default("ACTIVE") // ACTIVE, ON_LEAVE
+  qualification       String?
+  specialization      String?
+  officeLocation      String?
+  workloadHours       Int?
+  employmentType      String?
+  teachingAssignments TeachingAssignment[]
+  userAccount         UserAccount?
+  authoredNotices     InstitutionalNotice[] @relation("NoticeStaffAuthor")
+  governanceMemberships GovernanceMember[]
+  photoDocumentId     String?              @unique
+  photoDocument       StaffProfilePhoto?   @relation("StaffVerifiedPhoto", fields: [photoDocumentId], references: [id], onDelete: SetNull)
+  profilePhotos       StaffProfilePhoto[]  @relation("StaffProfilePhotos")
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  AttendanceSession   AttendanceSession[]
+
+  @@index([departmentId])
+  @@index([category])
+}
+
+// -------------------------------------------------------------
+// 3. Junction & Operational Entities
+// -------------------------------------------------------------
+
+model Enrolment {
+  id                       String                   @id @default(uuid())
+  studentId                String
+  student                  Student                  @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  academicYearId           String
+  academicYear             AcademicYear             @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  programmeId              String
+  programme                Programme                @relation(fields: [programmeId], references: [id], onDelete: Restrict)
+  semesterId               String
+  semester                 Semester                 @relation(fields: [semesterId], references: [id], onDelete: Restrict)
+  divisionId               String
+  division                 Division                 @relation(fields: [divisionId], references: [id], onDelete: Restrict)
+  status                   String                   @default("ENROLLED") // ENROLLED, PROMOTED, DETAINED
+  enrolledAt               DateTime                 @default(now())
+  updatedAt                DateTime                 @updatedAt
+  AttendanceRecord         AttendanceRecord[]
+  studentAssessmentEntries StudentAssessmentEntry[]
+  examResultSummaries      ExamResultSummary[]
+  feeInvoices              StudentFeeInvoice[]
+
+  @@unique([studentId, academicYearId, semesterId])
+  @@index([academicYearId])
+  @@index([programmeId])
+  @@index([divisionId])
+}
+
+model TeachingAssignment {
+  id             String           @id @default(uuid())
+  academicYearId String?
+  academicYear   AcademicYear?    @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  staffId        String
+  staff          Staff            @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  subjectId      String
+  subject        Subject          @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  divisionId     String?
+  division       Division?        @relation(fields: [divisionId], references: [id], onDelete: SetNull)
+  weeklyHours    Int              @default(4)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  TimetableEntry TimetableEntry[]
+
+  @@unique([staffId, subjectId, divisionId, academicYearId])
+  @@index([academicYearId])
+  @@index([staffId])
+  @@index([subjectId])
+}
+
+// -------------------------------------------------------------
+// 4. Authentication & Access Control (Phase 2)
+// -------------------------------------------------------------
+
+model UserAccount {
+  id                         String                    @id @default(uuid())
+  email                      String                    @unique
+  passwordHash               String
+  salt                       String
+  fullName                   String
+  role                       String                    @default("STUDENT_VIEWER") // SYSTEM_ADMIN, ACADEMIC_ADMIN, FACULTY_MEMBER, STUDENT_VIEWER
+  isActive                   Boolean                   @default(true)
+  staffId                    String?                   @unique
+  staff                      Staff?                    @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  studentId                  String?                   @unique
+  student                    Student?                  @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  lastLoginAt                DateTime?
+  sessions                   Session[]
+  recordedAttendanceSessions AttendanceSession[]       @relation("RecordedBy")
+  amendedAttendanceSessions  AttendanceSession[]       @relation("AmendedBy")
+  amendedAttendanceRecords   AttendanceRecord[]        @relation("RecordAmendedBy")
+  publishedExamSessions      ExamSession[]             @relation("SessionPublishedBy")
+  enteredAssessmentMarks     StudentAssessmentEntry[]  @relation("MarksEnteredBy")
+  moderatedAssessmentMarks   StudentAssessmentEntry[]  @relation("MarksModeratedBy")
+  publishedExamResults       ExamResultSummary[]       @relation("ResultPublishedBy")
+  assessmentRevisionAudits   AssessmentRevisionAudit[]
+  generatedInvoices          StudentFeeInvoice[]       @relation("InvoiceGeneratedBy")
+  collectedReceipts          FeeReceipt[]              @relation("ReceiptCollectedBy")
+  uploadedDocuments          StudentDocument[]         @relation("DocumentUploadedBy")
+  verifiedDocuments          StudentDocumentVerification[] @relation("DocumentVerifiedBy")
+  uploadedStaffPhotos        StaffProfilePhoto[]       @relation("StaffPhotoUploadedBy")
+  verifiedStaffPhotos        StaffProfilePhoto[]       @relation("StaffPhotoVerifiedBy")
+  authoredNotices            InstitutionalNotice[]     @relation("NoticeAuthor")
+  publishedNotices           InstitutionalNotice[]     @relation("NoticePublisher")
+  archivedNotices            InstitutionalNotice[]     @relation("NoticeArchiver")
+  noticeAcknowledgements     NoticeAcknowledgement[]   @relation("NoticeRecipientAcks")
+  noticeReadReceipts         NoticeReadReceipt[]       @relation("NoticeRecipientReads")
+  requestedDeletions         InstitutionalDeletionRequest[] @relation("DeletionRequester")
+  reviewedDeletions          InstitutionalDeletionRequest[] @relation("DeletionReviewer")
+  createdAcademicEvents      AcademicEvent[]           @relation("EventCreator")
+  updatedAcademicEvents      AcademicEvent[]           @relation("EventUpdater")
+  cancelledAcademicEvents    AcademicEvent[]           @relation("EventCanceller")
+  divisionSubmissionsSubmitted  AssessmentDivisionSubmission[]      @relation("DivisionSubmitter")
+  divisionSubmissionsModerated  AssessmentDivisionSubmission[]      @relation("DivisionModerator")
+  divisionSubmissionsApproved   AssessmentDivisionSubmission[]      @relation("DivisionApprover")
+  divisionSubmissionsReopened   AssessmentDivisionSubmission[]      @relation("DivisionReopener")
+  divisionLifecycleAudits       AssessmentDivisionLifecycleAudit[]  @relation("DivisionLifecycleActor")
+  idempotencyOperationsExecuted AssessmentSubmissionIdempotency[]   @relation("IdempotencyActor")
+  resultAmendmentsAuthorized    ExamResultAmendmentAudit[]          @relation("ResultAmendmentActor")
+  proposedAcademicPolicies      AcademicPolicy[]                    @relation("PolicyProposer")
+  reviewedAcademicPolicies      AcademicPolicy[]                    @relation("PolicyReviewer")
+  ratifiedAcademicPolicies      AcademicPolicy[]                    @relation("PolicyRatifier")
+  academicPolicyAudits          AcademicPolicyAudit[]               @relation("PolicyAuditActor")
+  convenedGovernanceMeetings    GovernanceMeeting[]                 @relation("MeetingConvener")
+  recordedGovernanceDecisions   GovernanceDecision[]                @relation("DecisionRecorder")
+  authorizedGovernanceDecisions GovernanceDecision[]                @relation("DecisionAuthorizer")
+  governanceAuditLogs           GovernanceAuditLog[]                @relation("GovernanceAuditActor")
+  academicMasterAudits          AcademicMasterAudit[]               @relation("AcademicMasterAuditActor")
+  financeAuditLogs              FinanceAuditLog[]                   @relation("FinanceAuditActor")
+  requestedResourceBookings     ResourceBooking[]                   @relation("BookingRequester")
+  approvedResourceBookings      ResourceBooking[]                   @relation("BookingApprover")
+  reportedMaintenances          ResourceMaintenance[]               @relation("MaintenanceReporter")
+  createdAt                  DateTime                  @default(now())
+  updatedAt                  DateTime                  @updatedAt
+
+  @@index([role])
+}
+
+model Session {
+  id        String      @id @default(uuid())
+  tokenHash String      @unique
+  userId    String
+  user      UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@index([tokenHash])
+  @@index([userId])
+}
+
+// -------------------------------------------------------------
+// 5. Timetable & Attendance Models (Milestone 4)
+// -------------------------------------------------------------
+
+model TimetableEntry {
+  id                   String              @id @default(uuid())
+  academicYearId       String?
+  academicYear         AcademicYear?       @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  semesterId           String
+  semester             Semester            @relation(fields: [semesterId], references: [id], onDelete: Restrict)
+  divisionId           String?
+  division             Division?           @relation(fields: [divisionId], references: [id], onDelete: SetNull)
+  subjectId            String
+  subject              Subject             @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  teachingAssignmentId String
+  teachingAssignment   TeachingAssignment  @relation(fields: [teachingAssignmentId], references: [id], onDelete: Restrict)
+  dayOfWeek            String // MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY
+  startTime            String // HH:mm format, e.g. "09:00"
+  endTime              String // HH:mm format, e.g. "10:00"
+  room                 String? // e.g. "BTK Kitchen 1", "Room 302"
+  sessionType          String              @default("THEORY") // THEORY, PRACTICAL_LAB, TUTORIAL
+  status               String              @default("ACTIVE") // ACTIVE, CANCELLED
+  attendanceSessions   AttendanceSession[]
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  @@index([academicYearId])
+  @@index([semesterId])
+  @@index([divisionId])
+  @@index([subjectId])
+  @@index([teachingAssignmentId])
+  @@index([dayOfWeek])
+}
+
+model AttendanceSession {
+  id                String             @id @default(uuid())
+  academicYearId    String?
+  academicYear      AcademicYear?      @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  timetableEntryId  String?
+  timetableEntry    TimetableEntry?    @relation(fields: [timetableEntryId], references: [id], onDelete: SetNull)
+  semesterId        String
+  semester          Semester           @relation(fields: [semesterId], references: [id], onDelete: Restrict)
+  divisionId        String?
+  division          Division?          @relation(fields: [divisionId], references: [id], onDelete: SetNull)
+  subjectId         String
+  subject           Subject            @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  facultyId         String
+  faculty           Staff              @relation(fields: [facultyId], references: [id], onDelete: Restrict)
+  sessionDate       DateTime // Calendar day
+  startTime         String // HH:mm format
+  endTime           String // HH:mm format
+  sessionType       String             @default("THEORY") // THEORY, PRACTICAL_LAB, TUTORIAL
+  status            String             @default("DRAFT") // DRAFT, FINALIZED, CANCELLED
+  topicCovered      String?
+  recordedById      String
+  recordedBy        UserAccount        @relation("RecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+  finalizedAt       DateTime?
+  amendedById       String?
+  amendedBy         UserAccount?       @relation("AmendedBy", fields: [amendedById], references: [id], onDelete: SetNull)
+  amendedAt         DateTime?
+  attendanceRecords AttendanceRecord[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  @@unique([timetableEntryId, sessionDate])
+  @@index([academicYearId])
+  @@index([sessionDate])
+  @@index([semesterId])
+  @@index([divisionId])
+  @@index([subjectId])
+  @@index([facultyId])
+  @@index([status])
+}
+
+model AttendanceRecord {
+  id          String            @id @default(uuid())
+  sessionId   String
+  session     AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  studentId   String
+  student     Student           @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  enrolmentId String
+  enrolment   Enrolment         @relation(fields: [enrolmentId], references: [id], onDelete: Restrict)
+  status      String            @default("PRESENT") // PRESENT, ABSENT, LATE, EXCUSED
+  remarks     String?
+  markedAt    DateTime          @default(now())
+  amendedById String?
+  amendedBy   UserAccount?      @relation("RecordAmendedBy", fields: [amendedById], references: [id], onDelete: SetNull)
+  amendedAt   DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@unique([sessionId, studentId])
+  @@index([sessionId])
+  @@index([studentId])
+  @@index([enrolmentId])
+  @@index([status])
+}
+
+// -------------------------------------------------------------
+// 6. Examination & Results Models (Milestone 5)
+// -------------------------------------------------------------
+
+model ExamSession {
+  id                   String                @id @default(uuid())
+  academicYearId       String
+  academicYear         AcademicYear          @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  name                 String
+  sessionCode          String                @unique
+  sessionType          String                @default("REGULAR") // REGULAR, ATKT_SUPPLEMENTARY, REVALUATION
+  startDate            DateTime
+  endDate              DateTime
+  status               String                @default("PLANNING") // PLANNING, ACTIVE, EVALUATION, MODERATION, APPROVED, PUBLISHED, ARCHIVED
+  publishedAt          DateTime?
+  publishedById        String?
+  publishedBy          UserAccount?          @relation("SessionPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+  assessmentComponents AssessmentComponent[]
+  examResultSummaries  ExamResultSummary[]
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+
+  @@index([academicYearId])
+  @@index([status])
+}
+
+model AssessmentComponent {
+  id                  String                   @id @default(uuid())
+  examSessionId       String
+  examSession         ExamSession              @relation(fields: [examSessionId], references: [id], onDelete: Cascade)
+  subjectId           String
+  subject             Subject                  @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  name                String
+  componentType       String // THEORY_SEE, INTERNAL_IA, PRACTICAL_SEE, VIVA_VOCE
+  maxMarks            Float
+  minPassingMarks     Float?
+  weightagePercentage Float?
+  studentEntries      StudentAssessmentEntry[]
+  divisionSubmissions     AssessmentDivisionSubmission[]
+  divisionLifecycleAudits AssessmentDivisionLifecycleAudit[]
+  idempotencyRecords      AssessmentSubmissionIdempotency[]
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+
+  @@unique([examSessionId, subjectId, componentType])
+  @@index([examSessionId])
+  @@index([subjectId])
+}
+
+model StudentAssessmentEntry {
+  id             String                    @id @default(uuid())
+  componentId    String
+  component      AssessmentComponent       @relation(fields: [componentId], references: [id], onDelete: Cascade)
+  studentId      String
+  student        Student                   @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  enrolmentId    String
+  enrolment      Enrolment                 @relation(fields: [enrolmentId], references: [id], onDelete: Restrict)
+  marksObtained  Float?
+  entryStatus    String                    @default("PENDING") // PENDING, ENTERED, ABSENT, EXEMPT, WITHHELD, MEDICAL_LEAVE
+  isPassed       Boolean?
+  remarks        String?
+  enteredById    String
+  enteredBy      UserAccount               @relation("MarksEnteredBy", fields: [enteredById], references: [id], onDelete: Restrict)
+  enteredAt      DateTime                  @default(now())
+  moderatedMarks Float?
+  moderatedById  String?
+  moderatedBy    UserAccount?              @relation("MarksModeratedBy", fields: [moderatedById], references: [id], onDelete: SetNull)
+  moderatedAt    DateTime?
+  revisionAudits AssessmentRevisionAudit[]
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+
+  @@unique([componentId, studentId])
+  @@index([componentId])
+  @@index([studentId])
+  @@index([enrolmentId])
+}
+
+model ExamResultSummary {
+  id                 String               @id @default(uuid())
+  examSessionId      String
+  examSession        ExamSession          @relation(fields: [examSessionId], references: [id], onDelete: Cascade)
+  studentId          String
+  student            Student              @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  enrolmentId        String
+  enrolment          Enrolment            @relation(fields: [enrolmentId], references: [id], onDelete: Restrict)
+  semesterId         String
+  semester           Semester             @relation(fields: [semesterId], references: [id], onDelete: Restrict)
+  totalMaxMarks      Float
+  totalMarksObtained Float?
+  percentage         Float?
+  sgpa               Float?
+  letterGrade        String?
+  resultStatus       String               @default("PROVISIONAL") // PROVISIONAL, PASSED, ATKT, FAILED, WITHHELD, INCOMPLETE
+  approvalStatus     String               @default("DRAFT") // DRAFT, UNDER_REVIEW, APPROVED, PUBLISHED
+  publishedAt        DateTime?
+  publishedById      String?
+  publishedBy        UserAccount?         @relation("ResultPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+  calculationVersion Int                  @default(1)
+  subjectResults     SubjectResultEntry[]
+  amendmentAudits    ExamResultAmendmentAudit[]
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  @@unique([examSessionId, studentId, semesterId])
+  @@index([examSessionId])
+  @@index([studentId])
+  @@index([semesterId])
+  @@index([approvalStatus])
+}
+
+model SubjectResultEntry {
+  id                 String            @id @default(uuid())
+  resultSummaryId    String
+  resultSummary      ExamResultSummary @relation(fields: [resultSummaryId], references: [id], onDelete: Cascade)
+  subjectId          String
+  subject            Subject           @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  totalMaxMarks      Float
+  totalMarksObtained Float?
+  credits            Float
+  gradePoint         Float?
+  letterGrade        String?
+  status             String            @default("PENDING") // PENDING, PASS, FAIL, ABSENT, WITHHELD
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@unique([resultSummaryId, subjectId])
+  @@index([resultSummaryId])
+  @@index([subjectId])
+}
+
+model AssessmentRevisionAudit {
+  id             String                 @id @default(uuid())
+  entryId        String
+  entry          StudentAssessmentEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  previousScore  Float?
+  newScore       Float?
+  previousStatus String
+  newStatus      String
+  reason         String
+  revisedById    String
+  revisedBy      UserAccount            @relation(fields: [revisedById], references: [id], onDelete: Restrict)
+  revisedAt      DateTime               @default(now())
+
+  @@index([entryId])
+  @@index([revisedById])
+}
+
+// ==========================================
+// MILESTONE 6: STUDENT FEE LEDGERS & RECEIPTS
+// ==========================================
+
+model FeeStructure {
+  id             String              @id @default(uuid())
+  academicYearId String
+  academicYear   AcademicYear        @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  programmeId    String
+  programme      Programme           @relation(fields: [programmeId], references: [id], onDelete: Restrict)
+  semesterNumber Int
+  name           String // e.g. "B.Sc. Culinary Arts - Semester 1 (2026-27)"
+  totalAmount    Float // Computed sum of component fee heads
+  isActive       Boolean             @default(true)
+  feeHeads       FeeHead[]
+  invoices       StudentFeeInvoice[]
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@unique([academicYearId, programmeId, semesterNumber])
+  @@index([academicYearId])
+  @@index([programmeId])
+}
+
+model FeeHead {
+  id             String       @id @default(uuid())
+  feeStructureId String
+  feeStructure   FeeStructure @relation(fields: [feeStructureId], references: [id], onDelete: Cascade)
+  headName       String // Tuition Fee, Kitchen Lab Fee, Knife-Kit & Uniform Fee, Exam & Library Fee
+  amount         Float
+  isOptional     Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([feeStructureId])
+}
+
+model StudentFeeInvoice {
+  id             String       @id @default(uuid())
+  invoiceNumber  String       @unique // e.g. "INV-2026-0001"
+  studentId      String
+  student        Student      @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  enrolmentId    String
+  enrolment      Enrolment    @relation(fields: [enrolmentId], references: [id], onDelete: Restrict)
+  feeStructureId String
+  feeStructure   FeeStructure @relation(fields: [feeStructureId], references: [id], onDelete: Restrict)
+  totalDemand    Float
+  dueDate        DateTime
+  status         String       @default("PENDING") // PENDING, PARTIALLY_PAID, PAID, OVERDUE, CANCELLED
+  remarks        String?
+  generatedById  String?
+  generatedBy    UserAccount? @relation("InvoiceGeneratedBy", fields: [generatedById], references: [id], onDelete: SetNull)
+  receipts       FeeReceipt[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([studentId, feeStructureId])
+  @@index([studentId])
+  @@index([enrolmentId])
+  @@index([feeStructureId])
+  @@index([status])
+}
+
+model FeeReceipt {
+  id                   String            @id @default(uuid())
+  receiptNumber        String            @unique // e.g. "REC-2026-0001"
+  invoiceId            String
+  invoice              StudentFeeInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  studentId            String
+  student              Student           @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  amountPaid           Float
+  paymentDate          DateTime          @default(now())
+  paymentMethod        String // UPI, NEFT_RTGS, CHEQUE, CASH, CARD, DEMAND_DRAFT
+  transactionReference String            @unique // Unique bank transaction ID / UTR / Voucher
+  payerName            String?
+  remarks              String?
+  collectedById        String
+  collectedBy          UserAccount       @relation("ReceiptCollectedBy", fields: [collectedById], references: [id], onDelete: Restrict)
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  @@index([invoiceId])
+  @@index([studentId])
+  @@index([paymentDate])
+}
+
+// ==========================================
+// MILESTONE 2A.3: STUDENT DOCUMENT MANAGEMENT
+// ==========================================
+
+model StudentDocument {
+  id                 String                        @id @default(uuid())
+  studentId          String
+  student            Student                       @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  category           String                        // IDENTITY_PROOF, PHOTOGRAPH, PREVIOUS_MARKSHEET, LEAVING_CERTIFICATE, MIGRATION_CERTIFICATE, CASTE_CERTIFICATE, DOMICILE_CERTIFICATE, ADMISSION_FORM, OTHER
+  originalFileName   String
+  mimeType           String                        // application/pdf, image/jpeg, image/png
+  fileSize           Int                           // In bytes (bounded max 10MB)
+  storageProvider    String                        @default("LOCAL_PRIVATE") // LOCAL_PRIVATE, S3_COMPATIBLE
+  storageKey         String                        @unique // Unique internal storage path/key
+  checksum           String                        // SHA-256 binary hash
+  status             String                        @default("PENDING_VERIFICATION") // PENDING_VERIFICATION, VERIFIED, REJECTED, SUPERSEDED
+  version            Int                           @default(1)
+  isArchived         Boolean                       @default(false)
+  uploadedByUserId   String
+  uploadedByUser     UserAccount                   @relation("DocumentUploadedBy", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  replacedDocumentId String?
+  replacedDocument   StudentDocument?              @relation("DocumentVersionChain", fields: [replacedDocumentId], references: [id], onDelete: Restrict)
+  supersededBy       StudentDocument[]             @relation("DocumentVersionChain")
+  verifications      StudentDocumentVerification[]
+  verifiedForStudent Student?                      @relation("StudentVerifiedPhoto")
+  createdAt          DateTime                      @default(now())
+  updatedAt          DateTime                      @updatedAt
+
+  @@index([studentId])
+  @@index([status])
+  @@index([category])
+  @@index([uploadedByUserId])
+  @@index([storageKey])
+}
+
+model StudentDocumentVerification {
+  id             String          @id @default(uuid())
+  documentId     String
+  document       StudentDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  reviewerUserId String
+  reviewer       UserAccount     @relation("DocumentVerifiedBy", fields: [reviewerUserId], references: [id], onDelete: Restrict)
+  previousStatus String
+  newStatus      String          // VERIFIED, REJECTED
+  reason         String?         // Required if newStatus === REJECTED
+  createdAt      DateTime        @default(now())
+
+  @@index([documentId])
+  @@index([reviewerUserId])
+}
+
+model StaffProfilePhoto {
+  id               String             @id @default(uuid())
+  staffId          String
+  staff            Staff              @relation("StaffProfilePhotos", fields: [staffId], references: [id], onDelete: Restrict)
+  originalFileName String
+  mimeType         String             // image/jpeg, image/png only
+  fileSize         Int                // In bytes (max 2 MB)
+  storageProvider  String             @default("LOCAL_PRIVATE")
+  storageKey       String             @unique
+  checksum         String             // SHA-256 binary hash
+  status           String             @default("PENDING_VERIFICATION") // PENDING_VERIFICATION, VERIFIED, REJECTED, SUPERSEDED
+  version          Int                @default(1)
+  isArchived       Boolean            @default(false)
+  uploadedByUserId String
+  uploadedByUser   UserAccount        @relation("StaffPhotoUploadedBy", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  verifiedByUserId String?
+  verifiedByUser   UserAccount?       @relation("StaffPhotoVerifiedBy", fields: [verifiedByUserId], references: [id], onDelete: Restrict)
+  verifiedAt       DateTime?
+  rejectionReason  String?
+  replacedPhotoId  String?
+  replacedPhoto    StaffProfilePhoto? @relation("StaffPhotoVersionChain", fields: [replacedPhotoId], references: [id], onDelete: Restrict)
+  supersededBy     StaffProfilePhoto[] @relation("StaffPhotoVersionChain")
+  verifiedForStaff Staff?             @relation("StaffVerifiedPhoto")
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  @@index([staffId])
+  @@index([status])
+  @@index([uploadedByUserId])
+  @@index([verifiedByUserId])
+}
+
+// ============================================================================
+// WORKSTREAM 3: INSTITUTIONAL NOTICES, BROADCASTS & CIRCULARS
+// ============================================================================
+
+model NoticeSequence {
+  academicYearCode String   @id
+  lastSequence     Int      @default(0)
+  updatedAt        DateTime @updatedAt
+}
+
+model InstitutionalNotice {
+  id                      String                  @id @default(uuid())
+  noticeNumber            String?                 @unique // Allocated strictly upon publication (e.g. RPIHM/CIR/2026-27/001)
+  academicYearCode        String                  // e.g. "2026-27"
+  title                   String
+  content                 String
+  category                String                  @default("ADMINISTRATIVE") // ACADEMIC, ADMINISTRATIVE, EXAMINATION, FACILITY, EVENT
+  priority                String                  @default("NORMAL") // NORMAL, HIGH, URGENT
+  targetAudience          String                  @default("CAMPUS_WIDE") // CAMPUS_WIDE, STUDENTS_ONLY, FACULTY_ONLY, DEPARTMENT_SCOPED, PROGRAMME_SCOPED
+  departmentId            String?
+  department              Department?             @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  programmeId             String?
+  programme               Programme?              @relation(fields: [programmeId], references: [id], onDelete: Restrict)
+
+  // Versioning & Chain Integrity
+  version                 Int                     @default(1)
+  isLatest                Boolean                 @default(true)
+  rootNoticeId            String?
+  rootNotice              InstitutionalNotice?    @relation("NoticeRootHierarchy", fields: [rootNoticeId], references: [id], onDelete: Restrict)
+  revisions               InstitutionalNotice[]   @relation("NoticeRootHierarchy")
+  predecessorId           String?                 @unique
+  predecessor             InstitutionalNotice?    @relation("NoticeLinearChain", fields: [predecessorId], references: [id], onDelete: Restrict)
+  successor               InstitutionalNotice?    @relation("NoticeLinearChain")
+  revisionReason          String?
+
+  // Lifecycle & Attribution
+  status                  String                  @default("DRAFT") // DRAFT, PUBLISHED, SUPERSEDED, ARCHIVED
+  authorUserId            String
+  authorUser              UserAccount             @relation("NoticeAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
+  authorStaffId           String?
+  authorStaff             Staff?                  @relation("NoticeStaffAuthor", fields: [authorStaffId], references: [id], onDelete: SetNull)
+  authorNameSnapshot      String                  // Frozen at publication time
+  authorTitleSnapshot     String?                 // Frozen at publication time (null if unlinked; never invented)
+  publishedAt             DateTime?
+  publishedById           String?
+  publishedBy             UserAccount?            @relation("NoticePublisher", fields: [publishedById], references: [id], onDelete: Restrict)
+  publisherNameSnapshot   String?
+  publisherTitleSnapshot  String?
+  archivedAt              DateTime?
+  archivedById            String?
+  archivedBy              UserAccount?            @relation("NoticeArchiver", fields: [archivedById], references: [id], onDelete: Restrict)
+  archivalReason          String?
+  expiresAt               DateTime?
+  requiresAcknowledgement Boolean                 @default(false)
+
+  createdAt               DateTime                @default(now())
+  updatedAt               DateTime                @updatedAt
+
+  acknowledgements        NoticeAcknowledgement[]
+  readReceipts            NoticeReadReceipt[]
+
+  @@index([status, isLatest, targetAudience])
+  @@index([rootNoticeId])
+  @@index([departmentId])
+  @@index([programmeId])
+  @@index([expiresAt])
+}
+
+model NoticeAcknowledgement {
+  id                  String              @id @default(uuid())
+  noticeId            String
+  notice              InstitutionalNotice @relation(fields: [noticeId], references: [id], onDelete: Restrict)
+  userId              String
+  user                UserAccount         @relation("NoticeRecipientAcks", fields: [userId], references: [id], onDelete: Restrict)
+  acknowledgedVersion Int
+  acknowledgedAt      DateTime            @default(now())
+
+  @@unique([noticeId, userId])
+  @@index([userId])
+  @@index([noticeId])
+}
+
+model NoticeReadReceipt {
+  id                  String              @id @default(uuid())
+  noticeId            String
+  notice              InstitutionalNotice @relation(fields: [noticeId], references: [id], onDelete: Restrict)
+  userId              String
+  user                UserAccount         @relation("NoticeRecipientReads", fields: [userId], references: [id], onDelete: Restrict)
+  readVersion         Int                 @default(1)
+  readAt              DateTime            @default(now())
+
+  @@unique([noticeId, userId])
+  @@index([userId])
+  @@index([noticeId])
+}
+
+model InstitutionalDeletionRequest {
+  id                  String       @id @default(uuid())
+  entityType          String       // "STUDENT", "STAFF", "DIVISION"
+  targetRecordId      String
+  targetRecordSummary String?
+  reason              String
+  requesterId         String
+  requester           UserAccount  @relation("DeletionRequester", fields: [requesterId], references: [id], onDelete: Restrict)
+  createdAt           DateTime     @default(now())
+  status              String       @default("PENDING") // "PENDING", "APPROVED", "REJECTED"
+  reviewerId          String?
+  reviewer            UserAccount? @relation("DeletionReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  reviewedAt          DateTime?
+  decisionNote        String?
+  executionSuccess    Boolean?
+  executionOutcome    String?
+
+  @@index([status])
+  @@index([entityType, targetRecordId])
+  @@index([requesterId])
+}
+
+// -------------------------------------------------------------
+// 12. Academic Calendar & Institutional Event Scheduling (Milestone 2B)
+// -------------------------------------------------------------
+
+model AcademicEvent {
+  id                 String        @id @default(uuid())
+
+  // Temporal Anchors
+  academicYearId     String
+  academicYear       AcademicYear  @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  academicTermId     String?
+  academicTerm       AcademicTerm? @relation(fields: [academicTermId], references: [id], onDelete: SetNull)
+
+  // Departmental Tenancy (Null = Campus-Wide, Restrict on Delete)
+  departmentId       String?
+  department         Department?   @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  targetAudience     String        @default("CAMPUS_WIDE") // CAMPUS_WIDE, DEPARTMENT_SCOPED
+
+  // Grounded Event Category
+  eventType          String        // ACADEMIC_TERM, HOLIDAY, EXAMINATION, CULINARY_WORKSHOP, GUEST_LECTURE, INSTITUTIONAL_EVENT, SPORTS_CULTURAL
+  title              String
+  description        String?
+  location           String?       // e.g. "Auditorium Kitchen", "Main Campus Lawn", "Online / Hybrid"
+
+  // Date & Time Boundaries (Half-Open Interval: [startDate, endDate) in Asia/Kolkata)
+  startDate          DateTime
+  endDate            DateTime
+  isAllDay           Boolean       @default(false)
+
+  // Lifecycle & Archival State Machine
+  status             String        @default("PUBLISHED") // DRAFT, PUBLISHED, CANCELLED, ARCHIVED
+  cancellationReason String?
+  cancelledAt        DateTime?
+  cancelledById      String?
+  cancelledBy        UserAccount?  @relation("EventCanceller", fields: [cancelledById], references: [id], onDelete: SetNull)
+
+  // User Accountability & Provenance
+  createdById        String
+  createdBy          UserAccount   @relation("EventCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById        String?
+  updatedBy          UserAccount?  @relation("EventUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  @@index([academicYearId])
+  @@index([academicTermId])
+  @@index([departmentId])
+  @@index([status, startDate, endDate])
+  @@index([eventType])
+}
+
+// ============================================================================
+// MILESTONE 2C: ASSESSMENT DIVISION SUBMISSIONS & AUDIT
+// ============================================================================
+
+model AssessmentDivisionSubmission {
+  id              String       @id @default(uuid())
+  componentId     String
+  divisionId      String
+  status          String       @default("DRAFT") // DRAFT | SUBMITTED | MODERATED | APPROVED
+  version         Int          @default(1)
+
+  submittedById   String?
+  submittedAt     DateTime?
+  moderatedById   String?
+  moderatedAt     DateTime?
+  approvedById    String?
+  approvedAt      DateTime?
+  reopenedById    String?
+  reopenedAt      DateTime?
+  reopenReason    String?
+
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  component       AssessmentComponent @relation(fields: [componentId], references: [id], onDelete: Restrict)
+  division        Division            @relation(fields: [divisionId], references: [id], onDelete: Restrict)
+  submittedBy     UserAccount?        @relation("DivisionSubmitter", fields: [submittedById], references: [id], onDelete: Restrict)
+  moderatedBy     UserAccount?        @relation("DivisionModerator", fields: [moderatedById], references: [id], onDelete: Restrict)
+  approvedBy      UserAccount?        @relation("DivisionApprover", fields: [approvedById], references: [id], onDelete: Restrict)
+  reopenedBy      UserAccount?        @relation("DivisionReopener", fields: [reopenedById], references: [id], onDelete: Restrict)
+
+  lifecycleAudits AssessmentDivisionLifecycleAudit[]
+  idempotencyLogs AssessmentSubmissionIdempotency[]
+
+  @@unique([componentId, divisionId])
+  @@index([componentId])
+  @@index([divisionId])
+  @@index([status])
+}
+
+model AssessmentDivisionLifecycleAudit {
+  id            String       @id @default(uuid())
+  submissionId  String
+  componentId   String
+  divisionId    String
+  fromStatus    String?      // Nullable for initial batch creation
+  toStatus      String
+  action        String       // INIT_BATCH | SAVE_DRAFT | SUBMIT | MODERATE | APPROVE | REOPEN
+  performedById String
+  performedAt   DateTime     @default(now())
+  reason        String?
+  metadata      String?      // Sanitized JSON snapshot
+
+  submission    AssessmentDivisionSubmission @relation(fields: [submissionId], references: [id], onDelete: Restrict)
+  component     AssessmentComponent          @relation(fields: [componentId], references: [id], onDelete: Restrict)
+  division      Division                     @relation(fields: [divisionId], references: [id], onDelete: Restrict)
+  performedBy   UserAccount                  @relation("DivisionLifecycleActor", fields: [performedById], references: [id], onDelete: Restrict)
+
+  @@index([submissionId])
+  @@index([componentId, divisionId])
+  @@index([performedAt])
+}
+
+model AssessmentSubmissionIdempotency {
+  id              String                        @id @default(uuid())
+  idempotencyKey  String                        @unique
+  submissionId    String?
+  componentId     String
+  divisionId      String
+  performedById   String
+  operationType   String                        // SAVE_DRAFT | SUBMIT_MARKS | MODERATE_MARKS | APPROVE_DIVISION | REOPEN_DIVISION
+  targetVersion   Int
+  payloadHash     String                        // SHA-256 hex digest of sorted canonical payload
+  responseStatus  String                        // SUCCESS
+  responseBody    String                        // Serialized JSON output
+  createdAt       DateTime                      @default(now())
+
+  submission      AssessmentDivisionSubmission? @relation(fields: [submissionId], references: [id], onDelete: Restrict)
+  component       AssessmentComponent           @relation(fields: [componentId], references: [id], onDelete: Restrict)
+  division        Division                      @relation(fields: [divisionId], references: [id], onDelete: Restrict)
+  performedBy     UserAccount                   @relation("IdempotencyActor", fields: [performedById], references: [id], onDelete: Restrict)
+
+  @@index([submissionId])
+  @@index([componentId, divisionId])
+  @@index([createdAt])
+}
+
+
+
+model ExamResultAmendmentAudit {
+  id                   String            @id @default(uuid())
+  resultSummaryId      String
+  resultSummary        ExamResultSummary @relation(fields: [resultSummaryId], references: [id], onDelete: Restrict)
+  previousVersion      Int
+  newVersion           Int
+  justification        String
+  documentaryReference String?
+  amendedById          String
+  amendedBy            UserAccount       @relation("ResultAmendmentActor", fields: [amendedById], references: [id], onDelete: Restrict)
+  amendedAt            DateTime          @default(now())
+
+  @@index([resultSummaryId])
+  @@index([amendedById])
+}
+
+// ============================================================================
+// MILESTONE 2E.2: ACADEMIC COUNCIL & CONFIGURABLE POLICY REGISTRY
+// ============================================================================
+
+model AcademicPolicy {
+  id                   String                 @id @default(uuid())
+  code                 String                 // e.g. EXAM-COMP-2026
+  title                String
+  category             String                 // EXAMINATION_COMPILATION | ATKT_PROGRESSION | ATTENDANCE_ELIGIBILITY | GRADING_SCALE | GENERAL
+  version              Int                    @default(1)
+  status               String                 @default("DRAFT") // DRAFT | PROPOSED | SUBMITTED | UNDER_REVIEW | DECISION_RECORDED | PROVISIONAL | APPROVED | REJECTED | SUPERSEDED
+  isPrototype          Boolean                @default(true)
+  academicYearId       String?
+  academicYear         AcademicYear?          @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  effectiveFrom        DateTime?
+  effectiveTo          DateTime?
+  description          String?
+  configJson           String                 // JSON payload of structured policy parameters
+  proposedById         String
+  proposedBy           UserAccount            @relation("PolicyProposer", fields: [proposedById], references: [id], onDelete: Restrict)
+  reviewedById         String?
+  reviewedBy           UserAccount?           @relation("PolicyReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt           DateTime?
+  ratifiedById         String?
+  ratifiedBy           UserAccount?           @relation("PolicyRatifier", fields: [ratifiedById], references: [id], onDelete: SetNull)
+  ratifiedAt           DateTime?
+  submittedAt          DateTime?
+  underReviewAt        DateTime?
+  decisionRecordedAt   DateTime?
+  governanceDecisionId String?
+  resolutionReference  String?
+  supersededById       String?
+  rationale            String?
+  audits               AcademicPolicyAudit[]
+  agendaItems          GovernanceAgendaItem[]
+  decisions            GovernanceDecision[]
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+
+  @@unique([code, version])
+  @@index([category, status])
+  @@index([academicYearId])
+  @@index([proposedById])
+}
+
+model AcademicPolicyAudit {
+  id           String         @id @default(uuid())
+  policyId     String
+  policy       AcademicPolicy @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  action       String         // CREATED | UPDATED | SUBMITTED | UNDER_REVIEW | DECISION_RECORDED | MARKED_PROVISIONAL | RATIFIED | REJECTED | SUPERSEDED | SIMULATED
+  fromStatus   String?
+  toStatus     String
+  actorId      String
+  actor        UserAccount    @relation("PolicyAuditActor", fields: [actorId], references: [id], onDelete: Restrict)
+  actorRole    String
+  notes        String
+  snapshotJson String?
+  createdAt    DateTime       @default(now())
+
+  @@index([policyId])
+  @@index([actorId])
+}
+
+// ============================================================================
+// MILESTONE 2E.4: INSTITUTIONAL GOVERNANCE & ACADEMIC COUNCIL
+// ============================================================================
+
+model GovernanceCouncil {
+  id                         String               @id @default(uuid())
+  code                       String               @unique // e.g. AC-MAIN
+  name                       String               // e.g. Academic Council (Prototype Configuration)
+  description                String?
+  chairpersonStaffId         String?
+  secretaryStaffId           String?
+  quorumRequired             Int?                 // Configurable; null = unverified/unconfigured
+  votingRule                 String               @default("UNCONFIGURED") // MAJORITY | CONSENSUS | UNCONFIGURED
+  allowPrincipalRatification Boolean              @default(false) // Fail-closed unless charter explicitly permits
+  isVerifiedCharter          Boolean              @default(false) // Explicitly marked awaiting institutional verification
+  isActive                   Boolean              @default(true)
+  members                    GovernanceMember[]
+  meetings                   GovernanceMeeting[]
+  decisions                  GovernanceDecision[]
+  createdAt                  DateTime             @default(now())
+  updatedAt                  DateTime             @updatedAt
+}
+
+model GovernanceMember {
+  id               String                        @id @default(uuid())
+  councilId        String
+  council          GovernanceCouncil             @relation(fields: [councilId], references: [id], onDelete: Cascade)
+  staffId          String?
+  staff            Staff?                        @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  memberName       String
+  designation      String
+  councilRole      String                        // CHAIRPERSON | SECRETARY | MEMBER | EX_OFFICIO | INVITEE
+  responsibilities String?
+  canVote          Boolean                       @default(false)
+  isActive         Boolean                       @default(true)
+  appointedAt      DateTime                      @default(now())
+  attendances      GovernanceMeetingAttendance[]
+  createdAt        DateTime                      @default(now())
+  updatedAt        DateTime                      @updatedAt
+
+  @@index([councilId])
+  @@index([staffId])
+}
+
+model GovernanceMeeting {
+  id             String                        @id @default(uuid())
+  councilId      String
+  council        GovernanceCouncil             @relation(fields: [councilId], references: [id], onDelete: Restrict)
+  meetingCode    String                        @unique // e.g. AC-MTG-2026-01
+  title          String
+  academicYearId String?
+  academicYear   AcademicYear?                 @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  scheduledAt    DateTime
+  location       String?
+  status         String                        @default("SCHEDULED") // SCHEDULED | IN_SESSION | MINUTES_RECORDED | CLOSED | CANCELLED
+  quorumMet      Boolean                       @default(false)
+  minutesSummary String?
+  convenedById   String
+  convenedBy     UserAccount                   @relation("MeetingConvener", fields: [convenedById], references: [id], onDelete: Restrict)
+  attendances    GovernanceMeetingAttendance[]
+  agendaItems    GovernanceAgendaItem[]
+  decisions      GovernanceDecision[]
+  createdAt      DateTime                      @default(now())
+  updatedAt      DateTime                      @updatedAt
+
+  @@index([councilId])
+  @@index([academicYearId])
+  @@index([status])
+}
+
+model GovernanceMeetingAttendance {
+  id         String            @id @default(uuid())
+  meetingId  String
+  meeting    GovernanceMeeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  memberId   String
+  member     GovernanceMember  @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  status     String            @default("PRESENT") // PRESENT | ABSENT | EXCUSED
+  recordedAt DateTime          @default(now())
+
+  @@unique([meetingId, memberId])
+  @@index([meetingId])
+}
+
+model GovernanceAgendaItem {
+  id             String               @id @default(uuid())
+  meetingId      String
+  meeting        GovernanceMeeting    @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  itemOrder      Int
+  title          String
+  description    String?
+  paperReference String?              // Supporting document / agenda paper reference
+  policyId       String?
+  policy         AcademicPolicy?      @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  presenterName  String?
+  status         String               @default("PENDING") // PENDING | DISCUSSED | DECISION_RECORDED | DEFERRED
+  decisions      GovernanceDecision[]
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@index([meetingId])
+  @@index([policyId])
+}
+
+model GovernanceDecision {
+  id               String                @id @default(uuid())
+  councilId        String
+  council          GovernanceCouncil     @relation(fields: [councilId], references: [id], onDelete: Restrict)
+  meetingId        String
+  meeting          GovernanceMeeting     @relation(fields: [meetingId], references: [id], onDelete: Restrict)
+  agendaItemId     String?
+  agendaItem       GovernanceAgendaItem? @relation(fields: [agendaItemId], references: [id], onDelete: SetNull)
+  policyId         String?
+  policy           AcademicPolicy?       @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  resolutionNumber String                @unique // e.g. AC-RES-2026-001
+  title            String
+  decisionSummary  String
+  outcome          String                // APPROVED | REJECTED | DEFERRED | REVISED_AND_RESUBMIT
+  decisionDate     DateTime              @default(now())
+  effectiveDate    DateTime?
+  votesFor         Int?
+  votesAgainst     Int?
+  votesAbstain     Int?
+  recordedById     String
+  recordedBy       UserAccount           @relation("DecisionRecorder", fields: [recordedById], references: [id], onDelete: Restrict)
+  authorizedById   String?
+  authorizedBy     UserAccount?          @relation("DecisionAuthorizer", fields: [authorizedById], references: [id], onDelete: SetNull)
+  isLocked         Boolean               @default(true)
+  createdAt        DateTime              @default(now())
+
+  @@index([councilId])
+  @@index([meetingId])
+  @@index([policyId])
+}
+
+model GovernanceAuditLog {
+  id                  String      @id @default(uuid())
+  entityType          String      // COUNCIL | MEMBER | MEETING | AGENDA_ITEM | DECISION | POLICY
+  entityId            String
+  action              String
+  fromState           String?
+  toState             String?
+  actorId             String
+  actor               UserAccount @relation("GovernanceAuditActor", fields: [actorId], references: [id], onDelete: Restrict)
+  actorRole           String
+  justification       String
+  policyVersion       Int?
+  meetingCode         String?
+  resolutionReference String?
+  metadataJson        String?
+  createdAt           DateTime    @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@index([createdAt])
+}
+
+
+
+// -------------------------------------------------------------
+// MILESTONE C: PERSISTENT ACADEMIC MASTER-DATA AUDIT
+// -------------------------------------------------------------
+
+model AcademicMasterAudit {
+  id            String      @id @default(uuid())
+  actorId       String
+  actor         UserAccount @relation("AcademicMasterAuditActor", fields: [actorId], references: [id], onDelete: Restrict)
+  actorRole     String
+  action        String      // CREATE, UPDATE, ACTIVATE, DEACTIVATE, ARCHIVE, REACTIVATE, DELETE
+  entityType    String      // AcademicYear, Department, Programme, Semester, Subject, Division
+  entityId      String
+  entityLabel   String?
+  beforeJson    String?
+  afterJson     String?
+  correlationId String?
+  createdAt     DateTime    @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+
+
+// -------------------------------------------------------------
+// MILESTONE D.2: FINANCE SEQUENCE & IMMUTABLE AUDIT LOG
+// -------------------------------------------------------------
+
+model FinanceSequence {
+  id               String   @id @default(uuid())
+  docType          String   // INVOICE, RECEIPT
+  academicYearCode String
+  lastSequence     Int      @default(0)
+  updatedAt        DateTime @updatedAt
+
+  @@unique([docType, academicYearCode])
+}
+
+model FinanceAuditLog {
+  id            String      @id @default(uuid())
+  entityType    String      // FEE_STRUCTURE, INVOICE, RECEIPT
+  entityId      String
+  action        String      // CREATE, UPDATE, GENERATE_INVOICE, CANCEL_INVOICE, RECORD_PAYMENT, ISSUE_RECEIPT
+  actorId       String
+  actor         UserAccount @relation("FinanceAuditActor", fields: [actorId], references: [id], onDelete: Restrict)
+  actorRole     String
+  justification String?
+  beforeJson    String?
+  afterJson     String?
+  createdAt     DateTime    @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+// -------------------------------------------------------------
+// MILESTONE G.3.2: CONFIGURABLE PLACEMENTS MODULE
+// -------------------------------------------------------------
+
+model Employer {
+  id           String           @id @default(uuid())
+  name         String           @unique
+  industry     String?
+  website      String?
+  contactName  String?
+  contactEmail String?
+  contactPhone String?
+  location     String?
+  notes        String?
+  status       String           @default("ACTIVE") // ACTIVE, INACTIVE
+  drives       PlacementDrive[]
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([status])
+}
+
+model PlacementDrive {
+  id                  String                 @id @default(uuid())
+  employerId          String
+  employer            Employer               @relation(fields: [employerId], references: [id], onDelete: Restrict)
+  academicYearId      String?
+  academicYear        AcademicYear?          @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  title               String
+  roleTitle           String
+  description         String?
+  location            String?
+  packageRange        String?                // Illustrative/entered text; no hardcoded salary rules
+  applicationDeadline DateTime?
+  driveDate           DateTime?
+  // Configurable eligibility criteria (nullable — never assumed or hardcoded)
+  minCgpa             Float?
+  maxBacklogs         Int?
+  minAttendancePct    Float?
+  eligibilityNotes    String?
+  status              String                 @default("DRAFT") // DRAFT, OPEN, CLOSED, COMPLETED, CANCELLED
+  applications        PlacementApplication[]
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  @@index([employerId])
+  @@index([academicYearId])
+  @@index([status])
+}
+
+model PlacementApplication {
+  id             String         @id @default(uuid())
+  driveId        String
+  drive          PlacementDrive @relation(fields: [driveId], references: [id], onDelete: Cascade)
+  studentId      String
+  student        Student        @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  status         String         @default("APPLIED") // APPLIED, SHORTLISTED, INTERVIEWING, SELECTED, REJECTED, WITHDRAWN
+  stageNotes     String?
+  outcomePackage String?
+  offerDate      DateTime?
+  appliedAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@unique([driveId, studentId])
+  @@index([driveId])
+  @@index([studentId])
+  @@index([status])
+}
+
+// -------------------------------------------------------------
+// MILESTONE G.3.2: CONFIGURABLE FACILITIES & RESOURCE MODULE
+// -------------------------------------------------------------
+
+model CampusResource {
+  id           String                @id @default(uuid())
+  code         String                @unique
+  name         String
+  category     String                @default("CLASSROOM") // CLASSROOM, KITCHEN_LAB, TRAINING_RESTAURANT, COMPUTER_LAB, AUDITORIUM, MEETING_ROOM, OTHER
+  location     String?
+  capacity     Int?
+  status       String                @default("AVAILABLE") // AVAILABLE, MAINTENANCE, RETIRED
+  notes        String?
+  bookings     ResourceBooking[]
+  maintenances ResourceMaintenance[]
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+
+  @@index([category])
+  @@index([status])
+}
+
+model ResourceBooking {
+  id                String         @id @default(uuid())
+  resourceId        String
+  resource          CampusResource @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+  academicYearId    String?
+  academicYear      AcademicYear?  @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  requestedByUserId String
+  requestedByUser   UserAccount    @relation("BookingRequester", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  purpose           String
+  startTime         DateTime
+  endTime           DateTime
+  status            String         @default("PENDING") // PENDING, APPROVED, REJECTED, CANCELLED
+  approvedByUserId  String?
+  approvedByUser    UserAccount?   @relation("BookingApprover", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  decisionNotes     String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  @@index([resourceId, startTime, endTime])
+  @@index([academicYearId])
+  @@index([status])
+}
+
+model ResourceMaintenance {
+  id               String         @id @default(uuid())
+  resourceId       String
+  resource         CampusResource @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+  title            String
+  description      String?
+  status           String         @default("OPEN") // OPEN, IN_PROGRESS, RESOLVED
+  reportedByUserId String
+  reportedByUser   UserAccount    @relation("MaintenanceReporter", fields: [reportedByUserId], references: [id], onDelete: Restrict)
+  scheduledDate    DateTime?
+  resolvedAt       DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([resourceId])
+  @@index([status])
+}
+
+
+
+// -------------------------------------------------------------
+// V1 EXPANSION: HELP & SUPPORT, ADMISSIONS FUNNEL, LEAVE MANAGEMENT
+// -------------------------------------------------------------
+
+model SupportTicket {
+  id                  String                 @id @default(uuid())
+  ticketNumber        String                 @unique
+  subject             String
+  category            String                 // ACADEMIC | FINANCE | PORTAL_ACCESS | TIMETABLE | FACILITIES | OTHER
+  priority            String                 @default("NORMAL") // LOW | NORMAL | HIGH | URGENT
+  status              String                 @default("OPEN") // OPEN | ASSIGNED | IN_PROGRESS | WAITING_FOR_REQUESTER | RESOLVED | CLOSED
+  requesterUserId     String
+  requesterRole       String
+  programmeId         String?
+  assignedToUserId    String?
+  slaDueAt            DateTime?
+  resolvedAt          DateTime?
+  closedAt            DateTime?
+  reopenedCount       Int                    @default(0)
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  messages            SupportTicketMessage[]
+  audits              SupportTicketAudit[]
+
+  @@index([requesterUserId, status])
+  @@index([assignedToUserId, status])
+  @@index([status, updatedAt])
+  @@index([programmeId])
+}
+
+model SupportTicketMessage {
+  id              String        @id @default(uuid())
+  ticketId        String
+  authorUserId    String
+  authorRole      String
+  body            String
+  isInternalNote  Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+
+  ticket          SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+model SupportTicketAudit {
+  id              String        @id @default(uuid())
+  ticketId        String
+  actorUserId     String
+  action          String
+  fromStatus      String?
+  toStatus        String?
+  summary         String
+  createdAt       DateTime      @default(now())
+
+  ticket          SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+model AdmissionApplicant {
+  id                 String                 @id @default(uuid())
+  fullName           String
+  normalizedEmail    String?
+  normalizedPhone    String?
+  guardianName       String?
+  guardianPhone      String?
+  sourceChannel      String                 @default("WALK_IN")
+  convertedStudentId String?                @unique
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  applications       AdmissionApplication[]
+
+  @@index([normalizedEmail])
+  @@index([normalizedPhone])
+}
+
+model AdmissionApplication {
+  id                   String              @id @default(uuid())
+  applicationNumber    String              @unique
+  applicantId          String
+  academicYearId       String
+  programmeId          String
+  stage                String              @default("ENQUIRY")
+  assignedCounsellorId String?
+  documentsVerified    Boolean             @default(false)
+  followUpAt           DateTime?
+  decisionNotes        String?
+  convertedEnrolmentId String?             @unique
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  applicant            AdmissionApplicant  @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  activities           AdmissionActivity[]
+
+  @@unique([applicantId, academicYearId, programmeId])
+  @@index([stage, academicYearId])
+  @@index([programmeId, stage])
+}
+
+model AdmissionActivity {
+  id            String               @id @default(uuid())
+  applicationId String
+  actorUserId   String
+  activityType  String
+  fromStage     String?
+  toStage       String?
+  summary       String
+  createdAt     DateTime             @default(now())
+
+  application   AdmissionApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+}
+
+model LeaveRequest {
+  id               String               @id @default(uuid())
+  requestNumber    String               @unique
+  applicantType    String               // STUDENT | FACULTY
+  studentId        String?
+  staffId          String?
+  requesterUserId  String
+  academicYearId   String
+  programmeId      String?
+  leaveCategory    String               // MEDICAL | PERSONAL | ACADEMIC_DUTY | DUTY_LEAVE | OTHER
+  startDate        DateTime
+  endDate          DateTime
+  totalDays        Int
+  reason           String
+  status           String               @default("PENDING") // PENDING | APPROVED | REJECTED | CANCELLED
+  reviewedByUserId String?
+  reviewedAt       DateTime?
+  reviewRemarks    String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  audits           LeaveDecisionAudit[]
+
+  @@index([applicantType, status])
+  @@index([studentId, startDate, endDate])
+  @@index([staffId, startDate, endDate])
+  @@index([academicYearId, programmeId])
+}
+
+model LeaveDecisionAudit {
+  id             String       @id @default(uuid())
+  leaveRequestId String
+  actorUserId    String
+  action         String
+  fromStatus     String?
+  toStatus       String?
+  remarks        String?
+  createdAt      DateTime     @default(now())
+
+  leaveRequest   LeaveRequest @relation(fields: [leaveRequestId], references: [id], onDelete: Cascade)
+
+  @@index([leaveRequestId, createdAt])
+}

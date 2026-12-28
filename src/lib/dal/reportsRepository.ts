@@ -2,6 +2,7 @@ import prisma from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { Result } from "./types";
 import { fromPaise, sumPaise, toPaise } from "@/lib/utils/money";
+import { scopedInvoiceWhere, type ProgrammeScope } from "@/lib/auth/programmeScope";
 
 export interface ReportFilterOptions {
   academicYears: Array<{ id: string; code: string; name: string; isCurrent: boolean }>;
@@ -27,7 +28,8 @@ export interface ReportAssignedPair {
 }
 
 export interface ReportAccessScope {
-  mode: "INSTITUTION_WIDE" | "FACULTY_SCOPED" | "STUDENT_SELF";
+  mode: "INSTITUTION_WIDE" | "FACULTY_SCOPED" | "STUDENT_SELF" | "PROGRAMME_SCOPED";
+  programmeScope?: ProgrammeScope;
   staffId?: string;
   studentId?: string;
   assignedPairs?: ReportAssignedPair[];
@@ -150,11 +152,56 @@ export interface ProgrammeEnrolmentReportItem {
   otherCount: number;
 }
 
+export interface FacultyWorkloadReportItem {
+  staffId: string;
+  employeeId: string;
+  fullName: string;
+  departmentName: string;
+  designation: string;
+  assignmentCount: number;
+  totalWeeklyHours: number;
+  assignments: Array<{
+    assignmentId: string;
+    academicYearCode: string | null;
+    programmeCode: string;
+    semesterNumber: number;
+    subjectCode: string;
+    subjectTitle: string;
+    divisionName: string | null;
+    weeklyHours: number;
+  }>;
+}
+
+export interface FacultyWorkloadReportData {
+  status: "OK";
+  totalStaff: number;
+  totalAssignments: number;
+  totalWeeklyHours: number;
+  items: FacultyWorkloadReportItem[];
+}
+
+export interface PlacementSummaryReportData {
+  status: "OK";
+  counts: {
+    employers: number;
+    drives: number;
+    applications: number;
+  };
+  applicationsByStatus: Record<string, number>;
+  drives: Array<{
+    driveId: string;
+    title: string;
+    employerName: string;
+    status: string;
+    applicationCount: number;
+  }>;
+}
+
 export class ReportsRepository {
   /**
    * Retrieves filter options populated from genuine database records.
    */
-  static async getFilterOptions(): Promise<Result<ReportFilterOptions>> {
+  static async getFilterOptions(scope?: ProgrammeScope): Promise<Result<ReportFilterOptions>> {
     try {
       const [academicYears, programmes, semesters, divisions, examSessions] = await Promise.all([
         prisma.academicYear.findMany({
@@ -162,14 +209,17 @@ export class ReportsRepository {
           select: { id: true, code: true, name: true, isCurrent: true },
         }),
         prisma.programme.findMany({
+          ...(scope ? { where: { id: { in: scope.programmeIds } } } : {}),
           orderBy: { code: "asc" },
           select: { id: true, code: true, name: true },
         }),
         prisma.semester.findMany({
+          ...(scope ? { where: { programmeId: { in: scope.programmeIds } } } : {}),
           orderBy: [{ programmeId: "asc" }, { semesterNumber: "asc" }],
           select: { id: true, semesterNumber: true, programmeId: true },
         }),
         prisma.division.findMany({
+          ...(scope ? { where: { semester: { programmeId: { in: scope.programmeIds } } } } : {}),
           orderBy: { name: "asc" },
           select: { id: true, name: true, semesterId: true },
         }),
@@ -208,7 +258,10 @@ export class ReportsRepository {
     scope: ReportAccessScope = { mode: "INSTITUTION_WIDE" }
   ): Promise<Result<AttendanceSummaryItem[]>> {
     try {
-      const whereSession: Prisma.AttendanceSessionWhereInput = {};
+      const whereSession: Prisma.AttendanceSessionWhereInput = {
+        status: "FINALIZED",
+      };
+      if (scope.programmeScope) whereSession.AND = [{ semester: { programmeId: { in: scope.programmeScope.programmeIds } } }];
       if (filters.academicYearId && filters.academicYearId !== "all") {
         whereSession.academicYearId = filters.academicYearId;
       }
@@ -250,7 +303,9 @@ export class ReportsRepository {
           semester: { include: { programme: true } },
           division: true,
           attendanceRecords:
-            scope.mode === "STUDENT_SELF" && scope.studentId
+            scope.programmeScope
+              ? { where: { studentId: { in: scope.programmeScope.studentIds } } }
+              : scope.mode === "STUDENT_SELF" && scope.studentId
               ? { where: { studentId: scope.studentId } }
               : true,
         },
@@ -300,10 +355,11 @@ export class ReportsRepository {
         }
       }
 
-      // Calculate rates
+      // Calculate rates aligned with AttendanceRepository.getAttendanceSummary (EXCUSED excluded from denominator)
       const results: AttendanceSummaryItem[] = Array.from(groups.values()).map((item) => {
         const attended = item.presentCount + item.lateCount;
-        const rate = item.totalMarksCount > 0 ? (attended / item.totalMarksCount) * 100 : 0;
+        const eligibleTotal = item.presentCount + item.lateCount + item.absentCount;
+        const rate = eligibleTotal > 0 ? (attended / eligibleTotal) * 100 : 0;
         return {
           ...item,
           averageAttendanceRate: Math.round(rate * 10) / 10,
@@ -347,6 +403,10 @@ export class ReportsRepository {
       const whereStudent: Prisma.StudentWhereInput = {
         enrolments: { some: whereEnrolment },
       };
+      if (scope.programmeScope) {
+        whereStudent.id = { in: scope.programmeScope.studentIds };
+        whereEnrolment.programmeId = { in: scope.programmeScope.programmeIds };
+      }
 
       if (scope.mode === "FACULTY_SCOPED") {
         const divIds = scope.assignedDivisionIds || [];
@@ -377,6 +437,14 @@ export class ReportsRepository {
             orderBy: { enrolledAt: "desc" },
           },
           attendanceRecords: {
+            where: {
+              session: {
+                status: "FINALIZED",
+                ...(scope.programmeScope
+                  ? { semester: { programmeId: { in: scope.programmeScope.programmeIds } } }
+                  : {}),
+              },
+            },
             include: { session: true },
           },
         },
@@ -385,9 +453,13 @@ export class ReportsRepository {
 
       const register: StudentAttendanceRegisterItem[] = students.map((s) => {
         const activeEnrolment = s.enrolments[0];
-        // Scope attendance records to the active enrolment semester if available
+        // Scope attendance records to the active enrolment's semester and academic year when available
         let records = activeEnrolment
-          ? s.attendanceRecords.filter((r) => r.session.semesterId === activeEnrolment.semesterId)
+          ? s.attendanceRecords.filter(
+              (r) =>
+                r.session.semesterId === activeEnrolment.semesterId &&
+                r.session.academicYearId === activeEnrolment.academicYearId
+            )
           : s.attendanceRecords;
 
         if (scope.mode === "FACULTY_SCOPED") {
@@ -410,7 +482,10 @@ export class ReportsRepository {
         const excused = records.filter((r) => r.status === "EXCUSED").length;
 
         const attended = present + late;
-        const percentage = totalHeld > 0 ? Math.round((attended / totalHeld) * 1000) / 10 : 0;
+        // Aligned with AttendanceRepository.getAttendanceSummary & getAttendanceSummaryReport:
+        // EXCUSED records are excluded from both numerator and denominator.
+        const eligibleTotal = present + late + absent;
+        const percentage = eligibleTotal > 0 ? Math.round((attended / eligibleTotal) * 1000) / 10 : 0;
 
         return {
           studentId: s.id,
@@ -426,8 +501,8 @@ export class ReportsRepository {
           sessionsExcused: excused,
           attendancePercentage: percentage,
           // Reference benchmark: 75% attendance threshold guideline (subject to institutional/programme regulation verification)
-          // Requires actual attendance sessions held (> 0) and meeting 75% threshold
-          isEligibleForExams: totalHeld > 0 && percentage >= 75.0,
+          // Requires at least one eligible (non-EXCUSED) FINALIZED session and meeting 75% threshold
+          isEligibleForExams: eligibleTotal > 0 && percentage >= 75.0,
         };
       });
 
@@ -451,7 +526,12 @@ export class ReportsRepository {
     scope: ReportAccessScope = { mode: "INSTITUTION_WIDE" }
   ): Promise<Result<ExamResultReportItem[]>> {
     try {
-      const where: Prisma.ExamResultSummaryWhereInput = {};
+      // This report and its CSV represent published results only.
+      const where: Prisma.ExamResultSummaryWhereInput = { approvalStatus: "PUBLISHED" };
+      if (scope.programmeScope) {
+        where.AND = [{ studentId: { in: scope.programmeScope.studentIds } },
+          { semester: { programmeId: { in: scope.programmeScope.programmeIds } } }];
+      }
       if (filters.academicYearId && filters.academicYearId !== "all") {
         where.examSession = { academicYearId: filters.academicYearId };
       }
@@ -545,10 +625,12 @@ export class ReportsRepository {
    * Generates Fee Collection and Invoicing Summary.
    */
   static async getFinanceCollectionReport(
-    filters: ReportFilterParams = {}
+    filters: ReportFilterParams = {},
+    scope?: ProgrammeScope
   ): Promise<Result<FinanceCollectionReportData>> {
     try {
       const invoices = await prisma.studentFeeInvoice.findMany({
+        ...(scope ? { where: scopedInvoiceWhere(scope) } : {}),
         include: {
           student: true,
           enrolment: { include: { programme: true } },
@@ -650,11 +732,13 @@ export class ReportsRepository {
    * Generates Fee Defaulter / Outstanding Dues Report.
    */
   static async getDefaultersReport(
-    filters: ReportFilterParams = {}
+    filters: ReportFilterParams = {},
+    scope?: ProgrammeScope
   ): Promise<Result<DefaulterReportItem[]>> {
     try {
       const invoices = await prisma.studentFeeInvoice.findMany({
         where: {
+          ...(scope ? { AND: [scopedInvoiceWhere(scope)] } : {}),
           status: { in: ["PENDING", "PARTIALLY_PAID", "OVERDUE"] },
         },
         include: {
@@ -714,12 +798,25 @@ export class ReportsRepository {
   /**
    * Generates Programme Enrolment Summary with demographic breakdown.
    */
-  static async getProgrammeEnrolmentReport(): Promise<Result<ProgrammeEnrolmentReportItem[]>> {
+  static async getProgrammeEnrolmentReport(
+    scope?: ProgrammeScope,
+    filters: { academicYearId?: string } = {}
+  ): Promise<Result<ProgrammeEnrolmentReportItem[]>> {
     try {
+      const enrolmentWhere: Prisma.EnrolmentWhereInput = {};
+      if (scope) {
+        enrolmentWhere.studentId = { in: scope.studentIds };
+      }
+      if (filters.academicYearId && filters.academicYearId !== "all") {
+        enrolmentWhere.academicYearId = filters.academicYearId;
+      }
+
       const programmes = await prisma.programme.findMany({
+        ...(scope ? { where: { id: { in: scope.programmeIds } } } : {}),
         include: {
           semesters: true,
           enrolments: {
+            ...(Object.keys(enrolmentWhere).length > 0 ? { where: enrolmentWhere } : {}),
             include: { student: true },
           },
         },
@@ -727,14 +824,18 @@ export class ReportsRepository {
       });
 
       const reports: ProgrammeEnrolmentReportItem[] = programmes.map((p) => {
-        // Distinct students
-        const studentMap = new Map<string, { gender: string | null; status: string }>();
+        // Distinct students within the requested scope/year; activeEnrolments tracks ENROLLED + ACTIVE students
+        const studentMap = new Map<string, { gender: string | null; hasActiveEnrolment: boolean }>();
         for (const e of p.enrolments) {
-          if (!studentMap.has(e.studentId)) {
+          const isActiveEnrolment = e.status === "ENROLLED" && e.student.status === "ACTIVE";
+          const existing = studentMap.get(e.studentId);
+          if (!existing) {
             studentMap.set(e.studentId, {
               gender: e.student.gender,
-              status: e.student.status,
+              hasActiveEnrolment: isActiveEnrolment,
             });
+          } else if (isActiveEnrolment) {
+            existing.hasActiveEnrolment = true;
           }
         }
 
@@ -748,7 +849,7 @@ export class ReportsRepository {
           else if (s.gender?.toUpperCase() === "FEMALE") female += 1;
           else other += 1;
 
-          if (s.status === "ACTIVE") active += 1;
+          if (s.hasActiveEnrolment) active += 1;
         }
 
         return {
@@ -772,6 +873,150 @@ export class ReportsRepository {
       return {
         success: false,
         error: "Failed to generate programme enrolment report.",
+        code: "DATABASE_ERROR",
+      };
+    }
+  }
+
+  /**
+   * Batch 3 (B2): Faculty & teaching workload report reconciled directly from TeachingAssignment.
+   * Does not invent institutional workload limits or formulas.
+   */
+  static async getFacultyWorkloadReport(
+    filters: { academicYearId?: string; staffId?: string } = {},
+    scope?: ProgrammeScope
+  ): Promise<Result<FacultyWorkloadReportData>> {
+    try {
+      const where: Prisma.TeachingAssignmentWhereInput = {};
+      if (filters.staffId) where.staffId = filters.staffId;
+      if (filters.academicYearId && filters.academicYearId !== "all") {
+        where.academicYearId = filters.academicYearId;
+      }
+      if (scope) {
+        where.subject = { semester: { programmeId: { in: scope.programmeIds } } };
+      }
+
+      const assignments = await prisma.teachingAssignment.findMany({
+        where,
+        include: {
+          staff: { include: { department: { select: { name: true } } } },
+          subject: { include: { semester: { include: { programme: { select: { code: true } } } } } },
+          division: { select: { name: true } },
+          academicYear: { select: { code: true } },
+        },
+        orderBy: [{ staff: { fullName: "asc" } }, { subject: { code: "asc" } }],
+      });
+
+      const byStaff = new Map<string, FacultyWorkloadReportItem>();
+      let totalWeeklyHours = 0;
+
+      for (const a of assignments) {
+        totalWeeklyHours += a.weeklyHours;
+        const existing = byStaff.get(a.staffId) ?? {
+          staffId: a.staffId,
+          employeeId: a.staff.employeeId,
+          fullName: a.staff.fullName,
+          departmentName: a.staff.department?.name || "Unassigned",
+          designation: a.staff.designation,
+          assignmentCount: 0,
+          totalWeeklyHours: 0,
+          assignments: [],
+        };
+        existing.assignmentCount += 1;
+        existing.totalWeeklyHours += a.weeklyHours;
+        existing.assignments.push({
+          assignmentId: a.id,
+          academicYearCode: a.academicYear?.code ?? null,
+          programmeCode: a.subject.semester.programme.code,
+          semesterNumber: a.subject.semester.semesterNumber,
+          subjectCode: a.subject.code,
+          subjectTitle: a.subject.title,
+          divisionName: a.division?.name ?? null,
+          weeklyHours: a.weeklyHours,
+        });
+        byStaff.set(a.staffId, existing);
+      }
+
+      const items = Array.from(byStaff.values());
+      return {
+        success: true,
+        data: {
+          status: "OK",
+          totalStaff: items.length,
+          totalAssignments: assignments.length,
+          totalWeeklyHours,
+          items,
+        },
+      };
+    } catch (error: unknown) {
+      console.error("[ReportsRepository.getFacultyWorkloadReport Error]:", error);
+      return {
+        success: false,
+        error: "Failed to generate faculty workload report.",
+        code: "DATABASE_ERROR",
+      };
+    }
+  }
+
+  /**
+   * Batch 3 (B3): Placement summary report strictly from existing Employer, PlacementDrive,
+   * and PlacementApplication records (no invented eligibility/offer fields).
+   */
+  static async getPlacementSummaryReport(
+    scope?: ProgrammeScope
+  ): Promise<Result<PlacementSummaryReportData>> {
+    try {
+      const appWhere: Prisma.PlacementApplicationWhereInput = scope
+        ? { studentId: { in: scope.studentIds } }
+        : {};
+
+      const [employerCount, drives, applications] = await Promise.all([
+        prisma.employer.count(),
+        prisma.placementDrive.findMany({
+          include: {
+            employer: { select: { name: true } },
+            applications: {
+              where: appWhere,
+              select: { id: true, status: true },
+            },
+          },
+          orderBy: { createdAt: "desc" },
+        }),
+        prisma.placementApplication.findMany({
+          where: appWhere,
+          select: { status: true },
+        }),
+      ]);
+
+      const applicationsByStatus: Record<string, number> = {};
+      for (const app of applications) {
+        applicationsByStatus[app.status] = (applicationsByStatus[app.status] ?? 0) + 1;
+      }
+
+      return {
+        success: true,
+        data: {
+          status: "OK",
+          counts: {
+            employers: employerCount,
+            drives: drives.length,
+            applications: applications.length,
+          },
+          applicationsByStatus,
+          drives: drives.map((d) => ({
+            driveId: d.id,
+            title: d.title,
+            employerName: d.employer.name,
+            status: d.status,
+            applicationCount: d.applications.length,
+          })),
+        },
+      };
+    } catch (error: unknown) {
+      console.error("[ReportsRepository.getPlacementSummaryReport Error]:", error);
+      return {
+        success: false,
+        error: "Failed to generate placement summary report.",
         code: "DATABASE_ERROR",
       };
     }

@@ -342,6 +342,8 @@ model UserAccount {
   governanceAuditLogs           GovernanceAuditLog[]                @relation("GovernanceAuditActor")
   academicMasterAudits          AcademicMasterAudit[]               @relation("AcademicMasterAuditActor")
   financeAuditLogs              FinanceAuditLog[]                   @relation("FinanceAuditActor")
+  initiatedImportJobs           ImportJob[]                          @relation("ImportJobInitiator")
+  approvedImportJobs            ImportJob[]                          @relation("ImportJobApprover")
   requestedResourceBookings     ResourceBooking[]                   @relation("BookingRequester")
   approvedResourceBookings      ResourceBooking[]                   @relation("BookingApprover")
   reportedMaintenances          ResourceMaintenance[]               @relation("MaintenanceReporter")
@@ -1469,3 +1471,265 @@ model ResourceMaintenance {
 }
 
 
+
+// -------------------------------------------------------------
+// V1 EXPANSION: HELP & SUPPORT, ADMISSIONS FUNNEL, LEAVE MANAGEMENT
+// -------------------------------------------------------------
+
+model SupportTicket {
+  id                  String                 @id @default(uuid())
+  ticketNumber        String                 @unique
+  subject             String
+  category            String                 // ACADEMIC | FINANCE | PORTAL_ACCESS | TIMETABLE | FACILITIES | OTHER
+  priority            String                 @default("NORMAL") // LOW | NORMAL | HIGH | URGENT
+  status              String                 @default("OPEN") // OPEN | ASSIGNED | IN_PROGRESS | WAITING_FOR_REQUESTER | RESOLVED | CLOSED
+  requesterUserId     String
+  requesterRole       String
+  programmeId         String?
+  assignedToUserId    String?
+  slaDueAt            DateTime?
+  resolvedAt          DateTime?
+  closedAt            DateTime?
+  reopenedCount       Int                    @default(0)
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  messages            SupportTicketMessage[]
+  audits              SupportTicketAudit[]
+
+  @@index([requesterUserId, status])
+  @@index([assignedToUserId, status])
+  @@index([status, updatedAt])
+  @@index([programmeId])
+}
+
+model SupportTicketMessage {
+  id              String        @id @default(uuid())
+  ticketId        String
+  authorUserId    String
+  authorRole      String
+  body            String
+  isInternalNote  Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+
+  ticket          SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+model SupportTicketAudit {
+  id              String        @id @default(uuid())
+  ticketId        String
+  actorUserId     String
+  action          String
+  fromStatus      String?
+  toStatus        String?
+  summary         String
+  createdAt       DateTime      @default(now())
+
+  ticket          SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+model AdmissionApplicant {
+  id                 String                 @id @default(uuid())
+  fullName           String
+  normalizedEmail    String?
+  normalizedPhone    String?
+  guardianName       String?
+  guardianPhone      String?
+  sourceChannel      String                 @default("WALK_IN")
+  convertedStudentId String?                @unique
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  applications       AdmissionApplication[]
+
+  @@index([normalizedEmail])
+  @@index([normalizedPhone])
+}
+
+model AdmissionApplication {
+  id                   String              @id @default(uuid())
+  applicationNumber    String              @unique
+  applicantId          String
+  academicYearId       String
+  programmeId          String
+  stage                String              @default("ENQUIRY")
+  assignedCounsellorId String?
+  documentsVerified    Boolean             @default(false)
+  followUpAt           DateTime?
+  decisionNotes        String?
+  convertedEnrolmentId String?             @unique
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  applicant            AdmissionApplicant  @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  activities           AdmissionActivity[]
+
+  @@unique([applicantId, academicYearId, programmeId])
+  @@index([stage, academicYearId])
+  @@index([programmeId, stage])
+}
+
+model AdmissionActivity {
+  id            String               @id @default(uuid())
+  applicationId String
+  actorUserId   String
+  activityType  String
+  fromStage     String?
+  toStage       String?
+  summary       String
+  createdAt     DateTime             @default(now())
+
+  application   AdmissionApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+}
+
+model LeaveRequest {
+  id               String               @id @default(uuid())
+  requestNumber    String               @unique
+  applicantType    String               // STUDENT | FACULTY
+  studentId        String?
+  staffId          String?
+  requesterUserId  String
+  academicYearId   String
+  programmeId      String?
+  leaveCategory    String               // MEDICAL | PERSONAL | ACADEMIC_DUTY | DUTY_LEAVE | OTHER
+  startDate        DateTime
+  endDate          DateTime
+  totalDays        Int
+  reason           String
+  status           String               @default("PENDING") // PENDING | APPROVED | REJECTED | CANCELLED
+  reviewedByUserId String?
+  reviewedAt       DateTime?
+  reviewRemarks    String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  audits           LeaveDecisionAudit[]
+
+  @@index([applicantType, status])
+  @@index([studentId, startDate, endDate])
+  @@index([staffId, startDate, endDate])
+  @@index([academicYearId, programmeId])
+}
+
+model LeaveDecisionAudit {
+  id             String       @id @default(uuid())
+  leaveRequestId String
+  actorUserId    String
+  action         String
+  fromStatus     String?
+  toStatus       String?
+  remarks        String?
+  createdAt      DateTime     @default(now())
+
+  leaveRequest   LeaveRequest @relation(fields: [leaveRequestId], references: [id], onDelete: Cascade)
+
+  @@index([leaveRequestId, createdAt])
+}
+
+// -------------------------------------------------------------
+// Durable bulk import job ledger (G.19.3 foundation)
+// Lifecycle strings are constrained in the SQLite migration and checked by
+// the service layer. JSON-shaped metadata is stored as versioned String data
+// for Prisma 5.22 SQLite/PostgreSQL portability.
+// -------------------------------------------------------------
+
+model ImportJob {
+  id                  String       @id @default(uuid())
+  entityType          String
+  status              String       @default("UPLOADING")
+  requestedByUserId   String
+  requestedBy         UserAccount  @relation("ImportJobInitiator", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  approvedByUserId    String?
+  approvedBy          UserAccount? @relation("ImportJobApprover", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  sourceFileName      String
+  sourceStorageKey    String?
+  fileSha256          String?
+  fileByteLength      Int          @default(0)
+  sourceFileFormat    String?
+  uploadValidationCode String?
+  uploadedAt          DateTime?
+  mappingJson         String?
+  scopeSnapshotJson   String
+  validatorVersion    String?
+  previewFingerprint  String?
+  approvedFingerprint String?
+  idempotencyKey      String       @unique
+  totalRows           Int          @default(0)
+  readyRows           Int          @default(0)
+  validationRejectedRows Int       @default(0)
+  validationDuplicateRows Int      @default(0)
+  validationConflictRows Int       @default(0)
+  rejectedRows        Int          @default(0)
+  processedRows       Int          @default(0)
+  insertedRows        Int          @default(0)
+  duplicateRows       Int          @default(0)
+  conflictRows        Int          @default(0)
+  nextRowNumber       Int          @default(1)
+  chunkSize           Int          @default(100)
+  attemptCount        Int          @default(0)
+  lastErrorCode       String?
+  retryAfter          DateTime?
+  leaseOwner          String?
+  leaseExpiresAt      DateTime?
+  ownershipVersion    Int          @default(0)
+  cancelRequestedAt   DateTime?
+  cancelledAt         DateTime?
+  createdAt           DateTime     @default(now())
+  validatedAt         DateTime?
+  approvedAt          DateTime?
+  startedAt           DateTime?
+  completedAt         DateTime?
+  expiresAt           DateTime?
+  rowOutcomes         ImportRowOutcome[]
+  chunks              ImportChunk[]
+
+  @@index([status, createdAt])
+  @@index([requestedByUserId, createdAt])
+  @@index([status, leaseExpiresAt])
+}
+
+model ImportRowOutcome {
+  id               String    @id @default(uuid())
+  jobId            String
+  job              ImportJob @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  rowNumber        Int
+  status           String
+  errorCode        String?
+  fieldPath        String?
+  safeMessage      String?
+  targetEntityType String?
+  targetEntityId   String?
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([jobId, rowNumber])
+  @@index([jobId, status, rowNumber])
+}
+
+model ImportChunk {
+  id                String    @id @default(uuid())
+  jobId             String
+  job               ImportJob @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  chunkNumber       Int
+  firstRowNumber    Int
+  lastRowNumber     Int
+  status            String
+  attemptCount      Int       @default(0)
+  workerId          String?
+  ownershipVersion  Int       @default(0)
+  insertedCount     Int       @default(0)
+  duplicateCount    Int       @default(0)
+  errorCount        Int       @default(0)
+  startedAt         DateTime  @default(now())
+  completedAt       DateTime?
+  lastErrorCode     String?
+
+  @@unique([jobId, chunkNumber])
+  @@index([status, startedAt])
+  @@index([jobId, status])
+}

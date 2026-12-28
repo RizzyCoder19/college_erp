@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import Image from "next/image";
@@ -221,6 +221,7 @@ export const CinematicWelcomeTransition: React.FC<CinematicWelcomeTransitionProp
               src="/images/rpihm-logo-transparent.webp"
               alt="R. P. Institute of Hospitality & Management"
               fill
+              sizes="176px"
               className="object-contain"
               priority
             />

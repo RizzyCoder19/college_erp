@@ -16,6 +16,8 @@ export interface EnrolmentHistoryItem {
 }
 
 export interface StudentRecord {
+  photoUrl?: string | null;
+  photoStatus?: "VERIFIED" | "NONE";
   id: string;
   prn: string; // Permanent Registration Number
   rollNumber?: string; // Institutional Roll Number

@@ -111,7 +111,7 @@ export const NoticeDetailModal: React.FC<NoticeDetailModalProps> = ({
           </div>
 
           {/* Metadata Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-[11px]">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-[13px]">
             <div>
               <span className="text-slate-400 block font-medium">Issue Date:</span>
               <span className="font-semibold text-slate-800">
@@ -157,7 +157,7 @@ export const NoticeDetailModal: React.FC<NoticeDetailModalProps> = ({
           </div>
 
           {/* Notice Content */}
-          <div className="prose prose-xs max-w-none text-slate-800 whitespace-pre-wrap leading-relaxed bg-white p-4 rounded-xl border border-slate-100 shadow-2xs font-sans">
+          <div className="max-w-none text-[15px] text-slate-800 whitespace-pre-wrap leading-relaxed bg-white p-5 rounded-xl border border-slate-100 shadow-2xs font-sans">
             {notice.content}
           </div>
 

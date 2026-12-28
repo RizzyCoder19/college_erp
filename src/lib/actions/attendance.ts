@@ -8,19 +8,50 @@ import {
 import { requireAuth, requirePermission } from "@/lib/auth/guards";
 import { Result } from "@/lib/dal/types";
 import prisma from "@/lib/db";
+import { getProgrammeScope, requireScopedSemester, requireScopedSession, requireScopedStudent, scopeDenied } from "@/lib/auth/programmeScope";
+import { resolveViewingAcademicYear } from "@/lib/auth/academicYearContext";
 
-export async function getCohortForSessionAction(semesterId: string, divisionId?: string | null): Promise<Result<unknown[]>> {
+export async function getCohortForSessionAction(
+  semesterId: string,
+  divisionId?: string | null,
+  academicYearId?: string | null
+): Promise<Result<unknown[]>> {
   const guard = await requireAuth();
-  if (!guard.success) return guard as Result<never>;
-  return AttendanceRepository.getCohortForSession(semesterId, divisionId);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "STUDENT_VIEWER") return scopeDenied();
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success || !(await requireScopedSemester(guard.data, semesterId)).success) return scopeDenied();
+  if (guard.data.role === "FACULTY_MEMBER") {
+    if (!guard.data.staffId || !(await prisma.teachingAssignment.findFirst({ where: {
+      staffId: guard.data.staffId, subject: { semesterId },
+      OR: [{ divisionId: null }, { divisionId: divisionId ?? null }],
+      ...(academicYearId ? { AND: [{ OR: [{ academicYearId: null }, { academicYearId }] }] } : {}),
+    }, select: { id: true } }))) return scopeDenied();
+  }
+
+  const resolvedYear = await resolveViewingAcademicYear(academicYearId);
+  if (academicYearId && !resolvedYear) {
+    return { success: false, error: "Referenced academic year does not exist.", code: "INVALID_ACADEMIC_YEAR" };
+  }
+  return AttendanceRepository.getCohortForSession(semesterId, divisionId, scope.data ?? undefined, resolvedYear?.id ?? null);
 }
 
 export async function recordAttendanceSessionAction(dto: Omit<RecordAttendanceSessionDTO, "recordedById">): Promise<Result<unknown>> {
   const guard = await requirePermission("RECORD_ATTENDANCE");
   if (!guard.success || !guard.data) return guard as Result<never>;
   const user = guard.data;
+  if (user.role === "ACADEMIC_ADMIN") {
+    if (!(await requireScopedSemester(user, dto.semesterId)).success) return scopeDenied();
+    const scope = await getProgrammeScope(user);
+    const subject = await prisma.subject.findUnique({ where: { id: dto.subjectId }, select: { semesterId: true } });
+    const division = dto.divisionId ? await prisma.division.findUnique({ where: { id: dto.divisionId }, select: { semesterId: true } }) : null;
+    if (!scope.success || !scope.data || subject?.semesterId !== dto.semesterId ||
+      (dto.divisionId && division?.semesterId !== dto.semesterId) ||
+      dto.records.some(r => !scope.data!.studentIds.includes(r.studentId))) return scopeDenied();
+  }
 
   // Row-level authorization: Faculty can ONLY record attendance for classes they are assigned to
+  // (never trust client-supplied dto.facultyId as proof of authority).
   if (user.role === "FACULTY_MEMBER") {
     if (!user.staffId) {
       return {
@@ -30,18 +61,29 @@ export async function recordAttendanceSessionAction(dto: Omit<RecordAttendanceSe
       };
     }
 
+    const [subject, division] = await Promise.all([
+      prisma.subject.findUnique({ where: { id: dto.subjectId }, select: { semesterId: true } }),
+      dto.divisionId
+        ? prisma.division.findUnique({ where: { id: dto.divisionId }, select: { semesterId: true } })
+        : Promise.resolve(null),
+    ]);
+    if (!subject || subject.semesterId !== dto.semesterId) return scopeDenied();
+    if (dto.divisionId && (!division || division.semesterId !== dto.semesterId)) return scopeDenied();
+
     const assignment = await prisma.teachingAssignment.findFirst({
       where: {
         staffId: user.staffId,
         subjectId: dto.subjectId,
-        OR: [
-          { divisionId: null },
-          { divisionId: dto.divisionId || null },
+        AND: [
+          { OR: [{ divisionId: null }, { divisionId: dto.divisionId || null }] },
+          ...(dto.academicYearId
+            ? [{ OR: [{ academicYearId: null }, { academicYearId: dto.academicYearId }] }]
+            : []),
         ],
       },
     });
 
-    if (!assignment && dto.facultyId !== user.staffId) {
+    if (!assignment) {
       return {
         success: false,
         error: "Access denied: Faculty members cannot record attendance for unassigned classes without explicit administrative authorization.",
@@ -52,6 +94,8 @@ export async function recordAttendanceSessionAction(dto: Omit<RecordAttendanceSe
 
   const payload: RecordAttendanceSessionDTO = {
     ...dto,
+    // Derive authoritative facultyId from session when caller is FACULTY_MEMBER
+    facultyId: user.role === "FACULTY_MEMBER" && user.staffId ? user.staffId : dto.facultyId,
     recordedById: user.id,
   };
 
@@ -83,6 +127,8 @@ export async function amendAttendanceRecordAction(
   if (!record) {
     return { success: false, error: "Attendance record not found.", code: "NOT_FOUND" };
   }
+  if (!(await requireScopedSession(user, record.sessionId)).success ||
+    !(await requireScopedStudent(user, record.studentId)).success) return scopeDenied();
 
   // Finalized records require administrative authorization (SYSTEM_ADMIN or ACADEMIC_ADMIN)
   if (record.session.status === "FINALIZED") {
@@ -117,6 +163,7 @@ export async function finalizeAttendanceSessionAction(sessionId: string): Promis
   const guard = await requirePermission("RECORD_ATTENDANCE");
   if (!guard.success || !guard.data) return guard as Result<never>;
   const user = guard.data;
+  if (!(await requireScopedSession(user, sessionId)).success) return scopeDenied();
 
   const session = await prisma.attendanceSession.findUnique({
     where: { id: sessionId },
@@ -141,24 +188,42 @@ export async function getAttendanceSessionsAction(filter: AttendanceFilter = {})
   const guard = await requirePermission("VIEW_ATTENDANCE");
   if (!guard.success || !guard.data) return guard as Result<never>;
   const user = guard.data;
-
-  // Student viewers can view sessions relevant to their cohort, or filter
-  if (user.role === "STUDENT_VIEWER" && user.studentId) {
-    filter.studentId = user.studentId;
+  if (user.role === "STUDENT_VIEWER") return scopeDenied();
+  if (user.role === "FACULTY_MEMBER") {
+    if (!user.staffId) return scopeDenied();
+    filter = { ...filter, facultyId: user.staffId };
   }
-  return AttendanceRepository.getAttendanceSessions(filter);
+
+  const scope = await getProgrammeScope(user);
+  if (!scope.success) return scopeDenied();
+  if (filter.studentId && scope.data && !scope.data.studentIds.includes(filter.studentId)) return scopeDenied();
+  return AttendanceRepository.getAttendanceSessions(filter, scope.data ?? undefined);
 }
 
 export async function getSessionDetailsAction(sessionId: string): Promise<Result<unknown>> {
   const guard = await requirePermission("VIEW_ATTENDANCE");
-  if (!guard.success) return guard as Result<never>;
-  return AttendanceRepository.getSessionDetails(sessionId);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  // Prevent STUDENT_VIEWER from retrieving full-class attendance sheets and staff emails
+  if (guard.data.role === "STUDENT_VIEWER") return scopeDenied();
+  if (guard.data.role === "FACULTY_MEMBER") {
+    if (!guard.data.staffId || !(await prisma.attendanceSession.findFirst({
+      where: { id: sessionId, facultyId: guard.data.staffId }, select: { id: true },
+    }))) return scopeDenied();
+  }
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success || !(await requireScopedSession(guard.data, sessionId)).success) return scopeDenied();
+  return AttendanceRepository.getSessionDetails(sessionId, scope.data ?? undefined);
 }
 
 export async function getAttendanceSummaryAction(filter: AttendanceFilter = {}): Promise<Result<unknown>> {
   const guard = await requirePermission("VIEW_ATTENDANCE");
   if (!guard.success || !guard.data) return guard as Result<never>;
   const user = guard.data;
+
+  if (user.role === "FACULTY_MEMBER") {
+    if (!user.staffId) return scopeDenied();
+    filter = { ...filter, facultyId: user.staffId };
+  }
 
   // Row-level scope: if student viewer, restrict to their own studentId
   if (user.role === "STUDENT_VIEWER") {
@@ -168,5 +233,7 @@ export async function getAttendanceSummaryAction(filter: AttendanceFilter = {}):
     filter.studentId = user.studentId;
   }
 
-  return AttendanceRepository.getAttendanceSummary(filter);
+  const scope = await getProgrammeScope(user);
+  if (!scope.success || (scope.data && filter.studentId && !scope.data.studentIds.includes(filter.studentId))) return scopeDenied();
+  return AttendanceRepository.getAttendanceSummary(filter, scope.data ?? undefined);
 }

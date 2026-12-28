@@ -2,12 +2,17 @@
 
 import React, { useState, useEffect, useMemo, useTransition } from "react";
 import { Icon } from "@/components/common/Icon";
+import { IdentityPhoto } from "@/components/common/IdentityPhoto";
+import { TactileButton } from "@/components/ui/tactile";
+import { GlassSurface } from "@/components/ui/glass";
+import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 import {
   TimetableViewToggle,
   TimetableViewMode,
 } from "./TimetableViewToggle";
 import { TimetableMatrixGrid } from "./TimetableMatrixGrid";
 import { FacultyWorkloadPanel } from "./FacultyWorkloadPanel";
+import { LeaveManagementPanel } from "./LeaveManagementPanel";
 import {
   TimetableCardItem,
   extractGroundedRoomSuggestions,
@@ -162,8 +167,11 @@ interface AttendanceViewProps {
 }
 
 export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "mark" }) => {
+  const { selectedYearCode, selectedYear } = useAcademicYear();
   const [activeTab, setActiveTab] = useState<"mark" | "ledger" | "timetable" | "analytics">(initialTab);
   const [isPending, startTransition] = useTransition();
+  const [rosterSearch, setRosterSearch] = useState("");
+  const [rosterStatusFilter, setRosterStatusFilter] = useState<"ALL" | "PRESENT" | "LATE" | "ABSENT" | "EXCUSED">("ALL");
 
   // Reference Master Data
   const [programmes, setProgrammes] = useState<ProgrammeOption[]>([]);
@@ -284,7 +292,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
       loadLedgerSessions(selectedSemesterId, selectedDivisionId);
       loadSummary(selectedSemesterId, selectedDivisionId);
     }
-  }, [selectedSemesterId, selectedDivisionId]);
+  }, [selectedSemesterId, selectedDivisionId, selectedYear?.id]);
 
   async function loadSubjectsForSemester(semId: string) {
     const res = await getSubjectsAction(semId);
@@ -301,7 +309,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
   }
 
   async function loadCohort(semId: string, divId?: string) {
-    const res = await getCohortForSessionAction(semId, divId || null);
+    const res = await getCohortForSessionAction(semId, divId || null, selectedYear?.id || null);
     if (res.success && res.data) {
       const cohort = res.data as CohortStudentItem[];
       setCohortStudents(cohort);
@@ -314,21 +322,21 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
   }
 
   async function loadTimetable(semId: string, divId?: string) {
-    const res = await getTimetableAction({ semesterId: semId, divisionId: divId || null });
+    const res = await getTimetableAction({ academicYearId: selectedYear?.id, semesterId: semId, divisionId: divId || undefined });
     if (res.success && res.data) {
       setTimetableEntries(res.data as TimetableCardItem[]);
     }
   }
 
   async function loadLedgerSessions(semId: string, divId?: string) {
-    const res = await getAttendanceSessionsAction({ semesterId: semId, divisionId: divId || null });
+    const res = await getAttendanceSessionsAction({ academicYearId: selectedYear?.id, semesterId: semId, divisionId: divId || undefined });
     if (res.success && res.data) {
       setSessionsList(res.data as AttendanceSessionItem[]);
     }
   }
 
   async function loadSummary(semId: string, divId?: string) {
-    const res = await getAttendanceSummaryAction({ semesterId: semId, divisionId: divId || null });
+    const res = await getAttendanceSummaryAction({ academicYearId: selectedYear?.id, semesterId: semId, divisionId: divId || undefined });
     if (res.success && res.data) {
       setSummaryData(res.data as AttendanceSummaryItem);
     }
@@ -553,39 +561,71 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
   const sheetAbsent = Object.values(attendanceSheet).filter((r) => r.status === "ABSENT").length;
   const sheetExcused = Object.values(attendanceSheet).filter((r) => r.status === "EXCUSED").length;
   const currentSheetRate = sheetTotal > 0 ? Math.round(((sheetPresent + sheetLate) / sheetTotal) * 1000) / 10 : 0;
+  const draftSessionsCount = sessionsList.filter((s) => s.status === "DRAFT").length;
+
+  const selectedSubjectObj = useMemo(
+    () => subjects.find((s) => s.id === selectedSubjectId) || null,
+    [subjects, selectedSubjectId]
+  );
+
+  const assignedFacultyName = useMemo(() => {
+    const assignments = selectedSubjectObj?.teachingAssignments || [];
+    if (assignments.length === 0) return null;
+    const match = selectedDivisionId
+      ? assignments.find((a) => a.division?.id === selectedDivisionId) || assignments[0]
+      : assignments[0];
+    return match?.staff?.fullName || null;
+  }, [selectedSubjectObj, selectedDivisionId]);
+
+  const filteredRosterStudents = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase();
+    return cohortStudents.filter((st) => {
+      const status = attendanceSheet[st.studentId]?.status || "PRESENT";
+      const matchesStatus = rosterStatusFilter === "ALL" || status === rosterStatusFilter;
+      const matchesQuery =
+        !q ||
+        st.fullName.toLowerCase().includes(q) ||
+        st.prn.toLowerCase().includes(q) ||
+        st.rollNumber.toLowerCase().includes(q);
+      return matchesStatus && matchesQuery;
+    });
+  }, [cohortStudents, attendanceSheet, rosterSearch, rosterStatusFilter]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 rpihm-reveal">
       {/* Top Header Card */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center space-x-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-[#1657D9] border border-blue-100">
+      <div className="rpihm-card-tactile p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center space-x-3.5">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-[#1657D9] border border-blue-100 shrink-0">
               <Icon name="clipboard-check" className="h-6 w-6" />
             </div>
             <div>
-              <div className="flex items-center space-x-2">
-                <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-                  Attendance Tracking & Timetable Scheduling
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl sm:text-[28px] font-extrabold text-slate-900 tracking-tight font-serif">
+                  Attendance Operations
                 </h1>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200">
-                  Milestone 4 Live
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  Live SQLite Ledger{selectedYearCode ? ` • AY ${selectedYearCode}` : ""}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Authentic SQLite ledger-backed attendance recording, conflict-free timetable management, and student cohort tracking.
+              <p className="text-[14px] text-slate-600 mt-0.5">
+                Session marking, ledger audit history, timetable coordination, and cohort attendance summaries.
               </p>
             </div>
           </div>
 
           {/* Quick Context Selectors */}
-          <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-slate-50/90 p-3 rounded-xl border border-slate-200/80">
             <div>
-              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Programme</label>
+              <label htmlFor="att-programme-select" className="block text-[12px] font-semibold text-slate-600 mb-1">
+                Programme
+              </label>
               <select
+                id="att-programme-select"
                 value={selectedProgrammeId}
                 onChange={(e) => handleProgrammeChange(e.target.value)}
-                className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-[#1657D9]"
+                className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 min-h-[38px] text-[13px] text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] cursor-pointer"
               >
                 {programmes.map((p) => (
                   <option key={p.id} value={p.id}>{p.code} - {p.name}</option>
@@ -594,11 +634,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
             </div>
 
             <div>
-              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Semester</label>
+              <label htmlFor="att-semester-select" className="block text-[12px] font-semibold text-slate-600 mb-1">
+                Semester
+              </label>
               <select
+                id="att-semester-select"
                 value={selectedSemesterId}
                 onChange={(e) => handleSemesterChange(e.target.value)}
-                className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-[#1657D9]"
+                className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 min-h-[38px] text-[13px] text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] cursor-pointer"
               >
                 {semesters.map((s) => (
                   <option key={s.id} value={s.id}>Semester {s.semesterNumber} ({s.termType})</option>
@@ -607,11 +650,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
             </div>
 
             <div>
-              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Division</label>
+              <label htmlFor="att-division-select" className="block text-[12px] font-semibold text-slate-600 mb-1">
+                Division
+              </label>
               <select
+                id="att-division-select"
                 value={selectedDivisionId}
                 onChange={(e) => setSelectedDivisionId(e.target.value)}
-                className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-[#1657D9]"
+                className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 min-h-[38px] text-[13px] text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] cursor-pointer"
               >
                 <option value="">Cohort-Wide (All Divisions)</option>
                 {divisions.map((d) => (
@@ -621,16 +667,68 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
             </div>
           </div>
         </div>
+
+        {/* Grounded Real-Time Overview Strip */}
+        <div className="pt-4 border-t border-slate-200/80 grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <GlassSurface intensity="strong" refraction={false} fallbackMode="frosted" radius={12} className="p-3.5">
+            <div className="text-[12px] font-semibold text-slate-600">Active Cohort Roster</div>
+            <div className="text-2xl font-extrabold text-[#0B1528] mt-0.5 rpihm-tabular">{sheetTotal}</div>
+            <div className="text-[12px] text-slate-500 mt-0.5">Enrolled in selected scope</div>
+          </GlassSurface>
+
+          <GlassSurface intensity="strong" refraction={false} fallbackMode="frosted" radius={12} className="p-3.5">
+            <div className="text-[12px] font-semibold text-slate-600">Current Sheet Breakdown</div>
+            <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[12px] font-bold rpihm-tabular">
+              <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">{sheetPresent} P</span>
+              <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200">{sheetLate} L</span>
+              <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200">{sheetAbsent} A</span>
+              <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">{sheetExcused} E</span>
+            </div>
+          </GlassSurface>
+
+          <GlassSurface intensity="strong" refraction={false} fallbackMode="frosted" radius={12} className="p-3.5">
+            <div className="flex items-center justify-between text-[12px] font-semibold text-slate-600">
+              <span>Current Sheet Rate</span>
+              <span className="font-mono text-[#1657D9] rpihm-tabular">{currentSheetRate}%</span>
+            </div>
+            <div className="mt-2.5 h-2 w-full rounded-full bg-slate-200/80 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#1657D9] to-emerald-500 transition-all duration-300"
+                style={{ width: `${currentSheetRate}%` }}
+              />
+            </div>
+            <div className="text-[12px] text-slate-500 mt-1.5">{sheetPresent + sheetLate} of {sheetTotal} present/late</div>
+          </GlassSurface>
+
+          <GlassSurface intensity="strong" refraction={false} fallbackMode="frosted" radius={12} className="p-3.5">
+            <div className="text-[12px] font-semibold text-slate-600">Ledger Sessions</div>
+            <div className="text-2xl font-extrabold text-slate-900 mt-0.5 rpihm-tabular">
+              {sessionsList.length}
+            </div>
+            <div className="text-[12px] mt-0.5">
+              {draftSessionsCount > 0 ? (
+                <span className="font-semibold text-amber-700">{draftSessionsCount} draft awaiting finalization</span>
+              ) : (
+                <span className="text-slate-500">
+                  {summaryData?.attendanceRate !== null && summaryData?.attendanceRate !== undefined
+                    ? `Cohort avg: ${summaryData.attendanceRate}%`
+                    : "All recorded sessions finalized"}
+                </span>
+              )}
+            </div>
+          </GlassSurface>
+        </div>
       </div>
 
       {/* Main Tab Switcher */}
-      <div className="flex items-center space-x-2 border-b border-slate-200 pb-2 text-xs font-bold">
+      <div className="flex items-center gap-1.5 overflow-x-auto bg-white p-1.5 rounded-2xl border border-slate-200 shadow-2xs text-[13px] font-semibold">
         <button
+          type="button"
           onClick={() => setActiveTab("mark")}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl transition-all cursor-pointer ${
+          className={`flex items-center space-x-2 px-4 py-2 rounded-xl whitespace-nowrap transition-all cursor-pointer ${
             activeTab === "mark"
-              ? "bg-[#1657D9] text-white shadow-xs"
-              : "text-slate-600 hover:bg-slate-100"
+              ? "bg-[#0B1528] text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
           }`}
         >
           <Icon name="clipboard-check" className="h-4 w-4" />
@@ -638,35 +736,38 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
         </button>
 
         <button
+          type="button"
           onClick={() => setActiveTab("ledger")}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl transition-all cursor-pointer ${
+          className={`flex items-center space-x-2 px-4 py-2 rounded-xl whitespace-nowrap transition-all cursor-pointer ${
             activeTab === "ledger"
-              ? "bg-[#1657D9] text-white shadow-xs"
-              : "text-slate-600 hover:bg-slate-100"
+              ? "bg-[#0B1528] text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
           }`}
         >
           <Icon name="document-text" className="h-4 w-4" />
-          <span>Attendance Ledger &amp; Sessions ({sessionsList.length})</span>
+          <span>Ledger &amp; Sessions ({sessionsList.length})</span>
         </button>
 
         <button
+          type="button"
           onClick={() => setActiveTab("timetable")}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl transition-all cursor-pointer ${
+          className={`flex items-center space-x-2 px-4 py-2 rounded-xl whitespace-nowrap transition-all cursor-pointer ${
             activeTab === "timetable"
-              ? "bg-[#1657D9] text-white shadow-xs"
-              : "text-slate-600 hover:bg-slate-100"
+              ? "bg-[#0B1528] text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
           }`}
         >
           <Icon name="calendar" className="h-4 w-4" />
-          <span>Timetable &amp; Scheduling ({timetableEntries.length})</span>
+          <span>Timetable ({timetableEntries.length})</span>
         </button>
 
         <button
+          type="button"
           onClick={() => setActiveTab("analytics")}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl transition-all cursor-pointer ${
+          className={`flex items-center space-x-2 px-4 py-2 rounded-xl whitespace-nowrap transition-all cursor-pointer ${
             activeTab === "analytics"
-              ? "bg-[#1657D9] text-white shadow-xs"
-              : "text-slate-600 hover:bg-slate-100"
+              ? "bg-[#0B1528] text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
           }`}
         >
           <Icon name="chart-bar" className="h-4 w-4" />
@@ -699,27 +800,45 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
       {/* ========================================================================= */}
       {activeTab === "mark" && (
         <div className="space-y-6">
-          {/* Class Session Parameters Bar */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
-              <span>Class Session Parameters</span>
-              <span className="text-xs font-normal text-slate-500">(Authorized Faculty / Admin Console)</span>
-            </h2>
+          {/* Step 1: Class Session Parameters Bar */}
+          <div className="rpihm-card-tactile p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#0B1528] text-white text-[12px] font-bold">
+                  1
+                </span>
+                <h2 className="text-[16px] font-bold text-slate-900">Class Session Setup</h2>
+              </div>
+              <div className="text-[13px]">
+                {assignedFacultyName ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-[#1657D9] border border-blue-100 font-semibold">
+                    <Icon name="users" className="h-3.5 w-3.5" />
+                    <span>Assigned Faculty: {assignedFacultyName}</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                    No faculty assigned to selected subject
+                  </span>
+                )}
+              </div>
+            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Academic Date</label>
+                <label htmlFor="att-session-date" className="block text-[12px] font-semibold text-slate-700 mb-1">Academic Date</label>
                 <input
+                  id="att-session-date"
                   type="date"
                   value={sessionDate}
                   onChange={(e) => setSessionDate(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#1657D9]"
+                  className="rpihm-input-recessed px-3 py-2 min-h-[38px] text-[13px]"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Subject / Course</label>
+                <label htmlFor="att-subject-select" className="block text-[12px] font-semibold text-slate-700 mb-1">Subject / Course</label>
                 <select
+                  id="att-subject-select"
                   value={selectedSubjectId}
                   onChange={(e) => {
                     setSelectedSubjectId(e.target.value);
@@ -728,7 +847,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
                       setNewEntryAssignmentId(sub.teachingAssignments[0].id);
                     }
                   }}
-                  className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#1657D9] font-medium"
+                  className="w-full px-3 py-2 min-h-[38px] text-[13px] rounded-xl border border-slate-200 bg-white text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] font-medium cursor-pointer"
                 >
                   {subjects.map((sub) => (
                     <option key={sub.id} value={sub.id}>
@@ -739,30 +858,33 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Time Slot</label>
+                <label className="block text-[12px] font-semibold text-slate-700 mb-1">Time Slot</label>
                 <div className="flex items-center space-x-1">
                   <input
                     type="time"
+                    aria-label="Session start time"
                     value={startTime}
                     onChange={(e) => setStartTime(e.target.value)}
-                    className="w-1/2 px-2 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-center font-mono text-[11px]"
+                    className="rpihm-input-recessed w-1/2 px-2 py-2 min-h-[38px] text-center font-mono text-[12px]"
                   />
                   <span className="text-slate-400">-</span>
                   <input
                     type="time"
+                    aria-label="Session end time"
                     value={endTime}
                     onChange={(e) => setEndTime(e.target.value)}
-                    className="w-1/2 px-2 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-center font-mono text-[11px]"
+                    className="rpihm-input-recessed w-1/2 px-2 py-2 min-h-[38px] text-center font-mono text-[12px]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Session Type</label>
+                <label htmlFor="att-session-type" className="block text-[12px] font-semibold text-slate-700 mb-1">Session Type</label>
                 <select
+                  id="att-session-type"
                   value={sessionType}
                   onChange={(e) => setSessionType(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#1657D9]"
+                  className="w-full px-3 py-2 min-h-[38px] text-[13px] rounded-xl border border-slate-200 bg-white text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] cursor-pointer"
                 >
                   <option value="THEORY">Theory Lecture</option>
                   <option value="PRACTICAL_LAB">Laboratory / Kitchen Practical</option>
@@ -771,192 +893,325 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Facility / Room</label>
+                <label htmlFor="att-room-location" className="block text-[12px] font-semibold text-slate-700 mb-1">Facility / Room</label>
                 <input
+                  id="att-room-location"
                   type="text"
                   value={roomLocation}
                   onChange={(e) => setRoomLocation(e.target.value)}
                   placeholder="e.g. Basic Training Kitchen 1"
-                  className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#1657D9]"
+                  className="rpihm-input-recessed px-3 py-2 min-h-[38px] text-[13px]"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Topic Covered / Syllabus Milestone (Optional)</label>
+              <label htmlFor="att-topic-covered" className="block text-[12px] font-semibold text-slate-700 mb-1">Topic Covered / Syllabus Milestone (Optional)</label>
               <input
+                id="att-topic-covered"
                 type="text"
                 value={topicCovered}
                 onChange={(e) => setTopicCovered(e.target.value)}
                 placeholder="e.g. Unit 3: Classical Mother Sauces & Béchamel Practical Demonstration"
-                className="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#1657D9]"
+                className="rpihm-input-recessed px-3.5 py-2 min-h-[38px] text-[13px]"
               />
             </div>
           </div>
 
-          {/* Real Student Cohort Roster Sheet */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
-                  <span>Active Enrolment Cohort Roster</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] bg-blue-100 text-[#1657D9] font-bold">
-                    {cohortStudents.length} Students
-                  </span>
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Enforced against relational semester &amp; division enrolment. Cross-cohort tampering is strictly rejected.
-                </p>
+          {/* Step 2: Real Student Cohort Roster Sheet */}
+          <div className="rpihm-card-tactile p-5 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+              <div className="flex items-start gap-2.5">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#0B1528] text-white text-[12px] font-bold shrink-0 mt-0.5">
+                  2
+                </span>
+                <div>
+                  <h3 className="text-[16px] font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                    <span>Student Roster Marking</span>
+                    <span className="px-2.5 py-0.5 rounded-full text-[12px] bg-blue-50 text-[#1657D9] border border-blue-100 font-bold rpihm-tabular">
+                      {cohortStudents.length} Students
+                    </span>
+                  </h3>
+                  <p className="text-[13px] text-slate-500 mt-0.5">
+                    Enforced against relational semester &amp; division enrolment.
+                  </p>
+                </div>
               </div>
 
               {/* Quick Batch Controls & Sheet Summary */}
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
+                <TactileButton
+                  variant="secondary"
+                  size="sm"
                   onClick={() => markAll("PRESENT")}
-                  className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                  className="text-emerald-700 border-emerald-200"
                 >
                   Mark All Present
-                </button>
-                <button
-                  type="button"
+                </TactileButton>
+                <TactileButton
+                  variant="secondary"
+                  size="sm"
                   onClick={() => markAll("ABSENT")}
-                  className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 cursor-pointer"
+                  className="text-rose-700 border-rose-200"
                 >
                   Mark All Absent
-                </button>
+                </TactileButton>
+              </div>
+            </div>
 
-                <div className="flex items-center space-x-1.5 pl-2 border-l border-slate-200 text-[11px]">
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-bold">{sheetPresent} P</span>
-                  <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold">{sheetLate} L</span>
-                  <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-bold">{sheetAbsent} A</span>
-                  <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 font-bold">{sheetExcused} E</span>
-                  <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white font-mono font-bold">{currentSheetRate}%</span>
-                </div>
+            {/* Roster Search, Filter Pills & Status Legend */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
+              <div className="relative flex-1 max-w-md">
+                <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
+                <input
+                  id="att-roster-search"
+                  type="text"
+                  value={rosterSearch}
+                  onChange={(e) => setRosterSearch(e.target.value)}
+                  placeholder="Filter roster by name, roll no, or PRN..."
+                  aria-label="Filter roster by name, roll number, or PRN"
+                  className="rpihm-input-recessed pl-9 pr-8 py-2 min-h-[38px] text-[13px]"
+                />
+                {rosterSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setRosterSearch("")}
+                    aria-label="Clear roster search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <Icon name="x-mark" className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+                {(["ALL", "PRESENT", "LATE", "ABSENT", "EXCUSED"] as const).map((stKey) => (
+                  <button
+                    key={stKey}
+                    type="button"
+                    onClick={() => setRosterStatusFilter(stKey)}
+                    className={`px-2.5 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                      rosterStatusFilter === stKey
+                        ? "bg-[#0B1528] text-white"
+                        : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {stKey === "ALL" ? `All (${sheetTotal})` : stKey === "PRESENT" ? `Present (${sheetPresent})` : stKey === "LATE" ? `Late (${sheetLate})` : stKey === "ABSENT" ? `Absent (${sheetAbsent})` : `Excused (${sheetExcused})`}
+                  </button>
+                ))}
               </div>
             </div>
 
             {cohortStudents.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 text-xs">
+              <div className="py-12 text-center text-slate-500 text-[14px]">
                 No active students enrolled in the selected semester / division cohort.
               </div>
-            ) : (
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider text-[11px] border-b border-slate-200">
-                    <tr>
-                      <th scope="col" className="px-4 py-3">Roll / PRN</th>
-                      <th scope="col" className="px-4 py-3">Student Name</th>
-                      <th scope="col" className="px-4 py-3">Cohort / Division</th>
-                      <th scope="col" className="px-4 py-3 text-center">Status Marking (Touch-Friendly)</th>
-                      <th scope="col" className="px-4 py-3">Remarks</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {cohortStudents.map((st) => {
-                      const curStatus = attendanceSheet[st.studentId]?.status || "PRESENT";
-                      return (
-                        <tr key={st.studentId} className="hover:bg-blue-50/30 transition-colors">
-                          <td className="px-4 py-3 font-mono font-bold text-slate-800">
-                            <div>{st.rollNumber}</div>
-                            <div className="text-[10px] text-slate-400 font-normal">PRN: {st.prn}</div>
-                          </td>
-                          <td className="px-4 py-3 font-semibold text-slate-900">
-                            {st.fullName}
-                          </td>
-                          <td className="px-4 py-3 text-slate-600">
-                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-medium">
-                              {st.divisionName}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-center">
-                            <div className="inline-flex items-center space-x-1 bg-slate-100 p-1 rounded-xl">
-                              <button
-                                type="button"
-                                onClick={() => setStudentStatus(st.studentId, "PRESENT")}
-                                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                                  curStatus === "PRESENT"
-                                    ? "bg-emerald-600 text-white shadow-2xs"
-                                    : "text-slate-600 hover:bg-slate-200"
-                                }`}
-                              >
-                                Present
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setStudentStatus(st.studentId, "LATE")}
-                                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                                  curStatus === "LATE"
-                                    ? "bg-amber-500 text-white shadow-2xs"
-                                    : "text-slate-600 hover:bg-slate-200"
-                                }`}
-                              >
-                                Late
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setStudentStatus(st.studentId, "ABSENT")}
-                                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                                  curStatus === "ABSENT"
-                                    ? "bg-rose-600 text-white shadow-2xs"
-                                    : "text-slate-600 hover:bg-slate-200"
-                                }`}
-                              >
-                                Absent
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setStudentStatus(st.studentId, "EXCUSED")}
-                                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                                  curStatus === "EXCUSED"
-                                    ? "bg-blue-600 text-white shadow-2xs"
-                                    : "text-slate-600 hover:bg-slate-200"
-                                }`}
-                              >
-                                Excused
-                              </button>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            <input
-                              type="text"
-                              placeholder="Optional remark..."
-                              value={attendanceSheet[st.studentId]?.remarks || ""}
-                              onChange={(e) => setStudentRemarks(st.studentId, e.target.value)}
-                              className="w-full px-2.5 py-1 text-[11px] rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none"
-                            />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+            ) : filteredRosterStudents.length === 0 ? (
+              <div className="py-10 text-center text-slate-500 text-[14px] space-y-2">
+                <p>No students match the current roster filter.</p>
+                <TactileButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setRosterSearch("");
+                    setRosterStatusFilter("ALL");
+                  }}
+                >
+                  Reset Roster Filter
+                </TactileButton>
               </div>
+            ) : (
+              <>
+                {/* Desktop Roster Table (Solid & Readable 14px) */}
+                <div className="hidden md:block rpihm-table-wrap rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-[14px]">
+                    <thead className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider text-[12px] border-b border-slate-200">
+                      <tr>
+                        <th scope="col" className="px-4 py-3">Roll / PRN</th>
+                        <th scope="col" className="px-4 py-3">Student</th>
+                        <th scope="col" className="px-4 py-3">Division</th>
+                        <th scope="col" className="px-4 py-3 text-center">Attendance Status</th>
+                        <th scope="col" className="px-4 py-3">Remarks</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {filteredRosterStudents.map((st) => {
+                        const curStatus = attendanceSheet[st.studentId]?.status || "PRESENT";
+                        return (
+                          <tr key={st.studentId} className="hover:bg-slate-50/80 transition-colors">
+                            <td className="px-4 py-3 font-mono font-bold text-[13px] text-slate-800 rpihm-tabular">
+                              <div>{st.rollNumber}</div>
+                              <div className="text-[12px] text-slate-500 font-normal">PRN: {st.prn}</div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-2.5">
+                                <IdentityPhoto fullName={st.fullName} status="NONE" size="sm" />
+                                <div>
+                                  <div className="font-semibold text-[14px] text-slate-900">{st.fullName}</div>
+                                  {st.currentAttendanceRate !== null && (
+                                    <div className="text-[12px] text-slate-500 rpihm-tabular">
+                                      Prior rate: <span className="font-semibold text-slate-700">{st.currentAttendanceRate}%</span>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[12px] font-medium">
+                                {st.divisionName}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-center">
+                              <div className="inline-flex items-center space-x-1 bg-slate-100 p-1 rounded-xl border border-slate-200/70" role="group" aria-label={`Mark attendance for ${st.fullName}`}>
+                                {(["PRESENT", "LATE", "ABSENT", "EXCUSED"] as const).map((statusKey) => {
+                                  const isSelected = curStatus === statusKey;
+                                  const activeStyle =
+                                    statusKey === "PRESENT"
+                                      ? "bg-emerald-600 text-white shadow-2xs"
+                                      : statusKey === "LATE"
+                                      ? "bg-amber-500 text-white shadow-2xs"
+                                      : statusKey === "ABSENT"
+                                      ? "bg-[#D92534] text-white shadow-2xs"
+                                      : "bg-[#1657D9] text-white shadow-2xs";
+                                  const label =
+                                    statusKey === "PRESENT"
+                                      ? "Present"
+                                      : statusKey === "LATE"
+                                      ? "Late"
+                                      : statusKey === "ABSENT"
+                                      ? "Absent"
+                                      : "Excused";
+                                  return (
+                                    <button
+                                      key={statusKey}
+                                      type="button"
+                                      aria-pressed={isSelected}
+                                      onClick={() => setStudentStatus(st.studentId, statusKey)}
+                                      className={`px-3 py-1.5 text-[12px] font-bold rounded-lg transition-all active:translate-y-[0.5px] cursor-pointer ${
+                                        isSelected ? activeStyle : "text-slate-600 hover:bg-slate-200/80"
+                                      }`}
+                                    >
+                                      {label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <input
+                                type="text"
+                                placeholder="Optional remark..."
+                                aria-label={`Remarks for ${st.fullName}`}
+                                value={attendanceSheet[st.studentId]?.remarks || ""}
+                                onChange={(e) => setStudentRemarks(st.studentId, e.target.value)}
+                                className="rpihm-input-recessed px-2.5 py-1.5 min-h-[34px] text-[13px]"
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Touch-Friendly Roster Cards (md:hidden — zero horizontal table scrolling) */}
+                <div className="md:hidden space-y-3">
+                  {filteredRosterStudents.map((st) => {
+                    const curStatus = attendanceSheet[st.studentId]?.status || "PRESENT";
+                    return (
+                      <div key={st.studentId} className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3 shadow-2xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <IdentityPhoto fullName={st.fullName} status="NONE" size="sm" />
+                            <div className="min-w-0">
+                              <div className="font-bold text-[14px] text-slate-900 truncate">{st.fullName}</div>
+                              <div className="text-[12px] font-mono text-slate-500 truncate rpihm-tabular">
+                                {st.rollNumber} • {st.divisionName}
+                              </div>
+                            </div>
+                          </div>
+                          {st.currentAttendanceRate !== null && (
+                            <span className="text-[12px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 shrink-0 rpihm-tabular">
+                              {st.currentAttendanceRate}%
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2" role="group" aria-label={`Mark attendance for ${st.fullName}`}>
+                          {(["PRESENT", "LATE", "ABSENT", "EXCUSED"] as const).map((statusKey) => {
+                            const isSelected = curStatus === statusKey;
+                            const activeStyle =
+                              statusKey === "PRESENT"
+                                ? "bg-emerald-600 text-white border-emerald-700"
+                                : statusKey === "LATE"
+                                ? "bg-amber-500 text-white border-amber-600"
+                                : statusKey === "ABSENT"
+                                ? "bg-[#D92534] text-white border-red-800"
+                                : "bg-[#1657D9] text-white border-blue-800";
+                            const label =
+                              statusKey === "PRESENT"
+                                ? "Present"
+                                : statusKey === "LATE"
+                                ? "Late"
+                                : statusKey === "ABSENT"
+                                ? "Absent"
+                                : "Excused";
+                            return (
+                              <button
+                                key={statusKey}
+                                type="button"
+                                aria-pressed={isSelected}
+                                onClick={() => setStudentStatus(st.studentId, statusKey)}
+                                className={`min-h-[40px] rounded-xl text-[13px] font-bold border transition-all active:translate-y-[0.5px] cursor-pointer ${
+                                  isSelected
+                                    ? activeStyle
+                                    : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <input
+                          type="text"
+                          placeholder="Optional remark..."
+                          aria-label={`Remarks for ${st.fullName}`}
+                          value={attendanceSheet[st.studentId]?.remarks || ""}
+                          onChange={(e) => setStudentRemarks(st.studentId, e.target.value)}
+                          className="rpihm-input-recessed px-3 py-2 min-h-[38px] text-[13px]"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             )}
 
             {/* Bottom Actions */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
-              <div className="text-xs text-slate-500">
+              <div className="text-[13px] text-slate-600 rpihm-tabular">
                 Calculated Session Attendance: <span className="font-bold text-slate-900">{currentSheetRate}%</span> ({sheetPresent + sheetLate} of {sheetTotal} present/late)
               </div>
 
-              <div className="flex items-center space-x-3">
-                <button
-                  type="button"
+              <div className="flex flex-wrap items-center gap-2.5">
+                <TactileButton
+                  variant="secondary"
+                  size="md"
                   disabled={isPending || cohortStudents.length === 0}
                   onClick={() => handleSaveAttendance("DRAFT")}
-                  className="px-4 py-2 text-xs font-bold rounded-xl border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 transition-all cursor-pointer disabled:opacity-50"
                 >
                   Save as Draft
-                </button>
-                <button
-                  type="button"
+                </TactileButton>
+                <TactileButton
+                  variant="primary"
+                  size="md"
                   disabled={isPending || cohortStudents.length === 0}
                   onClick={() => handleSaveAttendance("FINALIZED")}
-                  className="px-5 py-2 text-xs font-bold rounded-xl bg-[#1657D9] text-white hover:bg-[#1246B0] shadow-xs transition-all cursor-pointer disabled:opacity-50"
                 >
                   {isPending ? "Recording..." : "Finalize Attendance Ledger"}
-                </button>
+                </TactileButton>
               </div>
             </div>
           </div>
@@ -979,80 +1234,125 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
             </div>
 
             {sessionsList.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 text-xs">
+              <div className="py-12 text-center text-slate-500 text-[14px]">
                 No recorded attendance sessions found for this cohort. Mark attendance in the first tab to begin the ledger.
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider text-[11px] border-b border-slate-200">
-                    <tr>
-                      <th scope="col" className="px-4 py-3">Date &amp; Time</th>
-                      <th scope="col" className="px-4 py-3">Subject &amp; Type</th>
-                      <th scope="col" className="px-4 py-3">Cohort</th>
-                      <th scope="col" className="px-4 py-3">Faculty Member</th>
-                      <th scope="col" className="px-4 py-3 text-center">Attendance Stats</th>
-                      <th scope="col" className="px-4 py-3 text-center">Ledger Status</th>
-                      <th scope="col" className="px-4 py-3 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {sessionsList.map((ses) => (
-                      <tr key={ses.id} className="hover:bg-blue-50/30 transition-colors">
-                        <td className="px-4 py-3 font-mono text-slate-800">
-                          <div className="font-bold">{new Date(ses.sessionDate).toISOString().split("T")[0]}</div>
-                          <div className="text-[10px] text-slate-400">{ses.startTime} - {ses.endTime}</div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-slate-900">{ses.subjectTitle}</div>
-                          <div className="text-[10px] text-slate-500 font-mono">{ses.subjectCode} • {ses.sessionType}</div>
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          <div>{ses.programmeCode} • Sem {ses.semesterNumber}</div>
-                          <div className="text-[10px] text-slate-400">{ses.divisionName}</div>
-                        </td>
-                        <td className="px-4 py-3 text-slate-800 font-medium">
-                          {ses.facultyName}
-                        </td>
-                        <td className="px-4 py-3 text-center">
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-50 text-[#1657D9]">
-                            {ses.counts.present + ses.counts.late} / {ses.counts.total} ({ses.counts.attendanceRate}%)
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-center">
-                          {ses.status === "FINALIZED" ? (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                              Finalized
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                              Draft
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right space-x-2">
-                          <button
-                            type="button"
-                            onClick={() => handleInspectSession(ses.id)}
-                            className="px-2.5 py-1 text-[11px] font-semibold text-[#1657D9] hover:bg-blue-50 rounded-lg border border-blue-200 cursor-pointer"
-                          >
-                            Inspect Audit Sheet
-                          </button>
-                          {ses.status === "DRAFT" && (
-                            <button
-                              type="button"
-                              onClick={() => handleFinalizeExistingSession(ses.id)}
-                              className="px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 rounded-lg border border-emerald-200 cursor-pointer"
-                            >
-                              Finalize
-                            </button>
-                          )}
-                        </td>
+              <>
+                <div className="hidden md:block rpihm-table-wrap rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-[14px]">
+                    <thead className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider text-[12px] border-b border-slate-200">
+                      <tr>
+                        <th scope="col" className="px-4 py-3">Date &amp; Time</th>
+                        <th scope="col" className="px-4 py-3">Subject &amp; Type</th>
+                        <th scope="col" className="px-4 py-3">Cohort</th>
+                        <th scope="col" className="px-4 py-3">Faculty Member</th>
+                        <th scope="col" className="px-4 py-3 text-center">Attendance Stats</th>
+                        <th scope="col" className="px-4 py-3 text-center">Ledger Status</th>
+                        <th scope="col" className="px-4 py-3 text-right">Actions</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {sessionsList.map((ses) => (
+                        <tr key={ses.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="px-4 py-3 font-mono text-[13px] text-slate-800 rpihm-tabular">
+                            <div className="font-bold">{new Date(ses.sessionDate).toISOString().split("T")[0]}</div>
+                            <div className="text-[12px] text-slate-500">{ses.startTime} - {ses.endTime}</div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-[14px] text-slate-900">{ses.subjectTitle}</div>
+                            <div className="text-[12px] text-slate-500 font-mono">{ses.subjectCode} • {ses.sessionType}</div>
+                          </td>
+                          <td className="px-4 py-3 text-[13px] text-slate-700">
+                            <div>{ses.programmeCode} • Sem {ses.semesterNumber}</div>
+                            <div className="text-[12px] text-slate-500">{ses.divisionName}</div>
+                          </td>
+                          <td className="px-4 py-3 text-[13px] text-slate-800 font-medium">
+                            {ses.facultyName}
+                          </td>
+                          <td className="px-4 py-3 text-center rpihm-tabular">
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[12px] font-bold bg-blue-50 text-[#1657D9]">
+                              {ses.counts.present + ses.counts.late} / {ses.counts.total} ({ses.counts.attendanceRate}%)
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center">
+                            {ses.status === "FINALIZED" ? (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                Finalized
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                Draft
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-2">
+                            <TactileButton
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleInspectSession(ses.id)}
+                              className="text-[#1657D9] border-blue-200"
+                            >
+                              Inspect Audit Sheet
+                            </TactileButton>
+                            {ses.status === "DRAFT" && (
+                              <TactileButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => handleFinalizeExistingSession(ses.id)}
+                                className="text-emerald-700 border-emerald-200"
+                              >
+                                Finalize
+                              </TactileButton>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Ledger Cards (md:hidden) */}
+                <div className="md:hidden space-y-3">
+                  {sessionsList.map((ses) => (
+                    <div key={ses.id} className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5 shadow-2xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[14px] font-bold text-slate-900 truncate">{ses.subjectTitle}</div>
+                          <div className="text-[12px] font-mono text-slate-500 rpihm-tabular">
+                            {new Date(ses.sessionDate).toISOString().split("T")[0]} • {ses.startTime}-{ses.endTime}
+                          </div>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[12px] font-semibold border shrink-0 ${
+                          ses.status === "FINALIZED"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-amber-50 text-amber-800 border-amber-200"
+                        }`}>
+                          {ses.status === "FINALIZED" ? "Finalized" : "Draft"}
+                        </span>
+                      </div>
+                      <div className="text-[13px] text-slate-600">
+                        {ses.facultyName} • {ses.programmeCode} Sem {ses.semesterNumber} ({ses.divisionName})
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-[12px] font-bold px-2.5 py-0.5 rounded-md bg-blue-50 text-[#1657D9] rpihm-tabular">
+                          {ses.counts.present + ses.counts.late} / {ses.counts.total} ({ses.counts.attendanceRate}%)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <TactileButton variant="secondary" size="sm" onClick={() => handleInspectSession(ses.id)}>
+                            Audit Sheet
+                          </TactileButton>
+                          {ses.status === "DRAFT" && (
+                            <TactileButton variant="primary" size="sm" onClick={() => handleFinalizeExistingSession(ses.id)}>
+                              Finalize
+                            </TactileButton>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
           </div>
 
@@ -1412,7 +1712,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
               <div className="p-5 rounded-2xl border border-slate-200 bg-white shadow-xs">
                 <span className="text-xs text-slate-500 font-medium">Total Conducted Sessions</span>
                 <div className="text-2xl font-bold text-slate-900 mt-1">{summaryData.totalConductedSessions}</div>
-                <span className="text-[10px] text-slate-400">Excluding cancelled slots</span>
+                <span className="text-[10px] text-slate-400">Finalized sessions only</span>
               </div>
 
               <div className="p-5 rounded-2xl border border-slate-200 bg-white shadow-xs">
@@ -1446,12 +1746,12 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
               <p className="text-xs text-slate-500">
                 Independent subject metrics calculated without double-counting.
               </p>
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider text-[11px] border-b border-slate-200">
+              <div className="rpihm-table-wrap rounded-xl border border-slate-200">
+                <table className="w-full text-left text-[14px]">
+                  <thead className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider text-[12px] border-b border-slate-200">
                     <tr>
                       <th className="px-4 py-3">Subject / Course</th>
-                      <th className="px-4 py-3 text-center">Conducted Sessions</th>
+                      <th className="px-4 py-3 text-center">Conducted</th>
                       <th className="px-4 py-3 text-center">Present</th>
                       <th className="px-4 py-3 text-center">Late</th>
                       <th className="px-4 py-3 text-center">Absent</th>
@@ -1459,20 +1759,32 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
                       <th className="px-4 py-3 text-right">Attendance Rate</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 bg-white">
                     {summaryData.subjectBreakdown.map((sb) => (
-                      <tr key={sb.subjectId} className="hover:bg-blue-50/20">
+                      <tr key={sb.subjectId} className="hover:bg-slate-50/80">
                         <td className="px-4 py-3">
-                          <span className="font-mono font-bold text-[#1657D9]">{sb.subjectCode}</span>
-                          <span className="text-slate-700 ml-2 font-medium">{sb.subjectTitle}</span>
+                          <span className="font-mono font-bold text-[#1657D9] text-[13px]">{sb.subjectCode}</span>
+                          <span className="text-slate-800 ml-2 font-medium text-[14px]">{sb.subjectTitle}</span>
                         </td>
-                        <td className="px-4 py-3 text-center font-bold text-slate-800">{sb.conductedSessions}</td>
-                        <td className="px-4 py-3 text-center text-emerald-700 font-semibold">{sb.presentCount}</td>
-                        <td className="px-4 py-3 text-center text-amber-700 font-semibold">{sb.lateCount}</td>
-                        <td className="px-4 py-3 text-center text-rose-700 font-semibold">{sb.absentCount}</td>
-                        <td className="px-4 py-3 text-center text-blue-700 font-semibold">{sb.excusedCount}</td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-slate-900">
-                          {sb.attendanceRate !== null ? `${sb.attendanceRate}%` : "—"}
+                        <td className="px-4 py-3 text-center font-bold text-slate-800 rpihm-tabular">{sb.conductedSessions}</td>
+                        <td className="px-4 py-3 text-center text-emerald-700 font-semibold rpihm-tabular">{sb.presentCount}</td>
+                        <td className="px-4 py-3 text-center text-amber-700 font-semibold rpihm-tabular">{sb.lateCount}</td>
+                        <td className="px-4 py-3 text-center text-rose-700 font-semibold rpihm-tabular">{sb.absentCount}</td>
+                        <td className="px-4 py-3 text-center text-blue-700 font-semibold rpihm-tabular">{sb.excusedCount}</td>
+                        <td className="px-4 py-3 text-right rpihm-tabular">
+                          {sb.attendanceRate !== null ? (
+                            <div className="inline-flex items-center gap-2">
+                              <div className="w-16 h-1.5 rounded-full bg-slate-100 overflow-hidden hidden sm:block">
+                                <div
+                                  className="h-full rounded-full bg-[#1657D9]"
+                                  style={{ width: `${sb.attendanceRate}%` }}
+                                />
+                              </div>
+                              <span className="font-mono font-bold text-slate-900">{sb.attendanceRate}%</span>
+                            </div>
+                          ) : (
+                            <span className="font-mono text-slate-400">—</span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -1795,6 +2107,9 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
           </div>
         </div>
       )}
+
+      {/* Persistent Student & Faculty Leave Management */}
+      <LeaveManagementPanel />
     </div>
   );
 };

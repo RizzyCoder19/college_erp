@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { getStudentsAction, createStudentAction, updateStudentAction, deleteStudentAction } from "@/lib/actions/students";
-import { getCurrentUserAction } from "@/lib/actions/auth";
 import { hasPermission } from "@/lib/auth/roles";
+import { useWorkspaceIdentity } from "@/components/layout/WorkspaceIdentityContext";
 import { getProgrammesAction, getCurrentAcademicYearAction, getProgrammeDetailsAction } from "@/lib/actions/academics";
 import { AcademicProgrammeDTO } from "@/lib/dal/academicRepository";
 import { mapStudentDbToRecord } from "@/lib/utils/studentMapper";
@@ -19,7 +19,10 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
+import { ModuleSearchInput } from "@/components/common/ui";
 import { IdentityPhoto } from "@/components/common/IdentityPhoto";
+import { TactileButton } from "@/components/ui/tactile";
+import { GlassSurface } from "@/components/ui/glass";
 import { buildCsvDocument } from "@/lib/utils/csv";
 import { AnimatedReveal } from "@/components/common/AnimatedReveal";
 import { StudentRecord, StudentStatus, FeeStatus } from "@/types/student";
@@ -29,6 +32,7 @@ import { StudentFormModal } from "./StudentFormModal";
 import { DeleteConfirmModal } from "./DeleteConfirmModal";
 import { DeletionRequestModal } from "@/components/common/DeletionRequestModal";
 import { CohortProgressionModal } from "./CohortProgressionModal";
+import { AdmissionsFunnelPanel } from "./AdmissionsFunnelPanel";
 
 const STORAGE_KEY = "rpihm_student_records_v1";
 
@@ -47,8 +51,22 @@ export const StudentsView: React.FC = () => {
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [programmes, setProgrammes] = useState<AcademicProgrammeDTO[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [totalExpectedStudents, setTotalExpectedStudents] = useState<number | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [cohortModalOpen, setCohortModalOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"directory" | "admissions">("directory");
+  const [isDesktopView, setIsDesktopView] = useState(true);
+  const loadRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    const update = () => setIsDesktopView(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProgramme, setSelectedProgramme] = useState("all");
@@ -63,32 +81,29 @@ export const StudentsView: React.FC = () => {
   const [showReconcileBanner, setShowReconcileBanner] = useState(true);
   const [reconcileModalOpen, setReconcileModalOpen] = useState(false);
 
-  // User Permissions State
-  const [canWrite, setCanWrite] = useState<boolean>(true);
-  const [canDelete, setCanDelete] = useState<boolean>(true);
-  const [userRole, setUserRole] = useState<string>("");
+  // User Permissions State (reuses shared WorkspaceIdentityContext to avoid duplicate auth lookup)
+  const currentUser = useWorkspaceIdentity();
+  const userRole = currentUser?.role ?? "";
+  const canWrite = currentUser ? hasPermission(currentUser.role, "WRITE_STUDENTS") : false;
+  const canDelete = currentUser ? hasPermission(currentUser.role, "DELETE_STUDENTS") : false;
   const [requestDeleteStudent, setRequestDeleteStudent] = useState<StudentRecord | null>(null);
 
-  const loadData = useCallback(async () => {
+  const loadDataProgressive = useCallback(async () => {
+    const requestId = ++loadRequestIdRef.current;
     setIsLoading(true);
+    setIsLoadingMore(false);
     setServerError(null);
-    try {
-      const fetchRes = await fetchAllAuthoritativeStudents();
-      if (!fetchRes.success) {
-        setServerError(fetchRes.error);
-        // Do NOT replace existing state with an empty/incomplete list on failure
-      } else {
-        setStudents(fetchRes.data);
-      }
 
-      const progRes = await getProgrammesAction();
-      if (progRes.success && progRes.data) {
-        setProgrammes(progRes.data);
-      }
+    try {
+      const progPromise = getProgrammesAction().then((progRes) => {
+        if (requestId === loadRequestIdRef.current && progRes.success && progRes.data) {
+          setProgrammes(progRes.data);
+        }
+      });
 
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) {
+        if (saved && requestId === loadRequestIdRef.current) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) {
             setPrototypeRecords(parsed);
@@ -97,68 +112,65 @@ export const StudentsView: React.FC = () => {
       } catch {
         // LocalStorage fallback
       }
+
+      const pageSize = 100;
+      const firstPageRes = await getStudentsAction({ page: 1, pageSize });
+      if (requestId !== loadRequestIdRef.current) return;
+
+      if (!firstPageRes.success || !firstPageRes.data) {
+        setServerError(firstPageRes.error || "Failed to load student records from database");
+        setIsLoading(false);
+        await progPromise;
+        return;
+      }
+
+      const firstPageData = firstPageRes.data;
+      const firstMapped = firstPageData.items.map(mapStudentDbToRecord);
+      const total = firstPageData.total ?? firstMapped.length;
+      const totalPages = Math.max(1, firstPageData.totalPages ?? Math.ceil(total / pageSize));
+
+      setStudents(firstMapped);
+      setTotalExpectedStudents(total);
+      setIsLoading(false);
+
+      if (totalPages > 1) {
+        setIsLoadingMore(true);
+        let accumulated = [...firstMapped];
+        for (let page = 2; page <= totalPages; page++) {
+          const pageRes = await getStudentsAction({ page, pageSize });
+          if (requestId !== loadRequestIdRef.current) return;
+          if (!pageRes.success || !pageRes.data) {
+            setServerError(
+              pageRes.error || `Loaded ${accumulated.length} of ${total} students; failed on page ${page}.`
+            );
+            break;
+          }
+          accumulated = [...accumulated, ...pageRes.data.items.map(mapStudentDbToRecord)];
+          setStudents(accumulated);
+        }
+        if (requestId === loadRequestIdRef.current) {
+          setIsLoadingMore(false);
+        }
+      }
+
+      await progPromise;
     } catch (err) {
+      if (requestId !== loadRequestIdRef.current) return;
       const msg = err instanceof Error ? err.message : "Failed to connect to database";
       setServerError(msg);
-    } finally {
       setIsLoading(false);
+      setIsLoadingMore(false);
     }
   }, []);
 
-  useEffect(() => {
-    getCurrentUserAction().then((res) => {
-      if (res.success && res.data) {
-        const r = res.data.role;
-        setUserRole(r);
-        setCanWrite(hasPermission(r, "WRITE_STUDENTS"));
-        setCanDelete(hasPermission(r, "DELETE_STUDENTS"));
-      }
-    });
-  }, []);
+  const loadData = loadDataProgressive;
 
   useEffect(() => {
-    let active = true;
-    const init = async () => {
-      try {
-        const fetchRes = await fetchAllAuthoritativeStudents();
-        if (!active) return;
-        if (!fetchRes.success) {
-          setServerError(fetchRes.error);
-        } else {
-          setStudents(fetchRes.data);
-        }
-
-        const progRes = await getProgrammesAction();
-        if (!active) return;
-        if (progRes.success && progRes.data) {
-          setProgrammes(progRes.data);
-        }
-
-        try {
-          const saved = localStorage.getItem(STORAGE_KEY);
-          if (saved && active) {
-            const parsed = JSON.parse(saved);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              setPrototypeRecords(parsed);
-            }
-          }
-        } catch {
-          // LocalStorage fallback
-        }
-      } catch (err) {
-        if (!active) return;
-        const msg = err instanceof Error ? err.message : "Failed to connect to database";
-        setServerError(msg);
-      } finally {
-        if (active) setIsLoading(false);
-      }
-    };
-
-    init();
+    void loadDataProgressive();
     return () => {
-      active = false;
+      loadRequestIdRef.current += 1;
     };
-  }, []);
+  }, [loadDataProgressive]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -612,7 +624,7 @@ export const StudentsView: React.FC = () => {
   };
 
   const handleDeleteStudent = async (id: string) => {
-    
+
     try {
       const target = students.find((s) => s.id === id);
       const res = await deleteStudentAction(id);
@@ -628,7 +640,7 @@ export const StudentsView: React.FC = () => {
       const msg = err instanceof Error ? err.message : "Failed to delete student";
       showToast("Error: " + msg);
     } finally {
-      
+
     }
   };
 
@@ -769,87 +781,118 @@ export const StudentsView: React.FC = () => {
 
               <div className="shrink-0 flex items-center space-x-2.5">
                 {prototypeRecords.length > 0 && (
-                  <button
-                    type="button"
+                  <TactileButton
+                    variant="glass"
+                    size="sm"
                     onClick={() => setReconcileModalOpen(true)}
-                    className="inline-flex items-center space-x-2 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 border border-slate-200 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
                     title="Inspect and reconcile uncommitted prototype student records"
                   >
                     <Icon name="archive-box" className="h-4 w-4 text-amber-600" />
                     <span>Data Tools</span>
-                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                    <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
                       {prototypeRecords.length}
                     </span>
-                  </button>
+                  </TactileButton>
                 )}
                 {canWrite && (
                   <>
-                    <button
-                      type="button"
+                    <TactileButton
+                      variant="secondary"
+                      size="md"
                       onClick={() => setCohortModalOpen(true)}
-                      className="inline-flex items-center space-x-2 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
                     >
                       <Icon name="arrow-path" className="h-4 w-4 text-[#1657D9]" />
                       <span>Cohort Progression</span>
-                    </button>
-                    <button
-                      type="button"
+                    </TactileButton>
+                    <TactileButton
+                      variant="primary"
+                      size="md"
                       onClick={() => {
                         setFormMode("add");
                         setFormStudent(null);
                         setFormModalOpen(true);
                       }}
-                      className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-[#1657D9] hover:bg-[#1248B8] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
                     >
                       <Icon name="plus" className="h-4 w-4" />
                       <span>Enroll New Student</span>
-                    </button>
+                    </TactileButton>
                   </>
                 )}
               </div>
             </div>
 
-            {/* Quick Metrics Strip */}
-            <div className="mt-6 pt-4 border-t border-slate-200/80 grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <div className="bg-white/80 backdrop-blur-xs p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
-                <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">
+            {/* Quick Metrics Strip (Selective Frosted Glass over Campus Header) */}
+            <div className="mt-6 pt-4 border-t border-slate-200/80 grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+              <GlassSurface intensity="strong" refraction={false} fallbackMode="frosted" radius={12} className="p-3.5">
+                <div className="text-[12px] text-slate-600 font-semibold">
                   Registered Students
                 </div>
-                <div className="text-xl sm:text-2xl font-extrabold text-[#0F172A] mt-0.5 font-serif">
+                <div className="text-2xl font-extrabold text-[#0F172A] mt-0.5 rpihm-tabular">
                   {stats.total}
                 </div>
-              </div>
-              <div className="bg-white/80 backdrop-blur-xs p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
-                <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">
+              </GlassSurface>
+              <GlassSurface intensity="strong" refraction={false} fallbackMode="frosted" radius={12} className="p-3.5">
+                <div className="text-[12px] text-slate-600 font-semibold">
                   Active in Classrooms
                 </div>
-                <div className="text-xl sm:text-2xl font-extrabold text-emerald-700 mt-0.5 font-serif">
+                <div className="text-2xl font-extrabold text-emerald-700 mt-0.5 rpihm-tabular">
                   {stats.active}
                 </div>
-              </div>
-              <div className="bg-white/80 backdrop-blur-xs p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
-                <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">
+              </GlassSurface>
+              <GlassSurface intensity="strong" refraction={false} fallbackMode="frosted" radius={12} className="p-3.5">
+                <div className="text-[12px] text-slate-600 font-semibold">
                   On Leave / Training
                 </div>
-                <div className="text-xl sm:text-2xl font-extrabold text-amber-700 mt-0.5 font-serif">
+                <div className="text-2xl font-extrabold text-amber-700 mt-0.5 rpihm-tabular">
                   {stats.onLeave}
                 </div>
-              </div>
-              <div className="bg-white/80 backdrop-blur-xs p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
-                <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">
+              </GlassSurface>
+              <GlassSurface intensity="strong" refraction={false} fallbackMode="frosted" radius={12} className="p-3.5">
+                <div className="text-[12px] text-slate-600 font-semibold">
                   Fee Clearance
                 </div>
-                <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-0.5 font-serif">
-                  {stats.clearedFees} <span className="text-xs font-sans font-medium text-slate-400">/ {stats.total} Cleared</span>
+                <div className="text-2xl font-extrabold text-slate-900 mt-0.5 rpihm-tabular">
+                  {stats.clearedFees} <span className="text-[13px] font-medium text-slate-500">/ {stats.total}</span>
                 </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">
+                <div className="text-[12px] text-slate-500 mt-0.5">
                   {stats.pendingFees > 0 ? `${stats.pendingFees} with pending dues` : "Live Ledger Sync"}
                 </div>
-              </div>
+              </GlassSurface>
             </div>
           </div>
         </div>
       </AnimatedReveal>
+
+      {/* Workspace Mode Tabs: Student Directory | Admissions Funnel */}
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab("directory")}
+          className={`rounded-full px-4 py-2 text-xs font-semibold border transition-colors cursor-pointer ${
+            activeTab === "directory"
+              ? "bg-[#0F2447] text-white border-[#0F2447]"
+              : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+          }`}
+        >
+          Student Directory ({students.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("admissions")}
+          className={`rounded-full px-4 py-2 text-xs font-semibold border transition-colors cursor-pointer ${
+            activeTab === "admissions"
+              ? "bg-[#0F2447] text-white border-[#0F2447]"
+              : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+          }`}
+        >
+          Admissions Funnel
+        </button>
+      </div>
+
+      {activeTab === "admissions" ? (
+        <AdmissionsFunnelPanel />
+      ) : (
+        <>
 
 
 
@@ -873,88 +916,84 @@ export const StudentsView: React.FC = () => {
         </div>
       )}
 
-      {/* Main Student Register Console */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
-        {/* Controls Bar: Search, Filters & Bulk Actions */}
-        <div className="p-4 sm:p-5 border-b border-slate-100 bg-slate-50/50 space-y-3.5">
+      {/* Main Student Register Console (Solid & Readable Surface) */}
+      <div className="rpihm-card-tactile overflow-hidden">
+        {/* Controls Bar: Recessed Search, 5-Column Filters & Tactile Actions */}
+        <div className="p-4 sm:p-5 border-b border-slate-200/80 bg-slate-50/70 space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            {/* Search Input */}
-            <div className="relative flex-1 max-w-lg">
-              <Icon
-                name="search"
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
-              />
-              <input
-                id="student-search-input"
-                type="text"
-                placeholder="Search students by name, PRN, roll number, programme, email..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3.5 py-2 text-xs rounded-xl bg-white border border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#1657D9]"
-              />
-            </div>
+            {/* Institutional Module Search Input */}
+            <ModuleSearchInput
+              id="student-search-input"
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder="Search students by name, PRN, roll number, programme, email..."
+              ariaLabel="Search students by name, PRN, roll number, programme, or email"
+              className="flex-1 max-w-xl"
+            />
 
             {/* Quick Actions */}
-            <div className="flex items-center space-x-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {isFilterActive && (
-                <button
-                  type="button"
+                <TactileButton
+                  variant="secondary"
+                  size="sm"
                   onClick={clearFilters}
-                  className="px-3 py-2 text-xs font-semibold text-[#1657D9] hover:bg-blue-50 rounded-xl transition-all border border-blue-200 cursor-pointer flex items-center space-x-1"
+                  className="text-[#1657D9] border-blue-200"
                 >
                   <Icon name="x-mark" className="h-3.5 w-3.5" />
                   <span>Clear Filters</span>
-                </button>
+                </TactileButton>
               )}
 
-              <button
-                type="button"
+              <TactileButton
+                variant="secondary"
+                size="sm"
                 onClick={loadData}
                 disabled={isLoading}
-                className="px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-all border border-slate-200 cursor-pointer flex items-center space-x-1"
                 title="Refresh records from database"
               >
                 <Icon name="arrow-path" className={`h-3.5 w-3.5 ${isLoading ? "animate-spin text-[#1657D9]" : ""}`} />
                 <span>Refresh Live Records</span>
-              </button>
+              </TactileButton>
             </div>
           </div>
 
-          {/* Filter Dropdowns Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+          {/* Filter Dropdowns Grid (5 filters aligned cleanly in one row on desktop) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
             <div>
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+              <label htmlFor="student-programme-filter" className="text-[12px] font-semibold text-slate-600 block mb-1">
                 Programme
               </label>
               <select
                 id="student-programme-filter"
                 value={selectedProgramme}
                 onChange={(e) => setSelectedProgramme(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#1657D9] cursor-pointer"
+                className="w-full px-3 py-2 min-h-[38px] text-[13px] rounded-xl bg-white border border-slate-200 text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] cursor-pointer"
               >
                 <option value="all">All Programmes</option>
                 {programmes && programmes.length > 0
                   ? programmes.map((prog) => (
-                      <option key={prog.id} value={prog.id}>
-                        {prog.code} ({prog.name.length > 24 ? `${prog.name.slice(0, 24)}...` : prog.name})
-                      </option>
-                    ))
+                    <option key={prog.id} value={prog.id}>
+                      {prog.code} ({prog.name.length > 24 ? `${prog.name.slice(0, 24)}...` : prog.name})
+                    </option>
+                  ))
                   : ACADEMIC_PROGRAMMES.map((prog) => (
-                      <option key={prog.id} value={prog.id}>
-                        {prog.code} ({prog.name.length > 24 ? `${prog.name.slice(0, 24)}...` : prog.name})
-                      </option>
-                    ))}
+                    <option key={prog.id} value={prog.id}>
+                      {prog.code} ({prog.name.length > 24 ? `${prog.name.slice(0, 24)}...` : prog.name})
+                    </option>
+                  ))}
               </select>
             </div>
 
             <div>
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+              <label htmlFor="student-semester-filter" className="text-[12px] font-semibold text-slate-600 block mb-1">
                 Semester
               </label>
               <select
+                id="student-semester-filter"
                 value={selectedSemester}
                 onChange={(e) => setSelectedSemester(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#1657D9] cursor-pointer"
+                className="w-full px-3 py-2 min-h-[38px] text-[13px] rounded-xl bg-white border border-slate-200 text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] cursor-pointer"
               >
                 <option value="all">All Semesters</option>
                 <option value="1">Semester 1 (FY)</option>
@@ -967,13 +1006,14 @@ export const StudentsView: React.FC = () => {
             </div>
 
             <div>
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+              <label htmlFor="student-division-filter" className="text-[12px] font-semibold text-slate-600 block mb-1">
                 Division
               </label>
               <select
+                id="student-division-filter"
                 value={selectedDivision}
                 onChange={(e) => setSelectedDivision(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#1657D9] cursor-pointer"
+                className="w-full px-3 py-2 min-h-[38px] text-[13px] rounded-xl bg-white border border-slate-200 text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] cursor-pointer"
               >
                 <option value="all">All Divisions</option>
                 <option value="Div A">Div A</option>
@@ -983,13 +1023,14 @@ export const StudentsView: React.FC = () => {
             </div>
 
             <div>
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+              <label htmlFor="student-status-filter" className="text-[12px] font-semibold text-slate-600 block mb-1">
                 Enrolment Status
               </label>
               <select
+                id="student-status-filter"
                 value={selectedStatus}
                 onChange={(e) => setSelectedStatus(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#1657D9] cursor-pointer"
+                className="w-full px-3 py-2 min-h-[38px] text-[13px] rounded-xl bg-white border border-slate-200 text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] cursor-pointer"
               >
                 <option value="all">All Statuses</option>
                 <option value="Active">Active</option>
@@ -1000,13 +1041,14 @@ export const StudentsView: React.FC = () => {
             </div>
 
             <div>
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+              <label htmlFor="student-fee-filter" className="text-[12px] font-semibold text-slate-600 block mb-1">
                 Fee Ledger
               </label>
               <select
+                id="student-fee-filter"
                 value={selectedFee}
                 onChange={(e) => setSelectedFee(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-800 text-xs focus:outline-hidden focus:ring-2 focus:ring-[#1657D9]"
+                className="w-full px-3 py-2 min-h-[38px] text-[13px] rounded-xl bg-white border border-slate-200 text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] cursor-pointer"
               >
                 <option value="all">All Fee Statuses</option>
                 <option value="Paid">Cleared (Paid)</option>
@@ -1019,297 +1061,303 @@ export const StudentsView: React.FC = () => {
         </div>
 
         {/* Results Counter Strip */}
-        <div className="px-5 py-2.5 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-          <div>
-            Showing <strong className="text-slate-800">{filteredStudents.length}</strong> of{" "}
-            <strong className="text-slate-800">{students.length}</strong> students in register
+        <div className="px-5 py-3 bg-slate-50/90 border-b border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-[13px] text-slate-600">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span>
+              Showing <strong className="text-slate-900 rpihm-tabular">{filteredStudents.length}</strong> of{" "}
+              <strong className="text-slate-900 rpihm-tabular">{students.length}</strong>
+              {totalExpectedStudents !== null && totalExpectedStudents > students.length
+                ? ` (${totalExpectedStudents} total)`
+                : ""}{" "}
+              students in register
+            </span>
+            {isLoadingMore && (
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-50 text-[#1657D9] border border-blue-200 text-[12px] font-medium">
+                <Icon name="arrow-path" className="h-3 w-3 animate-spin" />
+                Loading remaining records…
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
+            <TactileButton variant="secondary" size="sm" onClick={handleExportCSV}>
               Export CSV
-            </button>
-            <span className="text-[11px] text-slate-400 hidden sm:inline">
-              Demonstration Records
-            </span>
+            </TactileButton>
           </div>
         </div>
 
-        {/* Desktop Table View (Hidden on mobile) */}
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50/90 text-slate-500 font-semibold uppercase tracking-wider text-[10px] border-b border-slate-200">
-              <tr>
-                <th className="py-3 px-4">PRN / Roll No</th>
-                <th className="py-3 px-4">Student Dossier</th>
-                <th className="py-3 px-4">Programme & Cohort</th>
-                <th className="py-3 px-4">Attendance</th>
-                <th className="py-3 px-4">Fee Ledger</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700">
-              {filteredStudents.map((std) => (
-                <tr key={std.id} className="hover:bg-slate-50/80 transition-colors group">
-                  <td className="py-3.5 px-4 font-mono font-bold text-xs text-[#1657D9]">
-                    <Link href={`/modules/students/${std.id}`} className="hover:underline" title="Open 360° Student Dossier">
-                      {std.prn}
-                    </Link>
-                    {std.rollNumber && std.rollNumber !== std.prn && (
-                      <div className="font-mono font-normal text-[10px] text-slate-400 mt-0.5">
-                        {std.rollNumber}
-                      </div>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <div className="flex items-center space-x-3">
-                      <Link
-                        href={`/modules/students/${std.id}`}
-                        className="shrink-0"
-                        title="Open 360° Student Dossier"
-                      >
-                        <IdentityPhoto fullName={std.fullName} status="NONE" size="sm" />
+        {/* Single Responsive Representation: Desktop Table (>=768px) */}
+        {isDesktopView && (
+          <div className="rpihm-table-wrap">
+            <table className="w-full text-left text-[14px]">
+              <thead className="bg-slate-50/95 text-slate-600 font-semibold uppercase tracking-wider text-[12px] border-b border-slate-200">
+                <tr>
+                  <th className="py-3.5 px-4">PRN / Roll No</th>
+                  <th className="py-3.5 px-4">Student Dossier</th>
+                  <th className="py-3.5 px-4">Programme & Cohort</th>
+                  <th className="py-3.5 px-4">Attendance</th>
+                  <th className="py-3.5 px-4">Fee Ledger</th>
+                  <th className="py-3.5 px-4">Status</th>
+                  <th className="py-3.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-slate-700 bg-white">
+                {filteredStudents.map((std) => (
+                  <tr key={std.id} className="hover:bg-slate-50/90 transition-colors group">
+                    <td className="py-3.5 px-4 font-mono font-bold text-[13px] text-[#1657D9] rpihm-tabular">
+                      <Link href={`/modules/students/${std.id}`} className="hover:underline" title="Open 360° Student Dossier">
+                        {std.prn}
                       </Link>
-                      <div>
+                      {std.rollNumber && std.rollNumber !== std.prn && (
+                        <div className="font-mono font-normal text-[12px] text-slate-500 mt-0.5">
+                          {std.rollNumber}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center space-x-3">
                         <Link
                           href={`/modules/students/${std.id}`}
-                          className="font-bold text-slate-900 group-hover:text-[#1657D9] transition-colors hover:underline block"
+                          className="shrink-0"
+                          title="Open 360° Student Dossier"
                         >
-                          {std.fullName}
+                          <IdentityPhoto fullName={std.fullName} photoUrl={std.photoUrl} status={std.photoStatus} identityKind="students" identityId={std.id} size="md" />
                         </Link>
-                        <div className="text-[11px] text-slate-400">{std.email}</div>
+                        <div>
+                          <Link
+                            href={`/modules/students/${std.id}`}
+                            className="font-bold text-[14px] text-slate-900 group-hover:text-[#1657D9] transition-colors hover:underline block"
+                          >
+                            {std.fullName}
+                          </Link>
+                          <div className="text-[12px] text-slate-500">{std.email}</div>
+                        </div>
                       </div>
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <div className="font-medium text-slate-800">{std.programmeName}</div>
-                    <div className="text-[11px] text-slate-400">
-                      Semester {std.semester} • {std.yearGroup} ({std.division})
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <div className="flex items-center space-x-2">
-                      <span
-                        className={`font-semibold ${
-                          std.attendanceRate >= 85
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <div className="font-medium text-[14px] text-slate-800">{std.programmeName}</div>
+                      <div className="text-[12px] text-slate-500">
+                        Semester {std.semester} • {std.yearGroup} ({std.division})
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4 rpihm-tabular">
+                      <div className="flex items-center space-x-2">
+                        <span
+                          className={`font-semibold text-[13px] ${std.attendanceRate >= 85
                             ? "text-emerald-700"
                             : std.attendanceRate >= 75
-                            ? "text-amber-700"
-                            : "text-[#D92534]"
-                        }`}
-                      >
-                        {std.attendanceRate}%
-                      </span>
-                      <div className="w-16 h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${
-                            std.attendanceRate >= 85
+                              ? "text-amber-700"
+                              : "text-[#D92534]"
+                            }`}
+                        >
+                          {std.attendanceRate}%
+                        </span>
+                        <div className="w-16 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${std.attendanceRate >= 85
                               ? "bg-emerald-500"
                               : std.attendanceRate >= 75
-                              ? "bg-amber-500"
-                              : "bg-[#D92534]"
-                          }`}
-                          style={{ width: `${std.attendanceRate}%` }}
-                        ></div>
+                                ? "bg-amber-500"
+                                : "bg-[#D92534]"
+                              }`}
+                            style={{ width: `${std.attendanceRate}%` }}
+                          ></div>
+                        </div>
                       </div>
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <button
-                      type="button"
-                      onClick={() => setDetailStudent(std)}
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border cursor-pointer hover:opacity-80 transition-opacity ${
-                        std.feeStatus === "Paid"
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <button
+                        type="button"
+                        onClick={() => setDetailStudent(std)}
+                        className={`text-[12px] font-semibold px-2.5 py-0.5 rounded-full border cursor-pointer hover:opacity-85 transition-opacity ${std.feeStatus === "Paid"
                           ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                           : std.feeStatus === "Partial"
-                          ? "bg-amber-50 text-amber-700 border-amber-200"
-                          : std.feeStatus === "Pending"
-                          ? "bg-rose-50 text-rose-700 border-rose-200"
-                          : "bg-slate-100 text-slate-600 border-slate-200"
-                      }`}
-                      title="Inspect Financial Ledger in Quick Modal"
-                    >
-                      {std.feeStatus === "Paid"
-                        ? "Cleared"
-                        : std.feeStatus === "Partial"
-                        ? "Partial"
-                        : std.feeStatus === "Pending"
-                        ? "Pending"
-                        : "Not Invoiced"}
-                    </button>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getStatusBadge(
-                        std.enrollmentStatus
-                      )}`}
-                    >
-                      {std.enrollmentStatus}
+                            ? "bg-amber-50 text-amber-700 border-amber-200"
+                            : std.feeStatus === "Pending"
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                              : "bg-slate-100 text-slate-700 border-slate-200"
+                          }`}
+                        title="Inspect Financial Ledger in Quick Modal"
+                      >
+                        {std.feeStatus === "Paid"
+                          ? "Paid"
+                          : std.feeStatus === "Partial"
+                            ? "Partially paid"
+                            : std.feeStatus === "Pending"
+                              ? "Payment pending"
+                              : "Not Invoiced"}
+                      </button>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <span
+                        className={`text-[12px] font-semibold px-2.5 py-0.5 rounded-full border ${getStatusBadge(
+                          std.enrollmentStatus
+                        )}`}
+                      >
+                        {std.enrollmentStatus}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-right">
+                      <div className="flex items-center justify-end space-x-1.5">
+                        <Link
+                          href={`/modules/students/${std.id}`}
+                          className="p-2 rounded-lg text-[#1657D9] hover:bg-blue-50 transition-colors"
+                          title="Open Full 360° Dossier"
+                          aria-label={`Open dossier for ${std.fullName}`}
+                        >
+                          <Icon name="eye" className="h-4 w-4" />
+                        </Link>
+                        <a
+                          href={`/modules/finance?studentId=${std.id}`}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
+                          title="Collect Fee / Open Cashier POS"
+                        >
+                          <Icon name="credit-card" className="h-4 w-4" />
+                        </a>
+
+                        {canWrite && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormMode("edit");
+                              setFormStudent(std);
+                              setFormModalOpen(true);
+                            }}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                            title="Edit Record"
+                          >
+                            <Icon name="pencil" className="h-4 w-4" />
+                          </button>
+                        )}
+                        {canDelete ? (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteStudent(std)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-[#D92534] hover:bg-red-50 transition-colors cursor-pointer"
+                            title="Delete Record"
+                          >
+                            <Icon name="trash" className="h-4 w-4" />
+                          </button>
+                        ) : userRole === "ACADEMIC_ADMIN" ? (
+                          <button
+                            type="button"
+                            onClick={() => setRequestDeleteStudent(std)}
+                            className="p-1.5 rounded-lg text-amber-600 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                            title="Request Deletion (Principal Approval Required)"
+                          >
+                            <Icon name="shield-check" className="h-4 w-4" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Single Responsive Representation: Mobile Cards (<768px) */}
+        {!isDesktopView && (
+          <div className="divide-y divide-slate-100 bg-white">
+            {filteredStudents.map((std) => (
+              <div key={std.id} className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <IdentityPhoto fullName={std.fullName} photoUrl={std.photoUrl} status={std.photoStatus} identityKind="students" identityId={std.id} size="md" />
+                  <div className="min-w-0">
+                    <span className="font-mono text-[12px] font-bold text-[#1657D9] bg-blue-50 px-2 py-0.5 rounded border border-blue-100 rpihm-tabular">
+                      {std.prn}
                     </span>
-                  </td>
-                  <td className="py-3.5 px-4 text-right">
-                    <div className="flex items-center justify-end space-x-1.5">
-                      <Link
-                        href={`/modules/students/${std.id}`}
-                        className="p-1.5 rounded-lg text-[#1657D9] hover:bg-blue-50 transition-colors"
-                        title="Open Full 360° Dossier"
-                      >
-                        <Icon name="eye" className="h-4 w-4" />
-                      </Link>
-                      <a
-                        href={`/modules/finance?studentId=${std.id}`}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
-                        title="Collect Fee / Open Cashier POS"
-                      >
-                        <Icon name="credit-card" className="h-4 w-4" />
-                      </a>
-
-                      {canWrite && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFormMode("edit");
-                            setFormStudent(std);
-                            setFormModalOpen(true);
-                          }}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
-                          title="Edit Record"
-                        >
-                          <Icon name="pencil" className="h-4 w-4" />
-                        </button>
-                      )}
-                      {canDelete ? (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteStudent(std)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-[#D92534] hover:bg-red-50 transition-colors cursor-pointer"
-                          title="Delete Record"
-                        >
-                          <Icon name="trash" className="h-4 w-4" />
-                        </button>
-                      ) : userRole === "ACADEMIC_ADMIN" ? (
-                        <button
-                          type="button"
-                          onClick={() => setRequestDeleteStudent(std)}
-                          className="p-1.5 rounded-lg text-amber-600 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
-                          title="Request Deletion (Principal Approval Required)"
-                        >
-                          <Icon name="shield-check" className="h-4 w-4" />
-                        </button>
-                      ) : null}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Mobile Responsive Cards Register (Shown on mobile/small screens) */}
-        <div className="md:hidden divide-y divide-slate-100">
-          {filteredStudents.map((std) => (
-            <div key={std.id} className="p-4 space-y-3">
-              <div className="flex items-start justify-between">
-                <div>
-                  <span className="font-mono text-xs font-bold text-[#1657D9] bg-blue-50 px-2 py-0.5 rounded border border-blue-100">
-                    {std.prn}
-                  </span>
-                  <h3 className="text-sm font-bold text-slate-900 mt-1">{std.fullName}</h3>
-                  <p className="text-[11px] text-slate-500">{std.programmeName}</p>
-                </div>
-                <div className="flex items-center space-x-1">
+                    <h3 className="text-[15px] font-bold text-slate-900 mt-1 truncate">{std.fullName}</h3>
+                    <p className="text-[13px] text-slate-600 truncate">{std.programmeName}</p>
+                  </div>
                   <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getStatusBadge(
+                    className={`text-[12px] font-semibold px-2.5 py-0.5 rounded-full border shrink-0 ${getStatusBadge(
                       std.enrollmentStatus
                     )}`}
                   >
                     {std.enrollmentStatus}
                   </span>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                <div>
-                  <span className="text-[10px] text-slate-400 block">Semester & Div</span>
-                  <span className="font-medium text-slate-800">
-                    Sem {std.semester} • {std.yearGroup} ({std.division})
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block">Attendance</span>
-                  <span
-                    className={`font-semibold ${
-                      std.attendanceRate >= 85
+                <div className="grid grid-cols-2 gap-2.5 text-[13px] bg-slate-50 p-3 rounded-xl border border-slate-200/70">
+                  <div>
+                    <span className="text-[12px] text-slate-500 block">Semester & Div</span>
+                    <span className="font-semibold text-slate-800">
+                      Sem {std.semester} • {std.yearGroup} ({std.division})
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[12px] text-slate-500 block">Attendance</span>
+                    <span
+                      className={`font-semibold rpihm-tabular ${std.attendanceRate >= 85
                         ? "text-emerald-700"
                         : std.attendanceRate >= 75
-                        ? "text-amber-700"
-                        : "text-[#D92534]"
-                    }`}
-                  >
-                    {std.attendanceRate}%
-                  </span>
+                          ? "text-amber-700"
+                          : "text-[#D92534]"
+                        }`}
+                    >
+                      {std.attendanceRate}%
+                    </span>
+                  </div>
                 </div>
-              </div>
 
-              <div className="flex items-center justify-between pt-1">
-                <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${
-                  std.feeStatus === "Paid"
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className={`text-[12px] font-medium px-2.5 py-0.5 rounded-full border ${std.feeStatus === "Paid"
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                     : std.feeStatus === "Partial"
-                    ? "bg-amber-50 text-amber-700 border-amber-200"
-                    : std.feeStatus === "Pending"
-                    ? "bg-rose-50 text-rose-700 border-rose-200"
-                    : "bg-slate-100 text-slate-600 border-slate-200"
-                }`}>
-                  Fee: {std.feeStatus === "Paid" ? "Cleared" : std.feeStatus === "Partial" ? "Partial" : std.feeStatus === "Pending" ? "Pending" : "Not Invoiced"}
-                </span>
+                      ? "bg-amber-50 text-amber-700 border-amber-200"
+                      : std.feeStatus === "Pending"
+                        ? "bg-rose-50 text-rose-700 border-rose-200"
+                        : "bg-slate-100 text-slate-700 border-slate-200"
+                    }`}>
+                    Fee: {std.feeStatus === "Paid" ? "Cleared" : std.feeStatus === "Partial" ? "Partial" : std.feeStatus === "Pending" ? "Pending" : "Not Invoiced"}
+                  </span>
 
-                <div className="flex items-center space-x-1.5">
-                  <Link
-                    href={`/modules/students/${std.id}`}
-                    className="px-2.5 py-1.5 rounded-lg bg-blue-50 text-[#1657D9] text-xs font-semibold cursor-pointer border border-blue-200"
-                  >
-                    Dossier
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFormMode("edit");
-                      setFormStudent(std);
-                      setFormModalOpen(true);
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer border border-slate-200"
-                  >
-                    Edit
-                  </button>
-                  {canDelete ? (
-                    <button
-                      type="button"
-                      onClick={() => setDeleteStudent(std)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-[#D92534] cursor-pointer"
-                      title="Delete Record"
+                  <div className="flex items-center space-x-2">
+                    <Link
+                      href={`/modules/students/${std.id}`}
+                      className="rpihm-btn rpihm-btn-secondary px-3 py-1.5 min-h-[36px] text-[13px] text-[#1657D9]"
                     >
-                      <Icon name="trash" className="h-4 w-4" />
-                    </button>
-                  ) : userRole === "ACADEMIC_ADMIN" ? (
-                    <button
-                      type="button"
-                      onClick={() => setRequestDeleteStudent(std)}
-                      className="p-1.5 rounded-lg text-amber-600 hover:text-amber-700 cursor-pointer"
-                      title="Request Deletion (Principal Approval Required)"
-                    >
-                      <Icon name="shield-check" className="h-4 w-4" />
-                    </button>
-                  ) : null}
+                      Dossier
+                    </Link>
+                    {canWrite && (
+                      <TactileButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setFormMode("edit");
+                          setFormStudent(std);
+                          setFormModalOpen(true);
+                        }}
+                      >
+                        Edit
+                      </TactileButton>
+                    )}
+                    {canDelete ? (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteStudent(std)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-[#D92534] cursor-pointer"
+                        title="Delete Record"
+                      >
+                        <Icon name="trash" className="h-4 w-4" />
+                      </button>
+                    ) : userRole === "ACADEMIC_ADMIN" ? (
+                      <button
+                        type="button"
+                        onClick={() => setRequestDeleteStudent(std)}
+                        className="p-1.5 rounded-lg text-amber-600 hover:text-amber-700 cursor-pointer"
+                        title="Request Deletion (Principal Approval Required)"
+                      >
+                        <Icon name="shield-check" className="h-4 w-4" />
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
 
         {/* Empty / No Results States */}
         {filteredStudents.length === 0 && (
@@ -1346,6 +1394,8 @@ export const StudentsView: React.FC = () => {
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Modals */}
       <StudentDetailModal

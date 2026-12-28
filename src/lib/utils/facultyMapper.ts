@@ -34,6 +34,8 @@ export function mapStaffDbToRecord(dbStaff: StaffWithRelations): FacultyRecord {
   const totalWeeklyHours = dbStaff.teachingAssignments?.reduce((acc, ta) => acc + ta.weeklyHours, 0) || 0;
 
   return {
+    photoStatus: dbStaff.photoDocument?.status === "VERIFIED" && dbStaff.photoDocument.staffId === dbStaff.id ? "VERIFIED" : "NONE",
+    photoUrl: dbStaff.photoDocument?.status === "VERIFIED" && dbStaff.photoDocument.staffId === dbStaff.id ? `/api/faculty/${dbStaff.id}/photo` : null,
     id: dbStaff.id,
     staffId: dbStaff.employeeId,
     fullName: dbStaff.fullName,

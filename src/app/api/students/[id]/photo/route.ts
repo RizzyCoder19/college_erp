@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/roles";
+import { requireScopedStudent } from "@/lib/auth/programmeScope";
 import { getStorageProviderFor } from "@/lib/storage";
 
 /**
@@ -28,6 +29,9 @@ export async function GET(
       return NextResponse.json({ error: "Invalid or expired session." }, { status: 401 });
     }
     const user = session.user;
+    if (user.role === "ACADEMIC_ADMIN" && !(await requireScopedStudent(user, studentId)).success) {
+      return NextResponse.json({ error: "Access denied." }, { status: 403 });
+    }
 
     const isSelfStudent = user.role === "STUDENT_VIEWER" && Boolean(user.studentId) && user.studentId === studentId;
     const isAuthorizedAdmin = hasPermission(user.role, "VERIFY_STUDENT_DOCUMENTS");

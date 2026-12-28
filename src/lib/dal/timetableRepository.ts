@@ -1,6 +1,7 @@
 import prisma from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { Result } from "./types";
+import type { ProgrammeScope } from "@/lib/auth/programmeScope";
 import { assertWritableAcademicYear } from "@/lib/auth/academicYearContext";
 
 export interface CreateTimetableEntryDTO {
@@ -53,9 +54,11 @@ export class TimetableRepository {
   /**
    * Retrieves timetable entries matching criteria.
    */
-  static async getTimetable(filter: TimetableFilter = {}): Promise<Result<unknown[]>> {
+  static async getTimetable(filter: TimetableFilter = {}, scope?: ProgrammeScope): Promise<Result<unknown[]>> {
     try {
       const where: Prisma.TimetableEntryWhereInput = {};
+      if (scope) where.AND = [{ semester: { programmeId: { in: scope.programmeIds } } },
+        { subject: { semester: { programmeId: { in: scope.programmeIds } } } }];
 
       if (!filter.includeCancelled) {
         where.status = { not: "CANCELLED" };
@@ -103,7 +106,9 @@ export class TimetableRepository {
           subject: true,
           teachingAssignment: {
             include: {
-              staff: true,
+              staff: {
+                include: { photoDocument: { select: { staffId: true, status: true } } },
+              },
             },
           },
         },
@@ -113,7 +118,24 @@ export class TimetableRepository {
         ],
       });
 
-      return { success: true, data: entries };
+      const displayEntries = entries.map((entry) => {
+        const staff = entry.teachingAssignment?.staff;
+        if (!staff) return entry;
+        const { photoDocument, ...staffFields } = staff;
+        const verified = photoDocument?.status === "VERIFIED" && photoDocument.staffId === staff.id;
+        return {
+          ...entry,
+          teachingAssignment: {
+            ...entry.teachingAssignment,
+            staff: {
+              ...staffFields,
+              photoStatus: verified ? "VERIFIED" : "NONE",
+              photoUrl: verified ? `/api/faculty/${staff.id}/photo` : null,
+            },
+          },
+        };
+      });
+      return { success: true, data: displayEntries };
     } catch (err: unknown) {
       return {
         success: false,
@@ -204,12 +226,27 @@ export class TimetableRepository {
         code: "ASSIGNMENT_DIVISION_MISMATCH",
       };
     }
+    if (assignment.divisionId && !dto.divisionId) {
+      return {
+        valid: false,
+        error: `Teaching assignment is restricted to "${assignment.division?.name}", so it cannot be scheduled as a cohort-wide entry.`,
+        code: "ASSIGNMENT_DIVISION_MISMATCH",
+      };
+    }
+    if (dto.academicYearId && assignment.academicYearId && assignment.academicYearId !== dto.academicYearId) {
+      return {
+        valid: false,
+        error: "Teaching assignment belongs to a different academic year than the timetable entry.",
+        code: "ASSIGNMENT_YEAR_MISMATCH",
+      };
+    }
 
-    // 6. OVERLAP CONFLICT DETECTION on the same dayOfWeek (excluding cancelled & self)
+    // 6. OVERLAP CONFLICT DETECTION on the same dayOfWeek within the same academic year (excluding cancelled & self)
     const existingEntriesOnDay = await prisma.timetableEntry.findMany({
       where: {
         dayOfWeek: dto.dayOfWeek.toUpperCase(),
         status: { not: "CANCELLED" },
+        ...(dto.academicYearId ? { academicYearId: dto.academicYearId } : {}),
         id: excludeEntryId ? { not: excludeEntryId } : undefined,
       },
       include: {
@@ -294,7 +331,10 @@ export class TimetableRepository {
         };
       }
 
-      const validation = await this.validateAndCheckConflicts(dto);
+      const validation = await this.validateAndCheckConflicts({
+        ...dto,
+        academicYearId: ayGuard.data.id,
+      });
       if (!validation.valid) {
         return {
           success: false,
@@ -351,6 +391,7 @@ export class TimetableRepository {
 
       // Merge dto with existing values for validation
       const mergedDTO: CreateTimetableEntryDTO = {
+        academicYearId: existing.academicYearId,
         semesterId: dto.semesterId || existing.semesterId,
         divisionId: dto.divisionId !== undefined ? dto.divisionId : existing.divisionId,
         subjectId: dto.subjectId || existing.subjectId,

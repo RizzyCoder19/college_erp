@@ -495,6 +495,10 @@ export class CalendarService {
         return { success: false, error: "Archived events cannot be modified.", code: "EVENT_ARCHIVED" };
       }
 
+      if (input.eventType !== undefined && !VALID_EVENT_TYPES.has(input.eventType)) {
+        return { success: false, error: `Invalid event type: '${input.eventType}'.`, code: "INVALID_EVENT_TYPE" };
+      }
+
       let audience = existing.targetAudience as TargetAudience;
       let departmentId = existing.departmentId;
 
@@ -504,6 +508,12 @@ export class CalendarService {
         const audienceRes = this.validateAudienceAndDepartment(targetAud, targetDept);
         if (!audienceRes.success || !audienceRes.data) {
           return { success: false, error: audienceRes.error, code: audienceRes.code };
+        }
+        if (audienceRes.data.departmentId) {
+          const deptExists = await prisma.department.findUnique({ where: { id: audienceRes.data.departmentId } });
+          if (!deptExists) {
+            return { success: false, error: "Referenced department does not exist.", code: "DEPARTMENT_NOT_FOUND" };
+          }
         }
         audience = audienceRes.data.targetAudience;
         departmentId = audienceRes.data.departmentId;
@@ -595,6 +605,10 @@ export class CalendarService {
       const existingRes = await CalendarRepository.findById(id);
       if (!existingRes.success || !existingRes.data) {
         return { success: false, error: "Event not found.", code: "NOT_FOUND" };
+      }
+
+      if (existingRes.data.status === "ARCHIVED") {
+        return { success: false, error: "Archived events cannot be cancelled.", code: "EVENT_ARCHIVED" };
       }
 
       if (existingRes.data.status === "CANCELLED") {

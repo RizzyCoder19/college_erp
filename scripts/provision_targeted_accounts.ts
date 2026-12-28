@@ -44,8 +44,8 @@ async function main() {
 
   // STEP 2: Generate secure credentials
   console.log("[STEP 2: Credential Generation]");
-  const khanPassword = "KhanUmar_2026!kS9xQ7";
-  const sahayaPassword = "JeicySahaya_2026!vT4wZ8";
+  const khanPassword = process.env.PROVISION_STUDENT_PASSWORD; if (!khanPassword) throw new Error("PROVISION_STUDENT_PASSWORD env var is required.");
+  const sahayaPassword = process.env.PROVISION_FACULTY_PASSWORD; if (!sahayaPassword) throw new Error("PROVISION_FACULTY_PASSWORD env var is required.");
 
   const khanHash = hashPassword(khanPassword);
   const sahayaHash = hashPassword(sahayaPassword);
@@ -53,11 +53,11 @@ async function main() {
 
   // Target IDs and Details
   const khanStudentId = "a82797f8-ae30-42a6-ace7-c1aea744e7e8";
-  const khanEmail = "khan.umar.26@rpihm.ac.in";
+  const khanEmail = process.env.PROVISION_STUDENT_EMAIL; if (!khanEmail) throw new Error("PROVISION_STUDENT_EMAIL env var is required.");
   const khanUserAccountId = uuidv4();
 
   const sahayaStaffId = uuidv4();
-  const sahayaEmail = "j.sahaya@sample.rpihm.ac.in";
+  const sahayaEmail = process.env.PROVISION_FACULTY_EMAIL; if (!sahayaEmail) throw new Error("PROVISION_FACULTY_EMAIL env var is required.");
   const sahayaEmployeeId = "RPIHM-FAC-075";
   const sahayaDepartmentId = "055f71a9-5d76-43a8-9b0e-4d46248d9898"; // Technology & Computing
   const sahayaAssignmentId = uuidv4();

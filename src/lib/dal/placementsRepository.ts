@@ -1,4 +1,5 @@
 import prisma from "@/lib/db";
+import type { ProgrammeScope } from "@/lib/auth/programmeScope";
 import { Result } from "./types";
 
 export interface PlacementOverviewDTO {
@@ -61,10 +62,11 @@ export interface PlacementOverviewDTO {
 }
 
 const VALID_DRIVE_STATUSES = ["DRAFT", "OPEN", "CLOSED", "COMPLETED", "CANCELLED"] as const;
+const VALID_EMPLOYER_STATUSES = ["ACTIVE", "INACTIVE"] as const;
 const VALID_APP_STATUSES = ["APPLIED", "SHORTLISTED", "INTERVIEWING", "SELECTED", "REJECTED", "WITHDRAWN"] as const;
 
 export class PlacementsRepository {
-  static async getOverview(academicYearCode?: string): Promise<Result<PlacementOverviewDTO>> {
+  static async getOverview(academicYearCode?: string, scope?: ProgrammeScope): Promise<Result<PlacementOverviewDTO>> {
     try {
       let ayId: string | undefined;
       if (academicYearCode) {
@@ -82,16 +84,15 @@ export class PlacementsRepository {
           include: {
             employer: { select: { name: true } },
             academicYear: { select: { code: true } },
-            applications: { select: { status: true } },
+            applications: { ...(scope ? { where: { studentId: { in: scope.studentIds } } } : {}), select: { status: true } },
           },
           orderBy: { createdAt: "desc" },
         }),
         prisma.placementApplication.findMany({
-          where: ayId
-            ? {
-                drive: { OR: [{ academicYearId: ayId }, { academicYearId: null }] },
-              }
-            : undefined,
+          where: {
+            ...(ayId ? { drive: { OR: [{ academicYearId: ayId }, { academicYearId: null }] } } : {}),
+            ...(scope ? { studentId: { in: scope.studentIds } } : {}),
+          },
           include: {
             drive: { select: { title: true, employer: { select: { name: true } } } },
             student: { select: { fullName: true, prn: true } },
@@ -216,6 +217,8 @@ export class PlacementsRepository {
     description?: string;
     location?: string;
     packageRange?: string;
+    applicationDeadline?: string | Date | null;
+    driveDate?: string | Date | null;
     minCgpa?: number | null;
     maxBacklogs?: number | null;
     minAttendancePct?: number | null;
@@ -248,6 +251,15 @@ export class PlacementsRepository {
         academicYearId = ay?.id ?? null;
       }
 
+      const parsedDeadline = input.applicationDeadline ? new Date(input.applicationDeadline) : null;
+      const parsedDriveDate = input.driveDate ? new Date(input.driveDate) : null;
+      if (parsedDeadline && Number.isNaN(parsedDeadline.getTime())) {
+        return { success: false, error: "Invalid application deadline date.", code: "VALIDATION_ERROR" };
+      }
+      if (parsedDriveDate && Number.isNaN(parsedDriveDate.getTime())) {
+        return { success: false, error: "Invalid drive date.", code: "VALIDATION_ERROR" };
+      }
+
       const created = await prisma.placementDrive.create({
         data: {
           employerId: input.employerId,
@@ -257,6 +269,8 @@ export class PlacementsRepository {
           description: input.description?.trim() || null,
           location: input.location?.trim() || null,
           packageRange: input.packageRange?.trim() || null,
+          applicationDeadline: parsedDeadline,
+          driveDate: parsedDriveDate,
           minCgpa: input.minCgpa ?? null,
           maxBacklogs: input.maxBacklogs ?? null,
           minAttendancePct: input.minAttendancePct ?? null,
@@ -287,8 +301,8 @@ export class PlacementsRepository {
       ]);
       if (!drive) return { success: false, error: "Placement drive not found.", code: "NOT_FOUND" };
       if (!student) return { success: false, error: "Student not found.", code: "NOT_FOUND" };
-      if (drive.status === "CANCELLED" || drive.status === "CLOSED") {
-        return { success: false, error: `Cannot apply to a ${drive.status} placement drive.`, code: "INVALID_STATE" };
+      if (drive.status !== "OPEN") {
+        return { success: false, error: `Cannot apply to a ${drive.status} placement drive. Only OPEN drives accept applications.`, code: "INVALID_STATE" };
       }
 
       const existing = await prisma.placementApplication.findUnique({
@@ -309,8 +323,88 @@ export class PlacementsRepository {
       });
       return { success: true, data: created };
     } catch (err) {
+      const code = typeof err === "object" && err !== null && "code" in err ? String((err as { code?: unknown }).code) : "";
+      if (code === "P2002") {
+        return { success: false, error: "This student has already applied to this placement drive.", code: "DUPLICATE" };
+      }
       console.error("[PlacementsRepository.createApplication]", err);
       return { success: false, error: "Failed to record placement application.", code: "DATABASE_ERROR" };
+    }
+  }
+
+  static async updateDriveStatus(input: {
+    driveId: string;
+    status: string;
+  }): Promise<Result<{ id: string; status: string }>> {
+    const status = (input.status || "").toUpperCase();
+    if (!(VALID_DRIVE_STATUSES as readonly string[]).includes(status)) {
+      return { success: false, error: `Invalid drive status '${status}'.`, code: "VALIDATION_ERROR" };
+    }
+    try {
+      const existing = await prisma.placementDrive.findUnique({ where: { id: input.driveId }, select: { id: true, status: true } });
+      if (!existing) return { success: false, error: "Placement drive not found.", code: "NOT_FOUND" };
+      if ((existing.status === "CANCELLED" || existing.status === "COMPLETED") && status !== existing.status) {
+        return {
+          success: false,
+          error: `Placement drive in terminal status '${existing.status}' cannot transition to '${status}'.`,
+          code: "INVALID_STATE",
+        };
+      }
+
+      const updated = await prisma.placementDrive.update({
+        where: { id: input.driveId },
+        data: { status },
+        select: { id: true, status: true },
+      });
+      return { success: true, data: updated };
+    } catch (err) {
+      console.error("[PlacementsRepository.updateDriveStatus]", err);
+      return { success: false, error: "Failed to update placement drive status.", code: "DATABASE_ERROR" };
+    }
+  }
+
+  static async updateEmployerStatus(input: {
+    employerId: string;
+    status: string;
+  }): Promise<Result<{ id: string; status: string }>> {
+    const status = (input.status || "").toUpperCase();
+    if (!(VALID_EMPLOYER_STATUSES as readonly string[]).includes(status)) {
+      return { success: false, error: `Invalid employer status '${status}'.`, code: "VALIDATION_ERROR" };
+    }
+    try {
+      const updated = await prisma.employer.update({
+        where: { id: input.employerId },
+        data: { status },
+        select: { id: true, status: true },
+      });
+      return { success: true, data: updated };
+    } catch (err) {
+      console.error("[PlacementsRepository.updateEmployerStatus]", err);
+      return { success: false, error: "Failed to update employer status.", code: "DATABASE_ERROR" };
+    }
+  }
+
+  static async listStudentOptions(query?: string, scope?: ProgrammeScope): Promise<Result<Array<{ id: string; fullName: string; prn: string; status: string }>>> {
+    try {
+      const q = query?.trim();
+      const students = await prisma.student.findMany({
+        where: {
+          ...(scope ? { id: { in: scope.studentIds } } : {}),
+          ...(q ? {
+              OR: [
+                { fullName: { contains: q } },
+                { prn: { contains: q } },
+              ],
+            } : {}),
+        },
+        select: { id: true, fullName: true, prn: true, status: true },
+        orderBy: { fullName: "asc" },
+        take: 50,
+      });
+      return { success: true, data: students };
+    } catch (err) {
+      console.error("[PlacementsRepository.listStudentOptions]", err);
+      return { success: false, error: "Failed to load student directory options.", code: "DATABASE_ERROR" };
     }
   }
 
@@ -325,6 +419,16 @@ export class PlacementsRepository {
       return { success: false, error: `Invalid application status '${status}'.`, code: "VALIDATION_ERROR" };
     }
     try {
+      const existing = await prisma.placementApplication.findUnique({ where: { id: input.applicationId }, select: { id: true, status: true } });
+      if (!existing) return { success: false, error: "Placement application not found.", code: "NOT_FOUND" };
+      if ((existing.status === "WITHDRAWN" || existing.status === "REJECTED") && status !== existing.status) {
+        return {
+          success: false,
+          error: `Application in terminal status '${existing.status}' cannot transition to '${status}'.`,
+          code: "INVALID_STATE",
+        };
+      }
+
       const updated = await prisma.placementApplication.update({
         where: { id: input.applicationId },
         data: {

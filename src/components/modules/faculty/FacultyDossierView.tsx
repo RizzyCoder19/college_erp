@@ -238,9 +238,11 @@ export const FacultyDossierView: React.FC<FacultyDossierViewProps> = ({ staffId 
           <div className="flex items-start sm:items-center gap-4">
             <IdentityPhoto
               fullName={staff.fullName}
+              identityKind="faculty"
+              identityId={staff.id}
               photoUrl={photoState?.verifiedPhotoUrl ?? null}
               status={photoState?.status ?? "NONE"}
-              size="lg"
+              size="xl"
               showStatusPill={Boolean(photoState && photoState.status !== "NONE")}
             />
             <div className="min-w-0">

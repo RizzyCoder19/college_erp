@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { Icon } from "@/components/common/Icon";
 import { NoticeDTO } from "@/lib/dal/noticesRepository";
 import { recordReadReceiptAction, acknowledgeNoticeAction } from "@/lib/actions/notices";
+import { confirmNoticeRead } from "@/lib/utils/optimisticNoticeRead";
 
 interface RecipientNoticeDetailModalProps {
   isOpen: boolean;
@@ -24,17 +25,22 @@ export const RecipientNoticeDetailModal: React.FC<RecipientNoticeDetailModalProp
   const [isAcknowledging, setIsAcknowledging] = useState(false);
   const [ackError, setAckError] = useState<string | null>(null);
   const [ackSuccessMsg, setAckSuccessMsg] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const pendingReads = React.useRef(new Set<string>());
 
   // Idempotently record read receipt on modal open
   useEffect(() => {
     if (!isOpen || !notice) return;
 
-    if (!notice.isRead) {
-      recordReadReceiptAction(notice.id)
-        .then((res) => {
-          if (res.success) {
+    if (!notice.isRead && !pendingReads.current.has(notice.id)) {
+      pendingReads.current.add(notice.id);
+      setReadError(null);
+      void confirmNoticeRead(
+        () => recordReadReceiptAction(notice.id),
+        () => setLocalNotice((prev) => prev?.id === notice.id ? { ...prev, isRead: true } : prev),
+        () => {
             setLocalNotice((prev) =>
-              prev ? { ...prev, isRead: true, readAt: new Date() } : null
+              prev?.id === notice.id ? { ...prev, isRead: true, readAt: new Date() } : prev
             );
             if (onNoticeUpdated) {
               onNoticeUpdated({ ...notice, isRead: true, readAt: new Date() });
@@ -42,11 +48,13 @@ export const RecipientNoticeDetailModal: React.FC<RecipientNoticeDetailModalProp
             if (typeof window !== "undefined") {
               window.dispatchEvent(new CustomEvent("campusos:notice-state-changed"));
             }
-          }
-        })
-        .catch((err) => {
-          console.warn("[Notice Read Receipt Warning]:", err);
-        });
+        },
+        (message) => {
+          setLocalNotice((prev) => prev?.id === notice.id ? { ...prev, isRead: false } : prev);
+          setReadError(message);
+        }
+      )
+        .finally(() => { pendingReads.current.delete(notice.id); });
     }
   }, [isOpen, notice, onNoticeUpdated]);
 
@@ -126,6 +134,7 @@ export const RecipientNoticeDetailModal: React.FC<RecipientNoticeDetailModalProp
 
         {/* Modal Body / Institutional Circular Sheet */}
         <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-6 text-xs text-slate-800">
+          {readError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">{readError}</p>}
           {/* Institutional Letterhead Heading */}
           <div className="border-b-2 border-slate-900 pb-5 text-center space-y-1">
             <h2 className="text-sm font-bold tracking-widest text-[#0B1528] uppercase font-serif">

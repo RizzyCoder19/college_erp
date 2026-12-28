@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
 import { IdentityPhoto } from "@/components/common/IdentityPhoto";
+import { TactileButton } from "@/components/ui/tactile";
+import { GlassSurface } from "@/components/ui/glass";
 import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 import { getStudentDossierAction, updateStudentAction } from "@/lib/actions/students";
 import {
@@ -420,50 +422,58 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
         </Link>
       </div>
 
-      {/* Main Student Header Card */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
+      {/* Main Student Header Card (Selective Glass Surface + Tactile Controls) */}
+      <GlassSurface
+        intensity="strong"
+        refraction={false}
+        fallbackMode="frosted"
+        radius={16}
+        className="p-6 shadow-[var(--rpihm-depth-raised)] border border-slate-200/80"
+      >
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           {/* Avatar and Identity */}
           <div className="flex items-start sm:items-center space-x-4">
             <IdentityPhoto
               fullName={student.fullName}
+              identityKind="students"
+              identityId={student.id}
               photoUrl={photoState?.verifiedPhotoUrl ?? null}
               status={photoState?.status ?? "NONE"}
-              size="lg"
+              size="xl"
               showStatusPill={Boolean(photoState && photoState.status !== "NONE")}
             />
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
                   {student.fullName}
                 </h1>
                 {selectedYearCode && (
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                  <span className="text-[12px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
                     Viewing AY {selectedYearCode}
                     {currentYear && currentYear.code === selectedYearCode ? " (Current)" : ""}
                   </span>
                 )}
                 <span
-                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                  className={`text-[12px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${
                     student.status === "ACTIVE"
                       ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                       : student.status === "ON_LEAVE"
                       ? "bg-amber-50 text-amber-700 border-amber-200"
-                      : "bg-slate-100 text-slate-600 border-slate-200"
+                      : "bg-slate-100 text-slate-700 border-slate-200"
                   }`}
                 >
                   {student.status}
                 </span>
                 {activePlacement?.hasAnomaly && (
-                  <span className="inline-flex items-center space-x-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-[#D92534] border border-rose-200">
-                    <Icon name="exclamation-triangle" className="h-3 w-3" />
+                  <span className="inline-flex items-center space-x-1 text-[12px] font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-[#D92534] border border-rose-200">
+                    <Icon name="exclamation-triangle" className="h-3.5 w-3.5" />
                     <span>Hierarchy Mismatch</span>
                   </span>
                 )}
               </div>
 
               {/* Badges strip */}
-              <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 mt-2.5 text-[13px]">
                 <button
                   type="button"
                   onClick={() => {
@@ -472,23 +482,23 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                   }}
                   title="Click to copy PRN"
                   aria-label={`Copy PRN ${student.prn}`}
-                  className="font-mono font-semibold px-2.5 py-0.5 rounded-md bg-blue-50 text-[#1657D9] border border-blue-200 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors cursor-pointer"
+                  className="font-mono font-semibold px-2.5 py-0.5 rounded-md bg-blue-50 text-[#1657D9] border border-blue-200 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors cursor-pointer rpihm-tabular"
                 >
                   PRN: {student.prn}
                 </button>
                 {student.rollNumber && (
-                  <span className="font-mono text-slate-600 px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-200">
+                  <span className="font-mono text-slate-700 px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 rpihm-tabular">
                     Roll: {student.rollNumber}
                   </span>
                 )}
                 <span className="text-slate-400 hidden sm:inline">•</span>
-                <span className="font-medium text-slate-700">
+                <span className="font-semibold text-slate-800">
                   {activePlacement
                     ? `${activePlacement.programmeName} (${activePlacement.programmeCode})`
                     : "No Programme Enrolled"}
                 </span>
                 {activePlacement && (
-                  <span className="text-slate-600 bg-slate-50 px-2 py-0.5 rounded border border-slate-200 font-medium">
+                  <span className="text-slate-700 bg-slate-50 px-2.5 py-0.5 rounded-md border border-slate-200 font-medium">
                     Sem {activePlacement.semesterNumber} • {activePlacement.divisionName}
                   </span>
                 )}
@@ -496,13 +506,13 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
             </div>
           </div>
 
-          {/* Quick Header Actions (Primary: Upload/Replace Photo; Secondary: Placement, Edit, Refresh) */}
+          {/* Quick Header Actions (Tactile Controls) */}
           <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-center">
             {canWrite && (
               <>
                 <label
                   title="Upload a JPEG or PNG photograph (max 2 MB). Newly uploaded photos require verification."
-                  className="inline-flex items-center space-x-1.5 rounded-xl bg-[#0F2447] text-white px-3.5 py-2 text-xs font-semibold shadow-xs hover:bg-[#1a3461] focus-within:ring-2 focus-within:ring-blue-500 transition-colors cursor-pointer"
+                  className="rpihm-btn rpihm-btn-primary px-3.5 py-2 min-h-[38px] text-[13px] cursor-pointer"
                 >
                   <Icon name="arrow-up-tray" className="h-3.5 w-3.5" />
                   <span>{photoUploading ? "Uploading..." : photoState?.status === "VERIFIED" ? "Replace Photo" : "Upload Photo"}</span>
@@ -515,34 +525,34 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                     onChange={handlePhotoUpload}
                   />
                 </label>
-                <button
-                  type="button"
+                <TactileButton
+                  variant="secondary"
+                  size="sm"
                   onClick={() => setIsEditModalOpen(true)}
-                  className="inline-flex items-center space-x-1.5 rounded-xl border border-slate-200 bg-white text-slate-800 px-3 py-2 text-xs font-semibold hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors cursor-pointer"
                 >
                   <Icon name="arrow-path" className="h-3.5 w-3.5" />
                   <span>Progress Placement</span>
-                </button>
-                <button
-                  type="button"
+                </TactileButton>
+                <TactileButton
+                  variant="primary"
+                  size="sm"
                   onClick={() => setIsEditModalOpen(true)}
-                  className="inline-flex items-center space-x-1.5 rounded-xl bg-slate-900 text-white px-3.5 py-2 text-xs font-semibold shadow-xs hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <Icon name="pencil" className="h-3.5 w-3.5" />
                   <span>Edit Profile</span>
-                </button>
+                </TactileButton>
               </>
             )}
 
-            <button
-              type="button"
+            <TactileButton
+              variant="secondary"
+              size="sm"
               onClick={loadDossier}
-              className="inline-flex items-center space-x-1.5 rounded-xl bg-slate-100 text-slate-700 px-3 py-2 text-xs font-semibold hover:bg-slate-200 transition-colors cursor-pointer"
               title="Refresh Dossier Records"
             >
               <Icon name="arrow-path" className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Refresh</span>
-            </button>
+            </TactileButton>
           </div>
         </div>
 
@@ -613,13 +623,13 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
             <div>
               <strong className="font-semibold text-rose-900">Enrolment Hierarchy Alert: </strong>
               <span>{activePlacement.anomalyDescription}</span>
-              <p className="mt-0.5 text-[11px] text-rose-700">
+              <p className="mt-0.5 text-[12px] text-rose-700">
                 Action required: An administrator should update this student&apos;s active placement to a valid division belonging to the assigned semester.
               </p>
             </div>
           </div>
         )}
-      </div>
+      </GlassSurface>
 
       {/* 5-Tab Navigation Bar */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs px-2 sm:px-4">

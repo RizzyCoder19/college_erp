@@ -79,8 +79,8 @@ console.log("--- SUITE 1: Dynamic Grid Time Bounds Computation ---");
   assert(defaultBounds.totalMinutes === 600, "Default total span is 600 mins (10 hours)");
   assert(
     defaultBounds.hourlyMarkers.length === 11 &&
-      defaultBounds.hourlyMarkers[0] === "08:00" &&
-      defaultBounds.hourlyMarkers[10] === "18:00",
+    defaultBounds.hourlyMarkers[0] === "08:00" &&
+    defaultBounds.hourlyMarkers[10] === "18:00",
     "Default bounds generate 11 hourly markers (08:00 to 18:00)"
   );
 
@@ -313,8 +313,8 @@ console.log("\n--- SUITE 4: Grounded Room Suggestion Extraction ---");
   assert(suggestions.length === 3, "Extracted exactly 3 unique valid rooms");
   assert(
     suggestions[0] === "Basic Training Kitchen 1" &&
-      suggestions[1] === "Quantity Food Kitchen" &&
-      suggestions[2] === "Room 201",
+    suggestions[1] === "Quantity Food Kitchen" &&
+    suggestions[2] === "Room 201",
     "Rooms are deduplicated, cleaned, and sorted alphabetically"
   );
 

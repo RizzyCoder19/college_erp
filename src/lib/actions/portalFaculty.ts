@@ -331,19 +331,21 @@ export async function getFacultySelfTeachingAssignments(
   const { staffId } = authRes.data;
 
   try {
-    let ayFilterId: string | undefined;
-    if (academicYearCode && academicYearCode.trim()) {
-      const resolved = await resolveViewingAcademicYear(academicYearCode);
-      if (!resolved) {
-        return { success: false, error: "Invalid academic year selected.", code: "INVALID_ACADEMIC_YEAR" };
-      }
-      ayFilterId = resolved.id;
+    const resolved = await resolveViewingAcademicYear(academicYearCode);
+    if (academicYearCode && academicYearCode.trim() && !resolved) {
+      return { success: false, error: "Invalid academic year selected.", code: "INVALID_ACADEMIC_YEAR" };
     }
+    const ayFilterId = resolved?.id;
+    const isCurrentAy = Boolean(resolved?.isCurrent);
 
     const assignments = await prisma.teachingAssignment.findMany({
       where: {
         staffId,
-        ...(ayFilterId ? { academicYearId: ayFilterId } : {}),
+        ...(ayFilterId
+          ? isCurrentAy
+            ? { OR: [{ academicYearId: ayFilterId }, { academicYearId: null }] }
+            : { academicYearId: ayFilterId }
+          : {}),
       },
       include: {
         subject: {
@@ -366,11 +368,13 @@ export async function getFacultySelfTeachingAssignments(
     const dtoList: FacultyTeachingAssignmentDTO[] = [];
 
     for (const a of assignments) {
-      // Count active enrolled students in this specific division or semester cohort
+      // Count active enrolled students in this specific assignment's academic year, semester, and division
+      const targetAyId = a.academicYearId || ayFilterId;
       const enrolledCount = await prisma.enrolment.count({
         where: {
           semesterId: a.subject.semesterId,
           ...(a.divisionId ? { divisionId: a.divisionId } : {}),
+          ...(targetAyId ? { academicYearId: targetAyId } : {}),
           status: "ENROLLED",
         },
       });
@@ -419,14 +423,11 @@ export async function getFacultySelfTimetable(
   const { staffId } = authRes.data;
 
   try {
-    let ayFilterId: string | undefined;
-    if (academicYearCode && academicYearCode.trim()) {
-      const resolved = await resolveViewingAcademicYear(academicYearCode);
-      if (!resolved) {
-        return { success: false, error: "Invalid academic year selected.", code: "INVALID_ACADEMIC_YEAR" };
-      }
-      ayFilterId = resolved.id;
+    const resolved = await resolveViewingAcademicYear(academicYearCode);
+    if (academicYearCode && academicYearCode.trim() && !resolved) {
+      return { success: false, error: "Invalid academic year selected.", code: "INVALID_ACADEMIC_YEAR" };
     }
+    const ayFilterId = resolved?.id;
 
     const filter: TimetableFilter = {
       staffId,
@@ -562,7 +563,9 @@ export async function getFacultyClassRoster(
     // 2. Query division cohort via AttendanceRepository
     const cohortRes = await AttendanceRepository.getCohortForSession(
       assignment.subject.semesterId,
-      assignment.divisionId || undefined
+      assignment.divisionId || undefined,
+      undefined,
+      assignment.academicYearId
     );
 
     if (!cohortRes.success || !Array.isArray(cohortRes.data)) {
@@ -630,14 +633,11 @@ export async function getFacultyAttendanceSessions(
   const { staffId } = authRes.data;
 
   try {
-    let ayFilterId: string | undefined;
-    if (academicYearCode && academicYearCode.trim()) {
-      const resolved = await resolveViewingAcademicYear(academicYearCode);
-      if (!resolved) {
-        return { success: false, error: "Invalid academic year selected.", code: "INVALID_ACADEMIC_YEAR" };
-      }
-      ayFilterId = resolved.id;
+    const resolved = await resolveViewingAcademicYear(academicYearCode);
+    if (academicYearCode && academicYearCode.trim() && !resolved) {
+      return { success: false, error: "Invalid academic year selected.", code: "INVALID_ACADEMIC_YEAR" };
     }
+    const ayFilterId = resolved?.id;
 
     const sessionsRes = await AttendanceRepository.getAttendanceSessions({
       facultyId: staffId,
@@ -857,7 +857,9 @@ export async function recordFacultyAttendanceSessionAction(
     // 2. Load active cohort to map studentId to enrolmentId and prevent cross-cohort tampering
     const cohortRes = await AttendanceRepository.getCohortForSession(
       assignment.subject.semesterId,
-      assignment.divisionId || undefined
+      assignment.divisionId || undefined,
+      undefined,
+      assignment.academicYearId
     );
 
     if (!cohortRes.success || !Array.isArray(cohortRes.data)) {
@@ -980,6 +982,7 @@ export async function recordFacultyAttendanceSessionAction(
         where: {
           subjectId: assignment.subjectId,
           divisionId: assignment.divisionId || null,
+          ...(assignment.academicYearId ? { academicYearId: assignment.academicYearId } : {}),
           sessionDate: sessionDateUtc,
           startTime: input.startTime,
           status: { not: "CANCELLED" },
@@ -994,8 +997,9 @@ export async function recordFacultyAttendanceSessionAction(
       }
     }
 
-    // 4. Delegate to AttendanceRepository for atomic execution
+    // 4. Delegate to AttendanceRepository for atomic execution (preserving assignment academic year)
     const saveRes = await AttendanceRepository.recordAttendanceSession({
+      academicYearId: assignment.academicYearId,
       timetableEntryId: input.timetableEntryId || null,
       semesterId: assignment.subject.semesterId,
       divisionId: assignment.divisionId || null,

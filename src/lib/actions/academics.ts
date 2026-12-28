@@ -24,6 +24,7 @@ import { AcademicMasterService } from "@/lib/services/academicMasterService";
 import { getUnmappedLegacyAcademicYearSummary } from "@/lib/auth/academicYearContext";
 import { requireAuth, requirePermission } from "@/lib/auth/guards";
 import { Result } from "@/lib/dal/types";
+import { getProgrammeScope, requireScopedAcademicEntity, scopeDenied } from "@/lib/auth/programmeScope";
 
 // =============================================================================
 // READ ACTIONS (Authenticated)
@@ -55,32 +56,42 @@ export async function getDepartmentsAction() {
 
 export async function getProgrammesAction(departmentId?: string) {
   const guard = await requireAuth();
-  if (!guard.success) return guard as Result<never>;
-  return AcademicRepository.getProgrammes(departmentId);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return AcademicRepository.getProgrammes(departmentId, scope.data ?? undefined);
 }
 
 export async function getProgrammeDetailsAction(programmeId: string) {
   const guard = await requireAuth();
-  if (!guard.success) return guard as Result<never>;
-  return AcademicRepository.getProgrammeDetails(programmeId);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success || !(await requireScopedAcademicEntity(guard.data, "Programme", programmeId)).success) return scopeDenied();
+  return AcademicRepository.getProgrammeDetails(programmeId, scope.data ?? undefined);
 }
 
 export async function getSemestersAction(programmeId?: string) {
   const guard = await requireAuth();
-  if (!guard.success) return guard as Result<never>;
-  return AcademicRepository.getSemesters(programmeId);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return AcademicRepository.getSemesters(programmeId, scope.data ?? undefined);
 }
 
 export async function getSubjectsAction(semesterId?: string) {
   const guard = await requireAuth();
-  if (!guard.success) return guard as Result<never>;
-  return AcademicRepository.getSubjects(semesterId);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return AcademicRepository.getSubjects(semesterId, scope.data ?? undefined);
 }
 
 export async function getDivisionsAction(semesterId?: string) {
   const guard = await requireAuth();
-  if (!guard.success) return guard as Result<never>;
-  return AcademicRepository.getDivisions(semesterId);
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const scope = await getProgrammeScope(guard.data);
+  if (!scope.success) return scopeDenied();
+  return AcademicRepository.getDivisions(semesterId, scope.data ?? undefined);
 }
 
 // =============================================================================
@@ -90,12 +101,14 @@ export async function getDivisionsAction(semesterId?: string) {
 export async function createAcademicYearAction(dto: CreateAcademicYearDTO) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "ACADEMIC_ADMIN") return scopeDenied();
   return AcademicMasterService.createAcademicYear(dto, guard.data);
 }
 
 export async function updateAcademicYearAction(id: string, dto: UpdateAcademicYearDTO) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "ACADEMIC_ADMIN") return scopeDenied();
   return AcademicMasterService.updateAcademicYear(id, dto, guard.data);
 }
 
@@ -125,12 +138,14 @@ export async function deleteAcademicYearAction(id: string) {
 export async function createDepartmentAction(dto: CreateDepartmentDTO) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "ACADEMIC_ADMIN") return scopeDenied();
   return AcademicMasterService.createDepartment(dto, guard.data);
 }
 
 export async function updateDepartmentAction(id: string, dto: UpdateDepartmentDTO) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "ACADEMIC_ADMIN") return scopeDenied();
   return AcademicMasterService.updateDepartment(id, dto, guard.data);
 }
 
@@ -147,12 +162,15 @@ export async function deleteDepartmentAction(id: string) {
 export async function createProgrammeAction(dto: CreateProgrammeDTO) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "ACADEMIC_ADMIN") return scopeDenied();
   return AcademicMasterService.createProgramme(dto, guard.data);
 }
 
 export async function updateProgrammeAction(id: string, dto: UpdateProgrammeDTO) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedAcademicEntity(guard.data, "Programme", id)).success ||
+    (guard.data.role === "ACADEMIC_ADMIN" && dto.code !== undefined)) return scopeDenied();
   return AcademicMasterService.updateProgramme(id, dto, guard.data);
 }
 
@@ -169,12 +187,14 @@ export async function deleteProgrammeAction(id: string) {
 export async function createSemesterAction(dto: CreateSemesterDTO) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedAcademicEntity(guard.data, "Programme", dto.programmeId)).success) return scopeDenied();
   return AcademicMasterService.createSemester(dto, guard.data);
 }
 
 export async function updateSemesterAction(id: string, dto: UpdateSemesterDTO) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedAcademicEntity(guard.data, "Semester", id)).success) return scopeDenied();
   return AcademicMasterService.updateSemester(id, dto, guard.data);
 }
 
@@ -191,12 +211,15 @@ export async function deleteSemesterAction(id: string) {
 export async function createSubjectAction(dto: CreateSubjectDTO) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedAcademicEntity(guard.data, "Semester", dto.semesterId)).success) return scopeDenied();
   return AcademicMasterService.createSubject(dto, guard.data);
 }
 
 export async function updateSubjectAction(id: string, dto: UpdateSubjectDTO) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedAcademicEntity(guard.data, "Subject", id)).success ||
+    (dto.semesterId && !(await requireScopedAcademicEntity(guard.data, "Semester", dto.semesterId)).success)) return scopeDenied();
   return AcademicMasterService.updateSubject(id, dto, guard.data);
 }
 
@@ -213,12 +236,14 @@ export async function deleteSubjectAction(id: string) {
 export async function createDivisionAction(semesterId: string, name: string, maxCapacity?: number) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedAcademicEntity(guard.data, "Semester", semesterId)).success) return scopeDenied();
   return AcademicMasterService.createDivision({ semesterId, name, maxCapacity }, guard.data);
 }
 
 export async function updateDivisionAction(id: string, dto: UpdateDivisionDTO) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedAcademicEntity(guard.data, "Division", id)).success) return scopeDenied();
   return AcademicMasterService.updateDivision(id, dto, guard.data);
 }
 
@@ -239,6 +264,7 @@ export async function transitionAcademicEntityStatusAction(
 ) {
   const guard = await requirePermission("MANAGE_ACADEMICS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedAcademicEntity(guard.data, entityType, id)).success) return scopeDenied();
   return AcademicMasterService.transitionEntityStatus(entityType, id, targetStatus, guard.data);
 }
 

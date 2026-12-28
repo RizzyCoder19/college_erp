@@ -1,4 +1,5 @@
 import prisma from "@/lib/db";
+import { cache } from "react";
 import {
   Prisma,
   AcademicYear,
@@ -9,6 +10,7 @@ import {
   Division,
 } from "@prisma/client";
 import { Result } from "./types";
+import type { ProgrammeScope } from "@/lib/auth/programmeScope";
 import { enrichSubject, SubjectCurriculumMetadata } from "@/data/canonicalCurriculumManifest";
 import { recordMasterAuditTx, AcademicAuditActor } from "./academicLifecycleRepository";
 
@@ -254,7 +256,7 @@ export class AcademicRepository {
   /**
    * Retrieves all departments with programme counts and staff counts.
    */
-  static async getDepartments(): Promise<Result<DepartmentWithCounts[]>> {
+  static getDepartments = cache(async (): Promise<Result<DepartmentWithCounts[]>> => {
     try {
       const departments = await prisma.department.findMany({
         orderBy: { name: "asc" },
@@ -269,15 +271,15 @@ export class AcademicRepository {
       const message = error instanceof Error ? error.message : "Failed to fetch departments";
       return { success: false, error: message };
     }
-  }
+  });
 
   /**
    * Retrieves all programmes with their department information.
    */
-  static async getProgrammes(departmentId?: string): Promise<Result<AcademicProgrammeDTO[]>> {
+  static async getProgrammes(departmentId?: string, scope?: ProgrammeScope): Promise<Result<AcademicProgrammeDTO[]>> {
     try {
       const programmes = await prisma.programme.findMany({
-        where: departmentId ? { departmentId } : undefined,
+        where: { ...(departmentId ? { departmentId } : {}), ...(scope ? { id: { in: scope.programmeIds } } : {}) },
         orderBy: { code: "asc" },
         include: {
           department: true,
@@ -330,7 +332,7 @@ export class AcademicRepository {
   /**
    * Retrieves full details of a programme including semesters, divisions, and subjects.
    */
-  static async getProgrammeDetails(programmeId: string): Promise<Result<ProgrammeDetails>> {
+  static async getProgrammeDetails(programmeId: string, scope?: ProgrammeScope): Promise<Result<ProgrammeDetails>> {
     try {
       const programme = await prisma.programme.findUnique({
         where: { id: programmeId },
@@ -351,6 +353,7 @@ export class AcademicRepository {
                 },
               },
               enrolments: {
+                ...(scope ? { where: { studentId: { in: scope.studentIds }, programmeId: { in: scope.programmeIds } } } : {}),
                 include: {
                   student: true,
                   division: true,
@@ -388,10 +391,11 @@ export class AcademicRepository {
   /**
    * Retrieves subjects by semester or programme.
    */
-  static async getSemesters(programmeId?: string): Promise<Result<SemesterWithProgramme[]>> {
+  static async getSemesters(programmeId?: string, scope?: ProgrammeScope): Promise<Result<SemesterWithProgramme[]>> {
     try {
       const where: Prisma.SemesterWhereInput = {};
       if (programmeId) where.programmeId = programmeId;
+      if (scope) where.AND = [{ programmeId: { in: scope.programmeIds } }];
       const semesters = await prisma.semester.findMany({
         where,
         include: { programme: true },
@@ -404,10 +408,10 @@ export class AcademicRepository {
     }
   }
 
-  static async getSubjects(semesterId?: string): Promise<Result<SubjectWithRelations[]>> {
+  static async getSubjects(semesterId?: string, scope?: ProgrammeScope): Promise<Result<SubjectWithRelations[]>> {
     try {
       const subjects = await prisma.subject.findMany({
-        where: semesterId ? { semesterId } : undefined,
+        where: { ...(semesterId ? { semesterId } : {}), ...(scope ? { semester: { programmeId: { in: scope.programmeIds } } } : {}) },
         orderBy: { code: "asc" },
         include: {
           semester: {
@@ -506,10 +510,10 @@ export class AcademicRepository {
     }
   }
 
-  static async getDivisions(semesterId?: string) {
+  static async getDivisions(semesterId?: string, scope?: ProgrammeScope) {
     try {
       const divisions = await prisma.division.findMany({
-        where: semesterId ? { semesterId } : undefined,
+        where: { ...(semesterId ? { semesterId } : {}), ...(scope ? { semester: { programmeId: { in: scope.programmeIds } } } : {}) },
         include: {
           semester: { include: { programme: { include: { department: true } } } },
           _count: {

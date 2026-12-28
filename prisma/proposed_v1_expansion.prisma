@@ -1,0 +1,175 @@
+// =============================================================================
+// PROPOSED V1 EXPANSION SCHEMA ADDITIONS (DO NOT APPLY WITHOUT EXPLICIT APPROVAL)
+// Target file when approved: prisma/schema.prisma
+// Impact: Additive-only (8 new tables, 0 destructive changes to existing 58 models)
+// Canonical DB: prisma/dev.db (NOT modified)
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// A. PERSISTENT HELP & SUPPORT TICKETING
+// -----------------------------------------------------------------------------
+
+model SupportTicket {
+  id                  String                 @id @default(uuid())
+  ticketNumber        String                 @unique // e.g. TKT-2026-0001
+  subject             String
+  category            String                 // ACADEMIC | FINANCE | PORTAL_ACCESS | TIMETABLE | FACILITIES | OTHER
+  priority            String                 @default("NORMAL") // LOW | NORMAL | HIGH | URGENT
+  status              String                 @default("OPEN") // OPEN | ASSIGNED | IN_PROGRESS | WAITING_FOR_REQUESTER | RESOLVED | CLOSED
+  requesterUserId     String
+  requesterRole       String
+  programmeId         String?                // Optional programme scope for HOD routing
+  assignedToUserId    String?
+  slaDueAt            DateTime?              // Nullable: populated only when institutional SLA policy is configured
+  resolvedAt          DateTime?
+  closedAt            DateTime?
+  reopenedCount       Int                    @default(0)
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  messages            SupportTicketMessage[]
+  audits              SupportTicketAudit[]
+
+  @@index([requesterUserId, status])
+  @@index([assignedToUserId, status])
+  @@index([status, updatedAt])
+  @@index([programmeId])
+}
+
+model SupportTicketMessage {
+  id              String        @id @default(uuid())
+  ticketId        String
+  authorUserId    String
+  authorRole      String
+  body            String
+  isInternalNote  Boolean       @default(false) // Hidden from requester when true
+  createdAt       DateTime      @default(now())
+
+  ticket          SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+model SupportTicketAudit {
+  id              String        @id @default(uuid())
+  ticketId        String
+  actorUserId     String
+  action          String        // CREATED | ASSIGNED | STATUS_CHANGED | REOPENED | CLOSED | NOTE_ADDED
+  fromStatus      String?
+  toStatus        String?
+  summary         String
+  createdAt       DateTime      @default(now())
+
+  ticket          SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+// -----------------------------------------------------------------------------
+// B. ADMISSIONS FUNNEL (BSCIT, BSCDS-AI, BSCCS ONLY)
+// -----------------------------------------------------------------------------
+
+model AdmissionApplicant {
+  id                String                 @id @default(uuid())
+  fullName          String
+  normalizedEmail   String?
+  normalizedPhone   String?
+  guardianName      String?
+  guardianPhone     String?
+  sourceChannel     String                 @default("WALK_IN") // WALK_IN | WEBSITE | REFERRAL | EVENT | OTHER
+  convertedStudentId String?               @unique // Links to Student.id only after controlled conversion
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+
+  applications      AdmissionApplication[]
+
+  @@index([normalizedEmail])
+  @@index([normalizedPhone])
+}
+
+model AdmissionApplication {
+  id                   String              @id @default(uuid())
+  applicationNumber    String              @unique // e.g. ADM-2026-0001
+  applicantId          String
+  academicYearId       String
+  programmeId          String              // Must resolve to active BSCIT | BSCDS-AI | BSCCS
+  stage                String              @default("ENQUIRY")
+  // Lifecycle: ENQUIRY | CONTACTED | APPLICATION_STARTED | SUBMITTED | UNDER_REVIEW | DECISION_PENDING | OFFERED | REJECTED | WITHDRAWN
+  assignedCounsellorId String?
+  documentsVerified    Boolean             @default(false)
+  followUpAt           DateTime?
+  decisionNotes        String?
+  convertedEnrolmentId String?             @unique // Links to Enrolment.id only after explicit conversion
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  applicant            AdmissionApplicant  @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  activities           AdmissionActivity[]
+
+  @@unique([applicantId, academicYearId, programmeId])
+  @@index([stage, academicYearId])
+  @@index([programmeId, stage])
+}
+
+model AdmissionActivity {
+  id              String               @id @default(uuid())
+  applicationId   String
+  actorUserId     String
+  activityType    String               // STAGE_CHANGE | FOLLOW_UP | DOC_CHECK | NOTE | CONVERSION
+  fromStage       String?
+  toStage         String?
+  summary         String
+  createdAt       DateTime             @default(now())
+
+  application     AdmissionApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+}
+
+// -----------------------------------------------------------------------------
+// C. STUDENT & FACULTY LEAVE MANAGEMENT
+// -----------------------------------------------------------------------------
+
+model LeaveRequest {
+  id                  String               @id @default(uuid())
+  requestNumber       String               @unique // e.g. LVE-2026-0001
+  applicantType       String               // STUDENT | FACULTY
+  studentId           String?
+  staffId             String?
+  requesterUserId     String
+  academicYearId      String
+  programmeId         String?
+  leaveCategory       String               // MEDICAL | PERSONAL | ACADEMIC_DUTY | DUTY_LEAVE | OTHER
+  startDate           DateTime
+  endDate             DateTime
+  totalDays           Int
+  reason              String
+  status              String               @default("PENDING") // PENDING | APPROVED | REJECTED | CANCELLED
+  reviewedByUserId    String?
+  reviewedAt          DateTime?
+  reviewRemarks       String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  audits              LeaveDecisionAudit[]
+
+  @@index([applicantType, status])
+  @@index([studentId, startDate, endDate])
+  @@index([staffId, startDate, endDate])
+  @@index([academicYearId, programmeId])
+}
+
+model LeaveDecisionAudit {
+  id              String       @id @default(uuid())
+  leaveRequestId  String
+  actorUserId     String
+  action          String       // SUBMITTED | APPROVED | REJECTED | CANCELLED
+  fromStatus      String?
+  toStatus        String?
+  remarks         String?
+  createdAt       DateTime     @default(now())
+
+  leaveRequest    LeaveRequest @relation(fields: [leaveRequestId], references: [id], onDelete: Cascade)
+
+  @@index([leaveRequestId, createdAt])
+}

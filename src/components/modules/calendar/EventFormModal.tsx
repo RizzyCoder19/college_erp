@@ -105,6 +105,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const [departmentId, setDepartmentId] = useState<string>("");
   const [location, setLocation] = useState("");
   const [isAllDay, setIsAllDay] = useState(true);
+  const [status, setStatus] = useState<"PUBLISHED" | "DRAFT">("PUBLISHED");
 
   // Date and Time inputs
   const [startDateStr, setStartDateStr] = useState(defaultDateStr);
@@ -125,6 +126,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
       setDepartmentId(initialData.departmentId || "");
       setLocation(initialData.location || "");
       setIsAllDay(initialData.isAllDay);
+      setStatus(initialData.status === "DRAFT" ? "DRAFT" : "PUBLISHED");
 
       if (initialData.isAllDay) {
         setStartDateStr(formatDateToISTInput(initialData.startDate));
@@ -146,6 +148,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
       setDepartmentId("");
       setLocation("");
       setIsAllDay(true);
+      setStatus("PUBLISHED");
       setStartDateStr(initDate);
       setStartTimeStr("09:00");
       setEndDateStr(initDate);
@@ -214,6 +217,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
           isAllDay,
           startDate: startIso,
           endDate: endIso,
+          status,
         });
 
         if (!res.success) {
@@ -232,6 +236,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
           isAllDay,
           startDate: startIso,
           endDate: endIso,
+          status,
         });
 
         if (!res.success) {
@@ -375,18 +380,33 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
             </div>
           )}
 
-          {/* Location */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Campus Venue / Lab / Kitchen
-            </label>
-            <input
-              type="text"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              placeholder="e.g. Basic Training Kitchen (BTK) / Main Auditorium"
-              className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-[#1657D9]/20 focus:border-[#1657D9] transition-colors"
-            />
+          {/* Location & Status */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Campus Venue / Lab / Kitchen
+              </label>
+              <input
+                type="text"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                placeholder="e.g. Basic Training Kitchen (BTK) / Main Auditorium"
+                className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-[#1657D9]/20 focus:border-[#1657D9] transition-colors"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Publication Status
+              </label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value === "DRAFT" ? "DRAFT" : "PUBLISHED")}
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white focus:outline-hidden focus:ring-2 focus:ring-[#1657D9]/20 focus:border-[#1657D9] transition-colors"
+              >
+                <option value="PUBLISHED">Published</option>
+                <option value="DRAFT">Draft (Admin only)</option>
+              </select>
+            </div>
           </div>
 
           {/* All Day Toggle */}

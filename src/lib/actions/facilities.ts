@@ -8,6 +8,14 @@ function isAdmin(role: string): boolean {
   return role === "SYSTEM_ADMIN" || role === "ACADEMIC_ADMIN";
 }
 
+function safeRevalidateFacilities() {
+  try {
+    revalidatePath("/modules/facilities");
+  } catch {
+    // Allow direct server-action invocation in CLI integration tests outside Next request scope
+  }
+}
+
 export async function getFacilitiesOverviewAction() {
   const auth = await requireAuth();
   if (!auth.success || !auth.data) return { success: false as const, error: "Authentication required.", code: "UNAUTHORIZED" };
@@ -24,7 +32,7 @@ export async function createCampusResourceAction(input: Parameters<typeof Facili
     return { success: false as const, error: "Only administrators can add campus resources.", code: "FORBIDDEN" };
   }
   const res = await FacilitiesRepository.createResource(input);
-  if (res.success) revalidatePath("/modules/facilities");
+  if (res.success) safeRevalidateFacilities();
   return res;
 }
 
@@ -53,7 +61,7 @@ export async function createResourceBookingAction(input: {
     endTime,
     academicYearCode: input.academicYearCode,
   });
-  if (res.success) revalidatePath("/modules/facilities");
+  if (res.success) safeRevalidateFacilities();
   return res;
 }
 
@@ -73,8 +81,19 @@ export async function decideResourceBookingAction(input: {
     decision: input.decision,
     decisionNotes: input.decisionNotes,
   });
-  if (res.success) revalidatePath("/modules/facilities");
+  if (res.success) safeRevalidateFacilities();
   return res;
+}
+
+export async function cancelResourceBookingAction(input: {
+  bookingId: string;
+  reason?: string;
+}) {
+  return decideResourceBookingAction({
+    bookingId: input.bookingId,
+    decision: "CANCELLED",
+    decisionNotes: input.reason,
+  });
 }
 
 export async function createMaintenanceRecordAction(input: {
@@ -93,7 +112,21 @@ export async function createMaintenanceRecordAction(input: {
     title: input.title,
     description: input.description,
   });
-  if (res.success) revalidatePath("/modules/facilities");
+  if (res.success) safeRevalidateFacilities();
+  return res;
+}
+
+export async function updateCampusResourceStatusAction(input: {
+  resourceId: string;
+  status: "AVAILABLE" | "MAINTENANCE" | "RETIRED";
+}) {
+  const auth = await requireAuth();
+  if (!auth.success || !auth.data) return { success: false as const, error: "Authentication required.", code: "UNAUTHORIZED" };
+  if (!isAdmin(auth.data.role)) {
+    return { success: false as const, error: "Only administrators can update campus resource status.", code: "FORBIDDEN" };
+  }
+  const res = await FacilitiesRepository.updateResourceStatus(input);
+  if (res.success) safeRevalidateFacilities();
   return res;
 }
 
@@ -107,6 +140,6 @@ export async function updateMaintenanceStatusAction(input: {
     return { success: false as const, error: "Only administrators can update maintenance status.", code: "FORBIDDEN" };
   }
   const res = await FacilitiesRepository.updateMaintenanceStatus(input);
-  if (res.success) revalidatePath("/modules/facilities");
+  if (res.success) safeRevalidateFacilities();
   return res;
 }

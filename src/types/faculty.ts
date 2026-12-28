@@ -16,6 +16,8 @@ export type EmploymentType =
   | "Industry Expert";
 
 export interface FacultyRecord {
+  photoUrl?: string | null;
+  photoStatus?: "VERIFIED" | "NONE";
   id: string;
   staffId: string;
   fullName: string;

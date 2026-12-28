@@ -2,6 +2,8 @@
 
 import { getCurrentUser } from "@/lib/auth/guards";
 import { hasPermission } from "@/lib/auth/roles";
+import { requireScopedStudent, scopeDenied } from "@/lib/auth/programmeScope";
+import prisma from "@/lib/db";
 import {
   ProfilePhotoRepository,
   ProfilePhotoStateDTO,
@@ -41,6 +43,9 @@ export async function uploadStudentProfilePhotoAction(
       error: "Access denied. Insufficient permission to upload student photographs.",
       code: "FORBIDDEN",
     };
+  } else if (user.role === "ACADEMIC_ADMIN") {
+    const scopeCheck = await requireScopedStudent(user, studentId.trim());
+    if (!scopeCheck.success) return scopeDenied();
   }
 
   const file = formData.get("file");
@@ -84,6 +89,18 @@ export async function verifyStudentProfilePhotoAction(
     return { success: false, error: "Invalid verification request.", code: "INVALID_ARGUMENT" };
   }
 
+  if (user.role === "ACADEMIC_ADMIN") {
+    const doc = await prisma.studentDocument.findUnique({
+      where: { id: photoId.trim() },
+      select: { studentId: true, category: true },
+    });
+    if (!doc || doc.category !== "PHOTOGRAPH") {
+      return scopeDenied();
+    }
+    const scopeCheck = await requireScopedStudent(user, doc.studentId);
+    if (!scopeCheck.success) return scopeDenied();
+  }
+
   return ProfilePhotoRepository.verifyStudentProfilePhoto({
     photoId: photoId.trim(),
     reviewerUserId: user.id,
@@ -116,6 +133,9 @@ export async function getStudentProfilePhotoStateAction(
     }
   } else if (!hasPermission(user.role, "VERIFY_STUDENT_DOCUMENTS")) {
     return { success: false, error: "Access denied.", code: "FORBIDDEN" };
+  } else if (user.role === "ACADEMIC_ADMIN") {
+    const scopeCheck = await requireScopedStudent(user, studentId.trim());
+    if (!scopeCheck.success) return scopeDenied();
   }
 
   return ProfilePhotoRepository.getStudentProfilePhotoState(studentId.trim());

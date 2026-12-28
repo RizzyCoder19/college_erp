@@ -16,6 +16,7 @@ import { requireAuth, requirePermission } from "@/lib/auth/guards";
 import { PolicyRepository } from "@/lib/dal/policyRepository";
 import prisma from "@/lib/db";
 import { Result } from "@/lib/dal/types";
+import { getProgrammeScope, requireScopedComponent, requireScopedExamSession, requireScopedSemester, requireScopedStudent, scopeDenied } from "@/lib/auth/programmeScope";
 
 export interface ExamSessionActionItem {
   id: string;
@@ -54,13 +55,16 @@ export interface SessionCalculationActionResult {
 
 export async function getExamSessionsAction(academicYearId?: string): Promise<Result<ExamSessionActionItem[]>> {
   const guard = await requireAuth();
-  if (!guard.success) return guard as Result<never>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "STUDENT_VIEWER") return scopeDenied();
   return ExamRepository.getExamSessions(academicYearId) as Promise<Result<ExamSessionActionItem[]>>;
 }
 
 export async function getExamSessionByIdAction(id: string): Promise<Result<ExamSessionActionItem | null>> {
   const guard = await requireAuth();
-  if (!guard.success) return guard as Result<never>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "STUDENT_VIEWER") return scopeDenied();
+  if (!(await requireScopedExamSession(guard.data, id)).success) return scopeDenied();
   return ExamRepository.getExamSessionById(id) as Promise<Result<ExamSessionActionItem | null>>;
 }
 
@@ -73,25 +77,54 @@ export async function createExamSessionAction(dto: CreateExamSessionDTO): Promis
 export async function updateExamSessionStatusAction(id: string, status: string): Promise<Result<ExamSessionActionItem>> {
   const guard = await requirePermission("MANAGE_EXAMS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedExamSession(guard.data, id)).success) return scopeDenied();
   return ExamRepository.updateExamSessionStatus(id, status, guard.data.id) as Promise<Result<ExamSessionActionItem>>;
 }
 
 export async function createAssessmentComponentAction(dto: CreateAssessmentComponentDTO): Promise<Result<AssessmentComponentActionItem>> {
   const guard = await requirePermission("MANAGE_EXAMS");
-  if (!guard.success) return guard as Result<never>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "ACADEMIC_ADMIN") {
+    const scope = await getProgrammeScope(guard.data);
+    const subject = await prisma.subject.findUnique({ where: { id: dto.subjectId }, select: { semester: { select: { programmeId: true } } } });
+    if (!scope.success || !scope.data || !subject || !scope.data.programmeIds.includes(subject.semester.programmeId)) return scopeDenied();
+  }
   return ExamRepository.createAssessmentComponent(dto) as Promise<Result<AssessmentComponentActionItem>>;
 }
 
 export async function getComponentsForSessionAction(examSessionId: string, subjectId?: string): Promise<Result<AssessmentComponentActionItem[]>> {
   const guard = await requireAuth();
-  if (!guard.success) return guard as Result<never>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "STUDENT_VIEWER") return scopeDenied();
+  if (!(await requireScopedExamSession(guard.data, examSessionId)).success) return scopeDenied();
   return ExamRepository.getComponentsForSession(examSessionId, subjectId) as Promise<Result<AssessmentComponentActionItem[]>>;
 }
 
 export async function getExamRosterForComponentAction(componentId: string): Promise<Result<ExamRosterActionResult>> {
   const guard = await requireAuth();
-  if (!guard.success) return guard as Result<never>;
-  return ExamRepository.getExamRosterForComponent(componentId) as Promise<Result<ExamRosterActionResult>>;
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const user = guard.data;
+  if (user.role === "STUDENT_VIEWER") return scopeDenied();
+  if (user.role === "FACULTY_MEMBER") {
+    if (!user.staffId) return scopeDenied();
+    const component = await prisma.assessmentComponent.findUnique({
+      where: { id: componentId },
+      select: {
+        subject: { select: { teachingAssignments: { select: { staffId: true, academicYearId: true } } } },
+        examSession: { select: { academicYearId: true } },
+      },
+    });
+    const assigned = component?.subject.teachingAssignments.some(
+      (ta) =>
+        ta.staffId === user.staffId &&
+        (ta.academicYearId === null || ta.academicYearId === component.examSession.academicYearId)
+    );
+    if (!assigned) return scopeDenied();
+  }
+  if (!(await requireScopedComponent(user, componentId)).success) return scopeDenied();
+  const scope = await getProgrammeScope(user);
+  if (!scope.success) return scopeDenied();
+  return ExamRepository.getExamRosterForComponent(componentId, scope.data) as Promise<Result<ExamRosterActionResult>>;
 }
 
 export async function recordStudentMarksAction(dto: {
@@ -101,6 +134,19 @@ export async function recordStudentMarksAction(dto: {
   const guard = await requirePermission("ENTER_MARKS");
   if (!guard.success || !guard.data) return guard as Result<never>;
   const user = guard.data;
+  if (!(await requireScopedComponent(user, dto.componentId)).success) return scopeDenied();
+  if (user.role === "ACADEMIC_ADMIN") {
+    const scope = await getProgrammeScope(user);
+    if (!scope.success || !scope.data || dto.entries.some(e => !scope.data!.studentIds.includes(e.studentId))) return scopeDenied();
+    const component = await prisma.assessmentComponent.findUnique({ where: { id: dto.componentId },
+      select: { subject: { select: { semesterId: true } }, examSession: { select: { academicYearId: true } } } });
+    if (!component) return scopeDenied();
+    const enrolments = await prisma.enrolment.findMany({ where: {
+      id: { in: dto.entries.map(e => e.enrolmentId) }, semesterId: component.subject.semesterId,
+      academicYearId: component.examSession.academicYearId, status: "ENROLLED",
+    }, select: { id: true, studentId: true } });
+    if (dto.entries.some(e => !enrolments.some(n => n.id === e.enrolmentId && n.studentId === e.studentId))) return scopeDenied();
+  }
 
   const isFacultyScoped = user.role === "FACULTY_MEMBER";
   return ExamRepository.recordStudentMarks({
@@ -119,6 +165,11 @@ export async function moderateStudentMarksAction(dto: {
 }): Promise<Result<unknown>> {
   const guard = await requirePermission("MODERATE_MARKS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "ACADEMIC_ADMIN") {
+    const entry = await prisma.studentAssessmentEntry.findUnique({ where: { id: dto.entryId }, select: { componentId: true, studentId: true } });
+    if (!entry || !(await requireScopedComponent(guard.data, entry.componentId)).success ||
+      !(await requireScopedStudent(guard.data, entry.studentId)).success) return scopeDenied();
+  }
   return ExamRepository.moderateStudentMarks({
     entryId: dto.entryId,
     moderatedMarks: dto.moderatedMarks,
@@ -133,6 +184,8 @@ export async function validateSessionCompilationReadinessAction(
 ): Promise<Result<SessionCompilationReadinessDTO>> {
   const guard = await requireAuth();
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "STUDENT_VIEWER") return scopeDenied();
+  if (!(await requireScopedSemester(guard.data, semesterId)).success) return scopeDenied();
   return ResultCompilationService.validateSessionCompilationReadiness(examSessionId, semesterId);
 }
 
@@ -144,6 +197,7 @@ export async function calculateSessionResultsAction(
 ): Promise<Result<SessionCalculationActionResult>> {
   const guard = await requirePermission("MANAGE_EXAMS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedSemester(guard.data, semesterId)).success) return scopeDenied();
 
   let effectivePolicy = policy;
   if (!allowProvisionalUnapproved) {
@@ -191,6 +245,7 @@ export async function compileSessionResultsAction(dto: {
 }): Promise<Result<CompilationResultDTO>> {
   const guard = await requirePermission("MANAGE_EXAMS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedSemester(guard.data, dto.semesterId)).success) return scopeDenied();
 
   // MILESTONE 2C + 2E.2 SECURITY CLOSURE: Strict Policy Provenance Enforcement
   // Official result compilation NEVER trusts a browser-supplied policy object.
@@ -223,6 +278,16 @@ export async function compileSessionResultsAction(dto: {
   });
 }
 
+export async function approveSessionResultsAction(examSessionId: string, semesterId: string) {
+  const guard = await requirePermission("PUBLISH_RESULTS");
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedSemester(guard.data, semesterId)).success) return scopeDenied();
+  const session = await prisma.examSession.findUnique({ where: { id: examSessionId }, select: { academicYearId: true } });
+  const policy = session && await PolicyRepository.getActiveOfficialPolicy("EXAMINATION_COMPILATION", session.academicYearId);
+  if (!policy) return { success: false, error: "Official examination policy is not configured.", code: "POLICY_UNCONFIGURED" };
+  return ResultCompilationService.approveSemesterResults({ examSessionId, semesterId, policy: policy.config });
+}
+
 export async function publishSessionResultsAction(
   examSessionId: string,
   semesterId: string,
@@ -230,12 +295,16 @@ export async function publishSessionResultsAction(
 ): Promise<Result<{ publishedAt: Date; count?: number }>> {
   const guard = await requirePermission("PUBLISH_RESULTS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedSemester(guard.data, semesterId)).success) return scopeDenied();
+  const session = await prisma.examSession.findUnique({ where: { id: examSessionId }, select: { academicYearId: true } });
+  const ratified = session && await PolicyRepository.getActiveOfficialPolicy("EXAMINATION_COMPILATION", session.academicYearId);
+  if (!ratified) return { success: false, error: "Official examination policy is not configured.", code: "POLICY_UNCONFIGURED" };
   return ResultCompilationService.publishSemesterResults({
     examSessionId,
     semesterId,
     publishedById: guard.data.id,
     userRole: guard.data.role,
-    policy,
+    policy: ratified.config,
   });
 }
 
@@ -251,6 +320,8 @@ export async function getStudentResultSummariesAction(filters: {
   const user = guard.data;
 
   let studentId = filters.studentId;
+  const scope = await getProgrammeScope(user);
+  if (!scope.success || (scope.data && studentId && !scope.data.studentIds.includes(studentId))) return scopeDenied();
   const isStudentViewer = user.role === "STUDENT_VIEWER";
 
   if (isStudentViewer) {
@@ -264,14 +335,50 @@ export async function getStudentResultSummariesAction(filters: {
     studentId = user.studentId;
   }
 
+  let facultyScope: { studentIds: string[]; programmeIds: string[] } | undefined;
+  let restrictToPublished = isStudentViewer;
+
+  if (user.role === "FACULTY_MEMBER") {
+    if (!user.staffId) {
+      return scopeDenied();
+    }
+    const assignments = await prisma.teachingAssignment.findMany({
+      where: { staffId: user.staffId },
+      select: {
+        divisionId: true,
+        academicYearId: true,
+        subject: { select: { semesterId: true, semester: { select: { programmeId: true } } } },
+      },
+    });
+    if (assignments.length === 0) {
+      return { success: true, data: [] };
+    }
+    const progIds = Array.from(new Set(assignments.map((a) => a.subject.semester.programmeId)));
+    const enrolOr = assignments.map((a) => ({
+      semesterId: a.subject.semesterId,
+      ...(a.divisionId ? { divisionId: a.divisionId } : {}),
+      ...(a.academicYearId ? { academicYearId: a.academicYearId } : {}),
+    }));
+    const enrolments = await prisma.enrolment.findMany({
+      where: { OR: enrolOr },
+      select: { studentId: true },
+    });
+    const assignedStudentIds = Array.from(new Set(enrolments.map((e) => e.studentId)));
+    if (studentId && !assignedStudentIds.includes(studentId)) {
+      return scopeDenied();
+    }
+    facultyScope = { studentIds: assignedStudentIds, programmeIds: progIds };
+    restrictToPublished = true;
+  }
+
   return ExamRepository.getStudentResultSummaries({
     examSessionId: filters.examSessionId,
     studentId,
     semesterId: filters.semesterId,
     programmeId: filters.programmeId,
     subjectId: filters.subjectId,
-    isStudentViewer,
-  }) as Promise<Result<unknown[]>>;
+    isStudentViewer: restrictToPublished,
+  }, facultyScope ?? scope.data ?? undefined) as Promise<Result<unknown[]>>;
 }
 
 export async function amendPublishedMarkAction(dto: {
@@ -281,6 +388,11 @@ export async function amendPublishedMarkAction(dto: {
 }): Promise<Result<unknown>> {
   const guard = await requirePermission("PUBLISH_RESULTS");
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "ACADEMIC_ADMIN") {
+    const entry = await prisma.studentAssessmentEntry.findUnique({ where: { id: dto.entryId }, select: { componentId: true, studentId: true } });
+    if (!entry || !(await requireScopedComponent(guard.data, entry.componentId)).success ||
+      !(await requireScopedStudent(guard.data, entry.studentId)).success) return scopeDenied();
+  }
   return ExamRepository.amendPublishedMark({
     entryId: dto.entryId,
     newScore: dto.newScore,
@@ -331,6 +443,8 @@ export async function getFacultyAssessmentAssignmentsAction(): Promise<Result<Fa
 export async function getDivisionRosterAction(componentId: string, divisionId: string) {
   const guard = await requireAuth();
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "STUDENT_VIEWER") return scopeDenied();
+  if (!(await requireScopedComponent(guard.data, componentId, divisionId)).success) return scopeDenied();
   return AssessmentDivisionService.getDivisionRoster(componentId, divisionId, guard.data);
 }
 
@@ -343,6 +457,8 @@ export async function saveDivisionDraftMarksAction(dto: {
 }) {
   const guard = await requireAuth();
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedComponent(guard.data, dto.componentId, dto.divisionId)).success ||
+    !(await scopedMarkEntries(guard.data, dto.entries)).success) return scopeDenied();
   return AssessmentDivisionService.saveDraftMarks({
     ...dto,
     user: guard.data,
@@ -358,6 +474,8 @@ export async function submitDivisionMarksAction(dto: {
 }) {
   const guard = await requireAuth();
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedComponent(guard.data, dto.componentId, dto.divisionId)).success ||
+    !(await scopedMarkEntries(guard.data, dto.entries)).success) return scopeDenied();
   return AssessmentDivisionService.submitDivisionMarks({
     ...dto,
     user: guard.data,
@@ -373,6 +491,17 @@ export async function moderateDivisionMarksAction(dto: {
 }) {
   const guard = await requireAuth();
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedComponent(guard.data, dto.componentId, dto.divisionId)).success) return scopeDenied();
+  if (guard.data.role === "ACADEMIC_ADMIN") {
+    const scope = await getProgrammeScope(guard.data);
+    if (!scope.success || !scope.data) return scopeDenied();
+    const entries = await prisma.studentAssessmentEntry.findMany({
+      where: { id: { in: dto.adjustments.map(a => a.entryId) }, componentId: dto.componentId },
+      select: { id: true, studentId: true },
+    });
+    if (entries.length !== new Set(dto.adjustments.map(a => a.entryId)).size ||
+      entries.some(e => !scope.data!.studentIds.includes(e.studentId))) return scopeDenied();
+  }
   return AssessmentDivisionService.moderateDivisionMarks({
     ...dto,
     user: guard.data,
@@ -386,6 +515,7 @@ export async function approveDivisionBatchAction(dto: {
 }) {
   const guard = await requireAuth();
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedComponent(guard.data, dto.componentId, dto.divisionId)).success) return scopeDenied();
   return AssessmentDivisionService.approveDivisionBatch({
     ...dto,
     user: guard.data,
@@ -400,6 +530,7 @@ export async function reopenDivisionBatchAction(dto: {
 }) {
   const guard = await requireAuth();
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (!(await requireScopedComponent(guard.data, dto.componentId, dto.divisionId)).success) return scopeDenied();
   return AssessmentDivisionService.reopenDivisionBatch({
     ...dto,
     user: guard.data,
@@ -409,6 +540,8 @@ export async function reopenDivisionBatchAction(dto: {
 export async function getDivisionSubmissionsForSessionAction(examSessionId: string, divisionId?: string) {
   const guard = await requireAuth();
   if (!guard.success || !guard.data) return guard as Result<never>;
+  if (guard.data.role === "STUDENT_VIEWER") return scopeDenied();
+  if (!(await requireScopedExamSession(guard.data, examSessionId)).success) return scopeDenied();
   return AssessmentDivisionRepository.getSubmissionsForSession(examSessionId, divisionId);
 }
 
@@ -429,6 +562,17 @@ export async function getAdministrativeSubmissionsOverviewAction(filters?: {
       code: "FORBIDDEN",
     };
   }
+  if (guard.data.role === "ACADEMIC_ADMIN") {
+    const scope = await getProgrammeScope(guard.data);
+    if (!scope.success || !scope.data) return scopeDenied();
+    return AssessmentDivisionRepository.getAdministrativeSubmissionsOverview(filters, scope.data);
+  }
   return AssessmentDivisionRepository.getAdministrativeSubmissionsOverview(filters);
+}
+
+async function scopedMarkEntries(user: import("@/lib/auth/session").AuthenticatedUser, entries: Array<{ studentId: string }>) {
+  const scope = await getProgrammeScope(user);
+  if (!scope.success || (scope.data && entries.some(e => !scope.data!.studentIds.includes(e.studentId)))) return scopeDenied();
+  return { success: true };
 }
 

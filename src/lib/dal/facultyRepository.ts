@@ -139,7 +139,7 @@ export type StaffWithRelations = Prisma.StaffGetPayload<{
       };
     };
   };
-}>;
+}> & { photoDocument?: { staffId: string; status: string } | null };
 
 export class FacultyRepository {
   /**
@@ -179,6 +179,7 @@ export class FacultyRepository {
           take: pageSize,
           orderBy: { employeeId: "asc" },
           include: {
+            photoDocument: { select: { staffId: true, status: true } },
             department: true,
             userAccount: true,
             teachingAssignments: {
@@ -215,6 +216,7 @@ export class FacultyRepository {
       let staff = await prisma.staff.findUnique({
         where: { id },
         include: {
+          photoDocument: { select: { staffId: true, status: true } },
           department: true,
           userAccount: true,
           teachingAssignments: {
@@ -230,6 +232,7 @@ export class FacultyRepository {
         staff = await prisma.staff.findFirst({
           where: { employeeId: id },
           include: {
+            photoDocument: { select: { staffId: true, status: true } },
             department: true,
             userAccount: true,
             teachingAssignments: {

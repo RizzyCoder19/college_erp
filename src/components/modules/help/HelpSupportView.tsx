@@ -3,6 +3,8 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/common/Icon";
+import { PageHeader, StatusPill, ModuleSearchInput } from "@/components/common/ui";
+import { SupportTicketingPanel } from "./SupportTicketingPanel";
 
 type RoleFilter = "ALL" | "ADMIN" | "FACULTY" | "STUDENT";
 
@@ -307,84 +309,62 @@ export const HelpSupportView: React.FC = () => {
   );
 
   return (
-    <div className="space-y-6">
-      {/* Breadcrumb */}
-      <nav aria-label="Breadcrumb" className="flex items-center space-x-2 text-xs text-slate-500">
-        <Link href="/" className="hover:text-[#1657D9] flex items-center space-x-1 font-medium">
-          <Icon name="arrow-left" className="h-3.5 w-3.5" />
-          <span>Dashboard</span>
-        </Link>
-        <span>/</span>
-        <span className="font-bold text-slate-900">Help &amp; Support</span>
-      </nav>
+    <div className="space-y-6 rpihm-reveal">
+      <PageHeader
+        title="Help & Support Center"
+        description="Practical guides, role-specific instructions, FAQs, and troubleshooting for the active modules in RPIHM CampusOS."
+        icon="question-mark-circle"
+        breadcrumbs={[{ label: "Dashboard", href: "/" }, { label: "Help & Support" }]}
+        status={<StatusPill label="Active Workspace" tone="success" dot />}
+        actions={
+          <ModuleSearchInput
+            value={query}
+            onChange={setQuery}
+            placeholder="Search guides, FAQs, or errors..."
+            ariaLabel="Search Help and Support"
+            className="w-full sm:w-80"
+          />
+        }
+      />
 
-      {/* Header + Search */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <div className="p-3 rounded-2xl bg-[#0F2447] text-white shrink-0">
-              <Icon name="question-mark-circle" className="h-7 w-7" />
-            </div>
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 font-serif">
-                Help &amp; Support Center
-              </h1>
-              <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-                Practical guides, role-specific instructions, FAQs, and troubleshooting for the active modules in RPIHM CampusOS.
-              </p>
-            </div>
-          </div>
-
-          <div className="relative w-full lg:w-80">
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search guides, FAQs, or errors..."
-              aria-label="Search Help and Support"
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2447] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F2447]/15"
-            />
-          </div>
-        </div>
-
-        {/* Role filter pills */}
-        <div className="mt-5 flex flex-wrap items-center gap-2">
-          {ROLE_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => setRoleFilter(opt.value)}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                roleFilter === opt.value
-                  ? "bg-[#0F2447] text-white border-[#0F2447]"
-                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+      {/* Role filter pills */}
+      <div className="flex flex-wrap items-center gap-2">
+        {ROLE_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => setRoleFilter(opt.value)}
+            className={`rounded-full px-4 py-2 text-[13px] font-semibold border transition-colors cursor-pointer ${
+              roleFilter === opt.value
+                ? "bg-[#0F2447] text-white border-[#0F2447]"
+                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            {opt.label}
+          </button>
+        ))}
       </div>
 
-      {/* Institutional Support Contact Status (Honest — no invented contacts) */}
+      {/* Institutional Support Contact & Persistent Ticketing Status */}
       <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
           <Icon name="shield-check" className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
           <div>
             <h2 className="text-sm font-bold text-amber-900">
-              Institutional Support Contact &amp; Ticketing
+              Institutional Support Contact &amp; Persistent Ticketing
             </h2>
             <p className="text-xs text-amber-800 mt-0.5">
-              Official RPIHM IT helpdesk email, phone number, support hours, and SLA commitments are{" "}
-              <strong>pending institutional configuration</strong>. No placeholder contact details or unverified support promises are displayed.
-              For urgent operational issues in this demonstration environment, contact the designated CampusOS administrator directly.
+              Persistent support ticketing is active below. Official RPIHM IT helpdesk email, phone number, support hours, and SLA commitments remain{" "}
+              <strong>pending institutional configuration</strong> with no placeholder data.
             </p>
           </div>
         </div>
-        <span className="inline-flex items-center self-start sm:self-center rounded-full border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 whitespace-nowrap">
-          Config Pending
+        <span className="inline-flex items-center self-start sm:self-center rounded-full border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 whitespace-nowrap">
+          Ticketing Active
         </span>
       </div>
+
+      <SupportTicketingPanel />
 
       {/* Module Guides Grid */}
       <section className="space-y-3">

@@ -864,6 +864,7 @@ On 18 November 2026, a comprehensive authorization hardening pass was executed a
   - `scripts/test_milestone_2e2_policy_registry.ts`: **22 / 22 assertions passed** against `prisma/isolated_test.db`, confirming `prisma/dev.db` and backup 100% SHA-256 invariance.
 
 ### 19.8 Milestone 2E.4 — Institutional Governance & Academic Council (26 November 2026)
+### 19.8 Milestone 2E.4 — Institutional Governance & Academic Council (26 November 2026) — **FORMALLY CLOSED**
 - **Governance Schema & Database-Level Immutability (`prisma/schema.prisma`, `scripts/apply_isolated_triggers.mjs`):**
   - Added `GovernanceCouncil` (`isVerifiedCharter = false`, `allowPrincipalRatification = false`, configurable quorum/voting rules), `GovernanceMember`, `GovernanceMeeting`, `GovernanceMeetingAttendance`, `GovernanceAgendaItem`, `GovernanceDecision` (`isLocked = true`), and `GovernanceAuditLog` to `prisma/isolated_dev.db` and `prisma/isolated_test.db`.
   - Enforced SQLite `BEFORE UPDATE` and `BEFORE DELETE` triggers on `AcademicPolicyAudit`, `GovernanceAuditLog`, and locked `GovernanceDecision` records (`trig_prevent_update_*`, `trig_prevent_delete_*`).
@@ -881,12 +882,46 @@ On 18 November 2026, a comprehensive authorization hardening pass was executed a
     - `GovernanceRepository.recordDecision` now blocks formal `GovernanceDecision` creation with `CHARTER_UNVERIFIED` when `council.isVerifiedCharter === false` (Principal authority cannot bypass an unverified charter), validates `votingRule !== "UNCONFIGURED"` (`GOVERNANCE_CONFIG_INCOMPLETE`), and enforces `quorumRequired` against `PRESENT` meeting attendance (`QUORUM_NOT_MET`).
     - `PolicyRepository.transitionPolicyStatus` now verifies `decision.council?.isVerifiedCharter === true` when ratifying to `APPROVED`, returning `CHARTER_UNVERIFIED` if the linked decision came from an unverified council.
     - `AcademicCouncilGovernancePanel.tsx` displays an explicit warning and disables formal resolution submission when `isVerifiedCharter === false`, while keeping draft creation, meetings, agenda preparation, and `PROVISIONAL` policy simulations available.
+- **Targeted Governance Correction Addendum & Formal Closure (26 November 2026):**
+  - **Enforced Governance & Security Invariants (`src/lib/dal/governanceRepository.ts`, `src/lib/dal/policyRepository.ts`, `src/components/modules/settings/AcademicCouncilGovernancePanel.tsx`):**
+    - Charter verification is enforced server-side: `GovernanceRepository.recordDecision` blocks formal `GovernanceDecision` creation with `CHARTER_UNVERIFIED` when `council.isVerifiedCharter === false`.
+    - Neither `SYSTEM_ADMIN` (Principal) nor `ACADEMIC_ADMIN` (HOD/Council Officer) can bypass an unverified council charter.
+    - Formal decisions require configured voting rules (`votingRule !== "UNCONFIGURED"`, else `GOVERNANCE_CONFIG_INCOMPLETE`) and sufficient recorded `PRESENT` attendance (`>= quorumRequired`, else `QUORUM_NOT_MET`).
+    - Official policy approval (`APPROVED`) requires a valid linked `GovernanceDecision` (`outcome === "APPROVED"`) and a verified council charter (`decision.council.isVerifiedCharter === true`, else `CHARTER_UNVERIFIED`).
+    - `PROVISIONAL` policy simulations remain separate from officially ratified (`APPROVED`, `isPrototype = false`) policies.
+    - Official result compilation (`allowProvisionalUnapproved: false`) remains fail-closed (`POLICY_UNCONFIGURED`) when no ratified institutional policy is configured.
+    - `AcademicCouncilGovernancePanel.tsx` displays an explicit warning and disables formal resolution submission when `isVerifiedCharter === false`, while keeping draft proposals, meetings, agenda preparation, and provisional simulations available.
   - **Database-Enforced Append-Only Audit & Decision Protection (`scripts/apply_isolated_triggers.mjs`):**
     - Verified repeatable (`CREATE TRIGGER IF NOT EXISTS`) deployment of all 10 SQLite `BEFORE UPDATE` and `BEFORE DELETE` triggers across both `prisma/isolated_dev.db` and `prisma/isolated_test.db`, including `trig_prevent_update_locked_governance_decision` (`WHEN OLD.isLocked = 1`) blocking attempts to unlock (`isLocked -> false`) or modify locked decisions, and append-only triggers on `AcademicPolicyAudit` and `GovernanceAuditLog`. This provides database-enforced append-only behaviour within the SQLite database.
   - **Correction Verification (`scripts/test_milestone_2e4_governance_corrections.ts`):**
     - **29 / 29 assertions passed** against `prisma/isolated_test.db` covering all 9 targeted scenarios, 10 triggers verified on both isolated DBs, `npx tsc --noEmit` **0 errors**, and 100% SHA-256 invariance of `prisma/dev.db` and `prisma/dev.db.pre_notices_migration.bak`.
+    - Verified repeatable, idempotent (`CREATE TRIGGER IF NOT EXISTS`, exit code `0`) deployment of all **10** SQLite `BEFORE UPDATE` and `BEFORE DELETE` triggers across both `prisma/isolated_dev.db` and `prisma/isolated_test.db`, including `trig_prevent_update_locked_governance_decision` and `trig_prevent_delete_locked_governance_decision` (`WHEN OLD.isLocked = 1`) blocking unlocking (`isLocked -> false`), updates, and deletes, plus append-only triggers on `AcademicPolicyAudit` and `GovernanceAuditLog`.
+    - Scope note: This provides **database-enforced append-only behaviour within the SQLite database** via SQLite triggers; it is not claimed to be tamper-proof against direct database-file or schema-level access.
+  - **Final Closeout Verification Evidence (26 November 2026):**
+    - `npx tsx scripts/test_milestone_2e4_governance_corrections.ts`: **29 / 29 assertions passed**, `0` failed (`TEST_EXIT=0`).
+    - `npx tsc --noEmit`: **0 errors** (`TSC_EXIT=0`).
+    - Trigger inspection: **10 / 10** expected triggers verified in both `prisma/isolated_dev.db` and `prisma/isolated_test.db` (`INSPECT_EXIT=0`).
+    - `prisma/dev.db` and `prisma/dev.db.pre_notices_migration.bak` were not modified during closeout (`initialDevHash === finalDevHash`, `initialBakHash === finalBakHash`), and all existing tracked/untracked Git changes were preserved (`git status --short`, `GIT_EXIT=0`).
+  - **Preserved Institutional Restrictions:**
+    - `GovernanceCouncil.isVerifiedCharter` remains `false` and `allowPrincipalRatification` remains `false` until genuine institutional governing documents are supplied.
+    - No council members, appointments, quorum requirements, voting rules, or ratification authority have been invented; draft proposals, meetings, and provisional simulations must not be represented as officially approved institutional decisions; `POLICY_UNCONFIGURED` remains enforced for official examination compilation.
+  - **G.18.2-R1 Authorization Regression Closure (27 December 2026):**
+    - A fresh disposable synthetic SQLite fixture passed 16/16 focused backend authorization checks. Coverage includes assigned faculty dossier data boundaries, faculty directory enrolment filtering, forged faculty/HOD directory filters, denied cross-role student mutations, a permitted administrator update, and SQLite integrity checks.
+    - TypeScript `tsc --noEmit --incremental false` and focused ESLint on the five affected application files passed. These checks do not constitute manual authenticated browser acceptance. Full evidence and limits are recorded in `docs/G18_2_R1_SECURITY_REGRESSION_REPORT.md`.
+  - **Operational Database Fingerprint Discrepancy Record:**
+    - Latest observed `prisma/dev.db`: `909,312` bytes, SHA-256 `1025e5be5875c28ff4d61938c8118e136af7c6e5209148f283ddbf2ad690b7de`.
+    - Historical Section 19.3 snapshot: `909,312` bytes, SHA-256 `31110949a42b23a0010fe0d60b3a4886ca597bcc2228ff629b0de5d59fa14399`.
+    - Immutable backup `prisma/dev.db.pre_notices_migration.bak`: `749,568` bytes, SHA-256 `66ee497945f228e918fba9573a4ae79caae24a4c05aa123860aaa4c3776a8f26` (100% invariant).
+    - The SHA-256 difference between the current `prisma/dev.db` and the Section 19.3 snapshot is preserved as observed without restoring, reseeding, migrating, or overwriting `prisma/dev.db`, and without attributing the difference to an open development server alone without direct evidence.
+
+  - **G.18.2-R2 HOD dashboard scope and fixture integrity — 27 December 2026:** The dashboard now applies the same server-resolved provisional programme/student scope used by directory access to student, academic, finance, results, attendance, staff, deletion-request and programme-targeted notice queries. Campus-wide governance policy counts remain institution-wide; SYSTEM_ADMIN retains institution-wide data. The synthetic BSCIT student's latest placement and published result now agree. Targeted disposable SQLite checks passed 8/8; final TypeScript and preservation evidence are recorded in `docs/G18_2_R2_HOD_DASHBOARD_SCOPE_AND_FIXTURE_REPORT.md`.
+  - **G.19.1 bulk import reliability — 27 December 2026:** The CSV importer now treats student/faculty identity matches as a replay only when all identity keys match one existing record; split-key matches are conflicts. A fresh synthetic SQLite run passed 7/7 targeted checks, including 1k/2.5k/10k direct-action loads and later-chunk rollback/retry. These results do not establish large HTTP uploads, durable import history, resumability or production readiness. See `docs/G19_1_BULK_IMPORT_RELIABILITY_AUDIT.md`.
 
 
 
 
+
+# Product baseline reset — verification addendum
+
+See [the current baseline](docs/CAMPUSOS_PRODUCT_BASELINE_RESET.md) for the local preview, historical design comparison and scoped rendering changes. A fresh synthetic administrator login and six module navigations completed in the development preview. TypeScript and focused ESLint passed. The measurements do not establish a production latency improvement. G.6.3 scope and G.6.5 workflow acceptance remain incomplete, and G.5.4.3 remains open.
 

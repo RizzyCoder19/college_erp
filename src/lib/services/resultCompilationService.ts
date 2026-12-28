@@ -142,7 +142,7 @@ export interface CalculatedStudentSummaryDTO {
   sgpa: number;
   cgpa?: number | null;
   letterGrade: string;
-  resultStatus: "PASSED" | "ATKT" | "FAILED" | "WITHHELD" | "INCOMPLETE";
+  resultStatus: "PASSED" | "ATKT" | "FAILED" | "WITHHELD" | "INCOMPLETE" | "PROVISIONAL";
   approvalStatus: string;
   calculationVersion: number;
   subjectResults: CalculatedSubjectResultItem[];
@@ -225,7 +225,7 @@ export function validatePolicyConfiguration(policy: unknown): {
     };
   }
 
-  if (typeof p.atktMaxFailedSubjects !== "number" || p.atktMaxFailedSubjects < 0) {
+  if (typeof p.atktMaxFailedSubjects !== "number" || !Number.isSafeInteger(p.atktMaxFailedSubjects) || p.atktMaxFailedSubjects < 0) {
     return {
       isValid: false,
       error: "POLICY_UNCONFIGURED: Policy 3 'atktMaxFailedSubjects' is unconfigured or invalid (must be non-negative integer).",
@@ -334,7 +334,7 @@ export class ResultCompilationService {
 
       // Subjects and configured assessment components for this session
       const subjects = await prisma.subject.findMany({
-        where: { semesterId },
+        where: { semesterId, status: "ACTIVE" },
         include: {
           assessmentComponents: {
             where: { examSessionId },
@@ -349,6 +349,15 @@ export class ResultCompilationService {
           },
         },
       });
+
+      if (!subjects.length || subjects.some(s => !s.assessmentComponents.length ||
+          s.assessmentComponents.some(c => !Number.isFinite(c.maxMarks) || c.maxMarks <= 0))) {
+        return { success: false, error: "Every active subject requires valid assessment components.", code: "INCOMPLETE_CONFIGURATION" };
+      }
+      if (enrolments.some(e => e.programmeId !== semester.programmeId || e.division.semesterId !== semesterId) ||
+          new Set(enrolments.map(e => e.studentId)).size !== enrolments.length) {
+        return { success: false, error: "Inconsistent academic placements.", code: "INVALID_ENROLMENT" };
+      }
 
       const unapprovedBatches: UnapprovedBatchItem[] = [];
       let totalRequiredBatches = 0;
@@ -443,6 +452,9 @@ export class ResultCompilationService {
         };
       }
       const policy = policyValidation.policy;
+      if (policy.componentWeightsEnabled) {
+        return { success: false, error: "Weighted component calculation is not implemented for this workflow.", code: "UNSUPPORTED_POLICY" };
+      }
 
       // 2. Validate readiness & division approval status
       const readinessRes = await this.validateSessionCompilationReadiness(
@@ -521,6 +533,12 @@ export class ResultCompilationService {
           component: true,
         },
       });
+      if (entries.some(e => {
+        const enrolment = enrolments.find(n => n.studentId === e.studentId);
+        return !enrolment || enrolment.id !== e.enrolmentId ||
+          (e.marksObtained !== null && (!Number.isFinite(e.marksObtained) || e.marksObtained < 0 || e.marksObtained > e.component.maxMarks)) ||
+          (e.moderatedMarks !== null && (!Number.isFinite(e.moderatedMarks) || e.moderatedMarks < 0 || e.moderatedMarks > e.component.maxMarks));
+      })) return { success: false, error: "Assessment entries have invalid marks or enrolments.", code: "INVALID_MARKS" };
 
       // Map entries: studentId -> componentId -> entry
       const entryMap = new Map<string, Map<string, (typeof entries)[0]>>();
@@ -572,6 +590,7 @@ export class ResultCompilationService {
           let subjectStatus: "PASS" | "FAIL" | "ABSENT" | "WITHHELD" | "PENDING" = "PASS";
           let anyEntered = false;
           let componentFailed = false;
+          let subjectIncomplete = false;
 
           const componentBreakdowns: CalculatedSubjectResultItem["componentBreakdown"] = [];
 
@@ -611,6 +630,7 @@ export class ResultCompilationService {
               compPassed = false;
             } else {
               hasIncompleteMarks = true;
+              subjectIncomplete = true;
               compPassed = false;
             }
 
@@ -626,10 +646,6 @@ export class ResultCompilationService {
               entryStatus,
               isPassed: compPassed,
             });
-          }
-
-          if (subjectMax === 0) {
-            subjectMax = 100; // Standard fallback
           }
 
           totalSemesterMax += subjectMax;
@@ -650,15 +666,15 @@ export class ResultCompilationService {
             gradePoint = 0;
             letterGrade = "W";
             isWithheld = true;
+          } else if (subjectIncomplete || !anyEntered) {
+            subjectStatus = "PENDING";
+            gradePoint = 0;
+            letterGrade = "I";
           } else if (subjectPercentage < 40.0 || (policy.separatePassingHeads && componentFailed)) {
             subjectStatus = "FAIL";
             gradePoint = 0;
             letterGrade = "F";
             failedSubjectsCount++;
-          } else if (hasIncompleteMarks && !anyEntered) {
-            subjectStatus = "PENDING";
-            gradePoint = 0;
-            letterGrade = "I";
           } else {
             subjectStatus = "PASS";
           }
@@ -712,6 +728,8 @@ export class ResultCompilationService {
           resultStatus = "FAILED";
           failedCount++;
         }
+        // Simulation output must never qualify for official approval.
+        if (params.allowProvisionalUnapproved) resultStatus = "PROVISIONAL";
 
         // Dynamic Cumulative CGPA (if Policy 5 enabled)
         let cumulativeCgpa: number | null = null;
@@ -777,6 +795,9 @@ export class ResultCompilationService {
               },
             },
           });
+          if (existingSummary && existingSummary.approvalStatus !== "DRAFT") {
+            throw new Error("Approved or published results cannot be recompiled through the draft workflow.");
+          }
 
           const nextVersion = existingSummary ? existingSummary.calculationVersion + 1 : 1;
           item.calculationVersion = nextVersion;
@@ -877,6 +898,30 @@ export class ResultCompilationService {
     }
   }
 
+  /** Explicit approval of a complete, officially compiled cohort. */
+  static async approveSemesterResults(params: { examSessionId: string; semesterId: string; policy: ResultCompilationPolicy }) {
+    const policy = validatePolicyConfiguration(params.policy);
+    if (!policy.isValid) return { success: false as const, error: policy.error, code: "POLICY_UNCONFIGURED" };
+    const readiness = await this.validateSessionCompilationReadiness(params.examSessionId, params.semesterId);
+    if (!readiness.success || !readiness.data?.isReadyForOfficialCompilation) {
+      return { success: false as const, error: "All required assessment batches must be approved.", code: "NOT_READY" };
+    }
+    return prisma.$transaction(async tx => {
+      const session = await tx.examSession.findUnique({ where: { id: params.examSessionId } });
+      if (!session) return { success: false as const, error: "Session not found", code: "NOT_FOUND" };
+      const enrolments = await tx.enrolment.findMany({ where: { semesterId: params.semesterId, academicYearId: session.academicYearId, status: "ENROLLED" } });
+      const summaries = await tx.examResultSummary.findMany({ where: { examSessionId: params.examSessionId, semesterId: params.semesterId }, include: { subjectResults: true } });
+      if (!enrolments.length || summaries.length !== enrolments.length || summaries.some(s =>
+        s.approvalStatus !== "DRAFT" || ["INCOMPLETE", "PROVISIONAL"].includes(s.resultStatus) ||
+        !s.subjectResults.length || s.subjectResults.some(r => r.status === "PENDING") ||
+        !enrolments.some(e => e.id === s.enrolmentId && e.studentId === s.studentId))) {
+        return { success: false as const, error: "Complete draft results for every enrolled student are required.", code: "INCOMPLETE_RESULTS" };
+      }
+      await tx.examResultSummary.updateMany({ where: { examSessionId: params.examSessionId, semesterId: params.semesterId }, data: { approvalStatus: "APPROVED" } });
+      return { success: true as const, data: { count: summaries.length } };
+    });
+  }
+
   /**
    * Publication of compiled results:
    * Sets approvalStatus = 'PUBLISHED', publishedAt = now, publishedById.
@@ -915,24 +960,14 @@ export class ResultCompilationService {
         };
       }
 
-      // Verify that all results are compiled
-      const summaries = await prisma.examResultSummary.findMany({
-        where: {
-          examSessionId: params.examSessionId,
-          semesterId: params.semesterId,
-        },
-      });
-
-      if (summaries.length === 0) {
-        return {
-          success: false,
-          error: "No compiled examination result summaries found for this session and semester. Compile results first.",
-          code: "NO_RESULTS",
-        };
-      }
-
       const now = new Date();
-      await prisma.$transaction(async (tx) => {
+      return await prisma.$transaction(async (tx) => {
+        const summaries = await tx.examResultSummary.findMany({
+          where: { examSessionId: params.examSessionId, semesterId: params.semesterId },
+        });
+        if (!summaries.length || summaries.some(s => s.approvalStatus !== "APPROVED" || ["INCOMPLETE", "PROVISIONAL"].includes(s.resultStatus))) {
+          return { success: false as const, error: "Only complete, explicitly approved results can be published.", code: "INVALID_TRANSITION" };
+        }
         await tx.examResultSummary.updateMany({
           where: {
             examSessionId: params.examSessionId,
@@ -953,15 +988,8 @@ export class ResultCompilationService {
             publishedById: params.publishedById,
           },
         });
+        return { success: true as const, data: { publishedAt: now, count: summaries.length } };
       });
-
-      return {
-        success: true,
-        data: {
-          publishedAt: now,
-          count: summaries.length,
-        },
-      };
     } catch (error) {
       console.error("[ResultCompilationService.publishSemesterResults]", error);
       return { success: false, error: (error as Error).message };

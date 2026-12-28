@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useState, useEffect, useTransition } from "react";
+import React, { useState, useEffect, useTransition, useMemo } from "react";
 import { useAcademicYear } from "@/components/layout/AcademicYearContext";
+import { TactileButton } from "@/components/ui/tactile";
+import { GlassSurface } from "@/components/ui/glass";
 import {
   getReportFilterOptionsAction,
   getAttendanceSummaryReportAction,
@@ -10,7 +12,11 @@ import {
   getFinanceCollectionReportAction,
   getDefaultersReportAction,
   getProgrammeEnrolmentReportAction,
+  getFacultyAssignmentWorkloadReportAction,
+  getPlacementSummaryReportAction,
 } from "@/lib/actions/reports";
+import { buildCsvDocument } from "@/lib/utils/csv";
+import { V1OperationalReportsPanel } from "./V1OperationalReportsPanel";
 import type {
   ReportFilterOptions,
   AttendanceSummaryItem,
@@ -19,6 +25,8 @@ import type {
   FinanceCollectionReportData,
   DefaulterReportItem,
   ProgrammeEnrolmentReportItem,
+  FacultyWorkloadReportData,
+  PlacementSummaryReportData,
 } from "@/lib/dal/reportsRepository";
 
 type ReportType =
@@ -27,7 +35,9 @@ type ReportType =
   | "EXAM_RESULTS"
   | "FINANCE_COLLECTION"
   | "STUDENT_DEFAULTERS"
-  | "PROGRAMME_ENROLMENT";
+  | "PROGRAMME_ENROLMENT"
+  | "FACULTY_WORKLOAD"
+  | "PLACEMENT_SUMMARY";
 
 // RFC 4180 CSV escaping helper
 function toCsvCell(val: unknown): string {
@@ -96,8 +106,73 @@ function SvgIcon({ name, className = "w-4 h-4" }: { name: string; className?: st
   }
 }
 
+const REPORT_CATALOGUE: Array<{
+  id: ReportType;
+  category: string;
+  label: string;
+  description: string;
+  icon: string;
+}> = [
+    {
+      id: "ATTENDANCE_SUMMARY",
+      category: "Attendance",
+      label: "Attendance Summary",
+      description: "Subject & division session totals and attendance rates.",
+      icon: "table",
+    },
+    {
+      id: "ATTENDANCE_REGISTER",
+      category: "Attendance",
+      label: "Attendance Register",
+      description: "Student-wise attendance counts vs 75% reference threshold.",
+      icon: "table",
+    },
+    {
+      id: "EXAM_RESULTS",
+      category: "Examinations",
+      label: "Examination Gazette",
+      description: "Compiled marks, SGPA, grades & publication status.",
+      icon: "academic",
+    },
+    {
+      id: "FINANCE_COLLECTION",
+      category: "Finance",
+      label: "Fee Collections",
+      description: "Invoice demand, receipts collected & payment methods.",
+      icon: "table",
+    },
+    {
+      id: "STUDENT_DEFAULTERS",
+      category: "Finance",
+      label: "Fee Defaulters",
+      description: "Students with outstanding billed invoice balances.",
+      icon: "alert",
+    },
+    {
+      id: "PROGRAMME_ENROLMENT",
+      category: "Enrolment",
+      label: "Programme Cohorts",
+      description: "Programme-wise active enrolments & demographics.",
+      icon: "academic",
+    },
+    {
+      id: "FACULTY_WORKLOAD",
+      category: "Faculty",
+      label: "Faculty Workload",
+      description: "Authoritative teaching assignments & weekly hours.",
+      icon: "table",
+    },
+    {
+      id: "PLACEMENT_SUMMARY",
+      category: "Placements",
+      label: "Placement Summary",
+      description: "Employers, active drives & application status counts.",
+      icon: "academic",
+    },
+  ];
+
 export default function ReportsView() {
-  const { selectedYear } = useAcademicYear();
+  const { selectedYear, selectedYearCode } = useAcademicYear();
   const selectedYearId = selectedYear?.id || "";
   const [selectedReport, setSelectedReport] = useState<ReportType>("ATTENDANCE_SUMMARY");
   const [isPending, startTransition] = useTransition();
@@ -120,6 +195,8 @@ export default function ReportsView() {
   const [financeReport, setFinanceReport] = useState<FinanceCollectionReportData | null>(null);
   const [defaulters, setDefaulters] = useState<DefaulterReportItem[]>([]);
   const [programmeEnrolment, setProgrammeEnrolment] = useState<ProgrammeEnrolmentReportItem[]>([]);
+  const [workloadReport, setWorkloadReport] = useState<FacultyWorkloadReportData | null>(null);
+  const [placementReport, setPlacementReport] = useState<PlacementSummaryReportData | null>(null);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [generatedAt, setGeneratedAt] = useState<Date>(new Date());
@@ -238,9 +315,27 @@ export default function ReportsView() {
           if (res.success && res.data) setDefaulters(res.data);
           else setErrorMessage(res.error || "Failed to fetch defaulters report.");
         } else if (selectedReport === "PROGRAMME_ENROLMENT") {
-          const res = await getProgrammeEnrolmentReportAction();
+          const res = await getProgrammeEnrolmentReportAction({
+            academicYearId: academicYearId || undefined,
+          });
           if (res.success && res.data) setProgrammeEnrolment(res.data);
           else setErrorMessage(res.error || "Failed to fetch programme enrolment report.");
+        } else if (selectedReport === "FACULTY_WORKLOAD") {
+          const res = await getFacultyAssignmentWorkloadReportAction({
+            academicYearId: academicYearId || undefined,
+          });
+          if (res.success && res.data) setWorkloadReport(res.data);
+          else {
+            setWorkloadReport(null);
+            setErrorMessage(res.error || "Failed to fetch faculty workload report.");
+          }
+        } else if (selectedReport === "PLACEMENT_SUMMARY") {
+          const res = await getPlacementSummaryReportAction();
+          if (res.success && res.data) setPlacementReport(res.data);
+          else {
+            setPlacementReport(null);
+            setErrorMessage(res.error || "Failed to fetch placement summary report.");
+          }
         }
         setGeneratedAt(new Date());
       } catch (err: unknown) {
@@ -291,6 +386,33 @@ export default function ReportsView() {
       programmeEnrolment.forEach((r) => {
         csvContent += `${toCsvCell(r.code)},${toCsvCell(r.name)},${toCsvCell(r.degreeLevel)},${r.durationYears},${r.totalSemesters},${r.totalEnrolled},${r.activeEnrolments},${r.maleCount},${r.femaleCount},${r.otherCount}\n`;
       });
+    } else if (selectedReport === "FACULTY_WORKLOAD") {
+      const headers = [
+        "Employee ID",
+        "Faculty Name",
+        "Department",
+        "Designation",
+        "Assignments",
+        "Total Weekly Hours",
+      ];
+      const rows = (workloadReport?.items ?? []).map((item) => [
+        item.employeeId,
+        item.fullName,
+        item.departmentName,
+        item.designation,
+        item.assignmentCount,
+        item.totalWeeklyHours,
+      ]);
+      csvContent = buildCsvDocument(headers, rows);
+    } else if (selectedReport === "PLACEMENT_SUMMARY") {
+      const headers = ["Drive Title", "Employer", "Drive Status", "Applications"];
+      const rows = (placementReport?.drives ?? []).map((drive) => [
+        drive.title,
+        drive.employerName,
+        drive.status,
+        drive.applicationCount,
+      ]);
+      csvContent = buildCsvDocument(headers, rows);
     }
 
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -303,191 +425,370 @@ export default function ReportsView() {
     document.body.removeChild(link);
   };
 
+  const activeReportMeta = useMemo(
+    () => REPORT_CATALOGUE.find((r) => r.id === selectedReport) || REPORT_CATALOGUE[0],
+    [selectedReport]
+  );
+
+  // Derived real summaries for visual breakdowns (strictly from loaded data)
+  const attendanceRegisterStats = useMemo(() => {
+    let evaluated = 0;
+    let eligible = 0;
+    let shortage = 0;
+    let noSessions = 0;
+    for (const s of attendanceRegister) {
+      if (s.totalSessionsHeld === 0) noSessions++;
+      else {
+        evaluated++;
+        if (s.isEligibleForExams) eligible++;
+        else shortage++;
+      }
+    }
+    return { total: attendanceRegister.length, evaluated, eligible, shortage, noSessions };
+  }, [attendanceRegister]);
+
+  const programmeChartStats = useMemo(() => {
+    const totalStudents = programmeEnrolment.reduce((acc, p) => acc + p.totalEnrolled, 0);
+    const totalActive = programmeEnrolment.reduce((acc, p) => acc + p.activeEnrolments, 0);
+    const maxCount = Math.max(1, ...programmeEnrolment.map((p) => p.totalEnrolled));
+    return { totalStudents, totalActive, maxCount };
+  }, [programmeEnrolment]);
+
+  const examResultStats = useMemo(() => {
+    let published = 0;
+    let provisional = 0;
+    let passed = 0;
+    let atkt = 0;
+    let failed = 0;
+    for (const r of examResults) {
+      if (r.approvalStatus === "PUBLISHED") published++;
+      else provisional++;
+      if (r.resultStatus === "PASSED") passed++;
+      else if (r.resultStatus === "ATKT") atkt++;
+      else failed++;
+    }
+    return { total: examResults.length, published, provisional, passed, atkt, failed };
+  }, [examResults]);
+
   return (
-    <div className="space-y-6">
-      {/* Top Header Card */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-6">
+    <div className="space-y-5">
+      {/* Studio Header */}
+      <div className="rounded-2xl rpihm-glass-panel p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[#1657D9] text-xs font-semibold mb-2">
-              <SvgIcon name="academic" className="w-3.5 h-3.5" />
-              Institutional Intelligence & Regulatory Compliance
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-bold bg-[#0B1528] text-white">
+                <SvgIcon name="academic" className="w-3.5 h-3.5 text-red-300" />
+                <span>Institutional Analytics Studio</span>
+              </span>
+              {selectedYearCode && (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-blue-50 text-[#1657D9] border border-blue-200">
+                  AY {selectedYearCode}
+                </span>
+              )}
             </div>
-            <h1 className="text-2xl font-bold text-[#0B192C]">
-              Institutional Reports & Analytics Register
+            <h1 className="text-xl sm:text-2xl font-bold font-serif tracking-tight text-[#0B1528]">
+              Reports &amp; Institutional Intelligence
             </h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Live operational reports aggregated directly from institutional records across attendance, examinations, fee collections, and student cohorts.
+            <p className="text-[13px] text-slate-600 max-w-2xl">
+              Live analytical reports computed directly from institutional attendance, examination, finance, and enrolment records.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <GlassSurface className="hidden sm:inline-flex items-center px-3.5 py-2 rounded-xl border border-slate-200/80 text-[12px] rpihm-tabular">
+              <span className="text-slate-600">
+                Catalogue: <strong className="text-[#0B1528]">{REPORT_CATALOGUE.length} Reports</strong>
+              </span>
+              <span className="mx-2 text-slate-300" aria-hidden="true">|</span>
+              <span className="text-slate-500">
+                {generatedAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+              </span>
+            </GlassSurface>
+
+            <TactileButton
+              variant="secondary"
+              size="md"
               onClick={fetchReportData}
               disabled={isPending}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs disabled:opacity-50"
             >
-              <SvgIcon name="refresh" className={`w-3.5 h-3.5 ${isPending ? "animate-spin" : ""}`} />
-              Generate / Refresh
-            </button>
-            <button
+              <SvgIcon name="refresh" className={`w-4 h-4 mr-1.5 ${isPending ? "animate-spin" : ""}`} />
+              {isPending ? "Refreshing..." : "Refresh"}
+            </TactileButton>
+
+            <TactileButton
+              variant="primary"
+              size="md"
+              id="reports-export-csv-btn"
               onClick={handleExportCSV}
               disabled={isPending}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1657D9] text-xs font-semibold text-white hover:bg-blue-700 transition-colors shadow-xs disabled:opacity-50"
             >
-              <SvgIcon name="download" className="w-3.5 h-3.5" />
+              <SvgIcon name="download" className="w-4 h-4 mr-1.5" />
               Export CSV
-            </button>
+            </TactileButton>
           </div>
         </div>
 
-        {/* Tab Selection */}
-        <div className="mt-6 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-          {[
-            { id: "ATTENDANCE_SUMMARY", label: "Attendance Summary", icon: "table" },
-            { id: "ATTENDANCE_REGISTER", label: "Attendance Register", icon: "table" },
-            { id: "EXAM_RESULTS", label: "Examination Gazette", icon: "table" },
-            { id: "FINANCE_COLLECTION", label: "Fee Collections", icon: "table" },
-            { id: "STUDENT_DEFAULTERS", label: "Fee Defaulters", icon: "alert" },
-            { id: "PROGRAMME_ENROLMENT", label: "Programme Cohorts", icon: "academic" },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => handleSelectTab(tab.id as ReportType)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-all ${
-                selectedReport === tab.id
-                  ? "bg-[#071322] text-white shadow-xs"
-                  : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-              }`}
-            >
-              <SvgIcon name={tab.icon} className="w-3.5 h-3.5" />
-              {tab.label}
-            </button>
-          ))}
+        {/* Structured Report Catalogue */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-4 border-t border-slate-100" role="tablist" aria-label="Report catalogue">
+          {REPORT_CATALOGUE.map((item) => {
+            const active = selectedReport === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => handleSelectTab(item.id)}
+                className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${active
+                  ? "bg-[#0B1528] text-white border-[#0B1528] shadow-xs"
+                  : "bg-slate-50/70 text-slate-800 border-slate-200 hover:bg-white hover:border-slate-300"
+                  }`}
+              >
+                <div className={`p-2 rounded-lg shrink-0 ${active ? "bg-white/15 text-blue-200" : "bg-white border border-slate-200 text-[#1657D9]"}`}>
+                  <SvgIcon name={item.icon} className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className={`text-[11px] font-bold uppercase tracking-wider ${active ? "text-red-300" : "text-slate-500"}`}>
+                    {item.category}
+                  </div>
+                  <div className="text-[14px] font-bold truncate mt-0.5">{item.label}</div>
+                  <div className={`text-[12px] leading-snug mt-0.5 line-clamp-2 ${active ? "text-slate-200" : "text-slate-600"}`}>
+                    {item.description}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Filter Controls Bar */}
-        <div className="mt-4 pt-2 flex flex-wrap items-center gap-3 text-xs">
-          <div className="flex items-center gap-1.5 text-slate-500 font-medium">
-            <SvgIcon name="filter" className="w-3.5 h-3.5" />
-            Filters:
-          </div>
+        {/* Recessed Filter Controls Bar */}
+        {selectedReport !== "PROGRAMME_ENROLMENT" && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-slate-100">
+            <div>
+              <label htmlFor="reports-programme-filter" className="block text-[12px] font-semibold text-slate-600 mb-1">
+                Programme
+              </label>
+              <select
+                id="reports-programme-filter"
+                value={programmeId}
+                onChange={(e) => {
+                  setProgrammeId(e.target.value);
+                  setSemesterId("all");
+                  setDivisionId("all");
+                }}
+                className="rpihm-input-recessed w-full px-3 py-2 min-h-[38px] text-[13px]"
+              >
+                <option value="all">All Programmes</option>
+                {filterOptions?.programmes.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} - {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          {/* Programme Filter */}
-          {selectedReport !== "PROGRAMME_ENROLMENT" && (
-            <select
-              value={programmeId}
-              onChange={(e) => {
-                setProgrammeId(e.target.value);
-                setSemesterId("all");
-                setDivisionId("all");
-              }}
-              className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
-            >
-              <option value="all">All Programmes</option>
-              {filterOptions?.programmes.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} - {p.name}
-                </option>
-              ))}
-            </select>
-          )}
+            {(selectedReport === "ATTENDANCE_SUMMARY" ||
+              selectedReport === "ATTENDANCE_REGISTER" ||
+              selectedReport === "EXAM_RESULTS") && (
+                <div>
+                  <label htmlFor="reports-semester-filter" className="block text-[12px] font-semibold text-slate-600 mb-1">
+                    Semester
+                  </label>
+                  <select
+                    id="reports-semester-filter"
+                    value={semesterId}
+                    onChange={(e) => {
+                      setSemesterId(e.target.value);
+                      setDivisionId("all");
+                    }}
+                    className="rpihm-input-recessed w-full px-3 py-2 min-h-[38px] text-[13px]"
+                  >
+                    <option value="all">All Semesters</option>
+                    {availableSemesters.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
-          {/* Semester Filter */}
-          {(selectedReport === "ATTENDANCE_SUMMARY" ||
-            selectedReport === "ATTENDANCE_REGISTER" ||
-            selectedReport === "EXAM_RESULTS") && (
-            <select
-              value={semesterId}
-              onChange={(e) => {
-                setSemesterId(e.target.value);
-                setDivisionId("all");
-              }}
-              className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
-            >
-              <option value="all">All Semesters</option>
-              {availableSemesters.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {/* Division Filter */}
-          {(selectedReport === "ATTENDANCE_SUMMARY" || selectedReport === "ATTENDANCE_REGISTER") && (
-            <select
-              value={divisionId}
-              onChange={(e) => setDivisionId(e.target.value)}
-              className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
-            >
-              <option value="all">All Divisions</option>
-              {availableDivisions.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.label}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {/* Exam Session Filter */}
-          {selectedReport === "EXAM_RESULTS" && (
-            <select
-              value={examSessionId}
-              onChange={(e) => setExamSessionId(e.target.value)}
-              className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
-            >
-              <option value="all">All Exam Sessions</option>
-              {filterOptions?.examSessions.map((es) => (
-                <option key={es.id} value={es.id}>
-                  {es.sessionCode} - {es.name}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {/* Reset Filters Action Button */}
-          {isFiltered && (
-            <button
-              onClick={handleResetFilters}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition-colors"
-            >
-              <SvgIcon name="x-circle" className="w-3.5 h-3.5" />
-              Reset Filters
-            </button>
-          )}
-
-          <div className="ml-auto text-slate-400 text-[11px]">
-            Generated: {generatedAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-          </div>
-        </div>
-
-        {/* Active Filter Summary Bar */}
-        {isFiltered && (
-          <div className="mt-3 pt-2 border-t border-slate-100 flex items-center gap-2 text-[11px] text-blue-700 font-medium">
-            <span className="text-slate-500">Active Filter Scope:</span>
-            {programmeId !== "all" && (
-              <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
-                Programme: {filterOptions?.programmes.find((p) => p.id === programmeId)?.code || programmeId}
-              </span>
+            {(selectedReport === "ATTENDANCE_SUMMARY" || selectedReport === "ATTENDANCE_REGISTER") && (
+              <div>
+                <label htmlFor="reports-division-filter" className="block text-[12px] font-semibold text-slate-600 mb-1">
+                  Division
+                </label>
+                <select
+                  id="reports-division-filter"
+                  value={divisionId}
+                  onChange={(e) => setDivisionId(e.target.value)}
+                  className="rpihm-input-recessed w-full px-3 py-2 min-h-[38px] text-[13px]"
+                >
+                  <option value="all">All Divisions</option>
+                  {availableDivisions.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
-            {semesterId !== "all" && (
-              <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
-                Semester: {availableSemesters.find((s) => s.id === semesterId)?.label || semesterId}
-              </span>
+
+            {selectedReport === "EXAM_RESULTS" && (
+              <div>
+                <label htmlFor="reports-session-filter" className="block text-[12px] font-semibold text-slate-600 mb-1">
+                  Exam Session
+                </label>
+                <select
+                  id="reports-session-filter"
+                  value={examSessionId}
+                  onChange={(e) => setExamSessionId(e.target.value)}
+                  className="rpihm-input-recessed w-full px-3 py-2 min-h-[38px] text-[13px]"
+                >
+                  <option value="all">All Exam Sessions</option>
+                  {filterOptions?.examSessions.map((es) => (
+                    <option key={es.id} value={es.id}>
+                      {es.sessionCode} - {es.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
-            {divisionId !== "all" && (
-              <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
-                Division: {availableDivisions.find((d) => d.id === divisionId)?.label || divisionId}
-              </span>
-            )}
-            {examSessionId !== "all" && (
-              <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
-                Session: {filterOptions?.examSessions.find((es) => es.id === examSessionId)?.sessionCode || examSessionId}
-              </span>
+
+            {isFiltered && (
+              <div className="flex items-end">
+                <TactileButton variant="secondary" size="sm" onClick={handleResetFilters}>
+                  <SvgIcon name="x-circle" className="w-3.5 h-3.5 mr-1" />
+                  Reset Filters
+                </TactileButton>
+              </div>
             )}
           </div>
         )}
+      </div>
+
+      {/* Real Visual Summary Panel for Active Report */}
+      {selectedReport === "PROGRAMME_ENROLMENT" && programmeEnrolment.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[15px] font-bold text-[#0B1528]">Programme-wise Enrolment Distribution</h2>
+              <p className="text-[12px] text-slate-500 rpihm-tabular">
+                Denominator: {programmeChartStats.totalStudents} total students ({programmeChartStats.totalActive} active enrolments across {programmeEnrolment.length} programmes)
+              </p>
+            </div>
+          </div>
+          <div className="space-y-3">
+            {programmeEnrolment.map((prog) => {
+              const widthPct = Math.round((prog.totalEnrolled / programmeChartStats.maxCount) * 100);
+              const sharePct = programmeChartStats.totalStudents > 0
+                ? ((prog.totalEnrolled / programmeChartStats.totalStudents) * 100).toFixed(1)
+                : "0.0";
+              return (
+                <div key={`bar-${prog.programmeId}`} className="space-y-1">
+                  <div className="flex items-center justify-between text-[13px] gap-2">
+                    <span className="font-semibold text-[#0B1528] truncate">
+                      <span className="font-mono text-[#1657D9] mr-1.5">{prog.code}</span>
+                      {prog.name}
+                    </span>
+                    <span className="font-mono font-bold text-slate-800 shrink-0 rpihm-tabular">
+                      {prog.activeEnrolments} active / {prog.totalEnrolled} total ({sharePct}%)
+                    </span>
+                  </div>
+                  <div className="h-3 rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#1657D9] transition-all"
+                      style={{ width: `${Math.max(widthPct, prog.totalEnrolled > 0 ? 3 : 0)}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {selectedReport === "ATTENDANCE_REGISTER" && attendanceRegister.length > 0 && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs rpihm-tabular">
+            <div className="text-[12px] font-bold text-slate-500 uppercase">Evaluated Students</div>
+            <div className="text-2xl font-bold font-serif text-[#0B1528] mt-1">{attendanceRegisterStats.evaluated}</div>
+            <div className="text-[12px] text-slate-500">of {attendanceRegisterStats.total} listed</div>
+          </div>
+          <div className="bg-white rounded-xl border border-emerald-200 p-4 shadow-2xs rpihm-tabular">
+            <div className="text-[12px] font-bold text-emerald-700 uppercase">Eligible (≥75% Ref)</div>
+            <div className="text-2xl font-bold font-serif text-emerald-800 mt-1">{attendanceRegisterStats.eligible}</div>
+            <div className="text-[12px] text-emerald-700">Meets reference guideline</div>
+          </div>
+          <div className="bg-white rounded-xl border border-red-200 p-4 shadow-2xs rpihm-tabular">
+            <div className="text-[12px] font-bold text-[#D92534] uppercase">Shortage (&lt;75% Ref)</div>
+            <div className="text-2xl font-bold font-serif text-[#D92534] mt-1">{attendanceRegisterStats.shortage}</div>
+            <div className="text-[12px] text-slate-500">Below reference guideline</div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs rpihm-tabular">
+            <div className="text-[12px] font-bold text-slate-500 uppercase">Not Evaluated</div>
+            <div className="text-2xl font-bold font-serif text-slate-700 mt-1">{attendanceRegisterStats.noSessions}</div>
+            <div className="text-[12px] text-slate-500">No sessions logged yet</div>
+          </div>
+        </div>
+      )}
+
+      {selectedReport === "EXAM_RESULTS" && examResults.length > 0 && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs rpihm-tabular">
+            <div className="text-[12px] font-bold text-slate-500 uppercase">Total Records</div>
+            <div className="text-2xl font-bold font-serif text-[#0B1528] mt-1">{examResultStats.total}</div>
+            <div className="text-[12px] text-slate-500">{examResultStats.published} published • {examResultStats.provisional} provisional</div>
+          </div>
+          <div className="bg-white rounded-xl border border-emerald-200 p-4 shadow-2xs rpihm-tabular">
+            <div className="text-[12px] font-bold text-emerald-700 uppercase">Passed</div>
+            <div className="text-2xl font-bold font-serif text-emerald-800 mt-1">{examResultStats.passed}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-amber-200 p-4 shadow-2xs rpihm-tabular">
+            <div className="text-[12px] font-bold text-amber-800 uppercase">ATKT</div>
+            <div className="text-2xl font-bold font-serif text-amber-800 mt-1">{examResultStats.atkt}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-red-200 p-4 shadow-2xs rpihm-tabular">
+            <div className="text-[12px] font-bold text-[#D92534] uppercase">Failed / Other</div>
+            <div className="text-2xl font-bold font-serif text-[#D92534] mt-1">{examResultStats.failed}</div>
+          </div>
+        </div>
+      )}
+
+      {selectedReport === "FINANCE_COLLECTION" && financeReport && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+            <span className="font-bold text-[#0B1528]">Collection Efficiency Progress</span>
+            <span className="font-mono font-bold text-[#1657D9] rpihm-tabular">
+              ₹{financeReport.summary.totalPaid.toLocaleString("en-IN")} / ₹{financeReport.summary.totalDemand.toLocaleString("en-IN")} ({financeReport.summary.collectionRate.toFixed(1)}%)
+            </span>
+          </div>
+          <div className="h-3 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-emerald-600 transition-all"
+              style={{ width: `${Math.min(100, Math.max(0, financeReport.summary.collectionRate))}%` }}
+            />
+          </div>
+          <div className="text-[12px] text-slate-500">
+            Denominator: Total active billed invoice demand (cancelled invoices excluded).
+          </div>
+        </div>
+      )}
+
+      {/* Active Report Table Title Strip */}
+      <div className="flex items-center justify-between px-1">
+        <div className="text-[14px] font-bold text-[#0B1528]">
+          {activeReportMeta.label} — Detailed Records
+        </div>
+        <div className="text-[12px] text-slate-500 rpihm-tabular">
+          {selectedReport === "ATTENDANCE_SUMMARY" && `${attendanceSummary.length} rows`}
+          {selectedReport === "ATTENDANCE_REGISTER" && `${attendanceRegister.length} students`}
+          {selectedReport === "EXAM_RESULTS" && `${examResults.length} records`}
+          {selectedReport === "FINANCE_COLLECTION" && `${financeReport?.items.length || 0} invoices`}
+          {selectedReport === "STUDENT_DEFAULTERS" && `${defaulters.length} defaulters`}
+          {selectedReport === "PROGRAMME_ENROLMENT" && `${programmeEnrolment.length} programmes`}
+        </div>
       </div>
 
       {/* Error feedback banner */}
@@ -550,11 +851,10 @@ export default function ReportsView() {
                       <td className="py-3 px-4 text-center text-blue-600 font-semibold">{item.excusedCount}</td>
                       <td className="py-3 px-4 text-right">
                         <span
-                          className={`inline-block px-2.5 py-0.5 rounded font-bold text-xs ${
-                            item.averageAttendanceRate >= 75
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : "bg-red-50 text-red-700 border border-red-200"
-                          }`}
+                          className={`inline-block px-2.5 py-0.5 rounded font-bold text-xs ${item.averageAttendanceRate >= 75
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-red-50 text-red-700 border border-red-200"
+                            }`}
                         >
                           {item.averageAttendanceRate.toFixed(1)}%
                         </span>
@@ -615,32 +915,30 @@ export default function ReportsView() {
                         <td className="py-3 px-4 text-center text-blue-600 font-semibold">{s.sessionsExcused}</td>
                         <td className="py-3 px-4 text-center">
                           <span
-                            className={`inline-block px-2 py-0.5 rounded font-bold text-xs ${
-                              s.totalSessionsHeld === 0
-                                ? "bg-slate-100 text-slate-600"
-                                : s.attendancePercentage >= 75
+                            className={`inline-block px-2 py-0.5 rounded font-bold text-xs ${s.totalSessionsHeld === 0
+                              ? "bg-slate-100 text-slate-600"
+                              : s.attendancePercentage >= 75
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : "bg-amber-50 text-amber-700 border border-amber-200"
-                            }`}
+                              }`}
                           >
                             {s.totalSessionsHeld === 0 ? "N/A" : `${s.attendancePercentage.toFixed(1)}%`}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right">
                           <span
-                            className={`inline-block px-2.5 py-0.5 rounded-full font-bold text-[11px] ${
-                              s.totalSessionsHeld === 0
-                                ? "bg-slate-100 text-slate-600 border border-slate-200"
-                                : s.isEligibleForExams
+                            className={`inline-block px-2.5 py-0.5 rounded-full font-bold text-[11px] ${s.totalSessionsHeld === 0
+                              ? "bg-slate-100 text-slate-600 border border-slate-200"
+                              : s.isEligibleForExams
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : "bg-red-50 text-red-700 border border-red-200"
-                            }`}
+                              }`}
                           >
                             {s.totalSessionsHeld === 0
                               ? "No Sessions Logged"
                               : s.isEligibleForExams
-                              ? "Eligible (≥75% Ref)"
-                              : "Shortage (<75% Ref)"}
+                                ? "Eligible (≥75% Ref)"
+                                : "Shortage (<75% Ref)"}
                           </span>
                         </td>
                       </tr>
@@ -714,24 +1012,22 @@ export default function ReportsView() {
                       </td>
                       <td className="py-3 px-4 text-center">
                         <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                            e.resultStatus === "PASSED"
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : e.resultStatus === "ATKT"
+                          className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold ${e.resultStatus === "PASSED"
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : e.resultStatus === "ATKT"
                               ? "bg-amber-50 text-amber-700 border border-amber-200"
                               : "bg-red-50 text-red-700 border border-red-200"
-                          }`}
+                            }`}
                         >
                           {e.resultStatus}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
-                            e.approvalStatus === "PUBLISHED"
-                              ? "bg-blue-50 text-blue-700 border border-blue-200"
-                              : "bg-amber-50 text-amber-800 border border-amber-200"
-                          }`}
+                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${e.approvalStatus === "PUBLISHED"
+                            ? "bg-blue-50 text-blue-700 border border-blue-200"
+                            : "bg-amber-50 text-amber-800 border border-amber-200"
+                            }`}
                         >
                           {e.approvalStatus === "PUBLISHED" ? "PUBLISHED" : "PROVISIONAL / DRAFT"}
                         </span>
@@ -849,13 +1145,12 @@ export default function ReportsView() {
                         <td className="py-3 px-4 text-center font-bold text-slate-700">{inv.receiptCount}</td>
                         <td className="py-3 px-4 text-right">
                           <span
-                            className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                              inv.status === "PAID"
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : inv.status === "PARTIALLY_PAID"
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold ${inv.status === "PAID"
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              : inv.status === "PARTIALLY_PAID"
                                 ? "bg-amber-50 text-amber-700 border border-amber-200"
                                 : "bg-red-50 text-red-700 border border-red-200"
-                            }`}
+                              }`}
                           >
                             {inv.status}
                           </span>
@@ -978,6 +1273,163 @@ export default function ReportsView() {
             </table>
           </div>
         )}
+
+        {/* 7. FACULTY WORKLOAD REPORT (G.7.2) */}
+        {selectedReport === "FACULTY_WORKLOAD" && (
+          <div className="space-y-4">
+            {workloadReport && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 pb-0 rpihm-tabular">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                  <div className="text-[12px] font-semibold text-slate-500">Faculty With Assignments</div>
+                  <div className="text-2xl font-extrabold text-[#0B1528] mt-0.5">{workloadReport.totalStaff}</div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                  <div className="text-[12px] font-semibold text-slate-500">Total Teaching Assignments</div>
+                  <div className="text-2xl font-extrabold text-[#1657D9] mt-0.5">{workloadReport.totalAssignments}</div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                  <div className="text-[12px] font-semibold text-slate-500">Total Weekly Hours</div>
+                  <div className="text-2xl font-extrabold text-[#0B1528] mt-0.5">{workloadReport.totalWeeklyHours}</div>
+                </div>
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[13px] border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-600 uppercase tracking-wider text-[11px] font-semibold">
+                    <th className="py-3 px-4">Employee ID</th>
+                    <th className="py-3 px-4">Faculty Member</th>
+                    <th className="py-3 px-4">Department</th>
+                    <th className="py-3 px-4">Designation</th>
+                    <th className="py-3 px-4">Assigned Subjects &amp; Divisions</th>
+                    <th className="py-3 px-4 text-center">Count</th>
+                    <th className="py-3 px-4 text-right">Weekly Hours</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {!workloadReport ? (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center text-slate-400">
+                        {isPending ? "Loading faculty workload report…" : "Faculty workload data is currently unavailable."}
+                      </td>
+                    </tr>
+                  ) : workloadReport.items.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center text-slate-500">
+                        No teaching assignments found for the selected academic year and scope.
+                      </td>
+                    </tr>
+                  ) : (
+                    workloadReport.items.map((item) => (
+                      <tr key={item.staffId} className="hover:bg-slate-50 transition-colors">
+                        <td className="py-3 px-4 font-mono font-bold text-[#1657D9]">{item.employeeId}</td>
+                        <td className="py-3 px-4 font-semibold text-slate-900">{item.fullName}</td>
+                        <td className="py-3 px-4 text-slate-600">{item.departmentName}</td>
+                        <td className="py-3 px-4 text-slate-600">{item.designation}</td>
+                        <td className="py-3 px-4">
+                          <div className="flex flex-wrap gap-1">
+                            {item.assignments.map((a) => (
+                              <span
+                                key={a.assignmentId}
+                                className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-medium border border-slate-200"
+                              >
+                                {a.subjectCode} ({a.programmeCode} S{a.semesterNumber}
+                                {a.divisionName ? ` ${a.divisionName}` : ""}) • {a.weeklyHours}h
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-center font-semibold rpihm-tabular">{item.assignmentCount}</td>
+                        <td className="py-3 px-4 text-right font-bold text-[#0B1528] rpihm-tabular">{item.totalWeeklyHours}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* 8. PLACEMENT SUMMARY REPORT (G.7.2) */}
+        {selectedReport === "PLACEMENT_SUMMARY" && (
+          <div className="space-y-4">
+            {placementReport && (
+              <div className="space-y-3 p-4 pb-0">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rpihm-tabular">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="text-[12px] font-semibold text-slate-500">Registered Employers</div>
+                    <div className="text-2xl font-extrabold text-[#0B1528] mt-0.5">{placementReport.counts.employers}</div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="text-[12px] font-semibold text-slate-500">Placement Drives</div>
+                    <div className="text-2xl font-extrabold text-[#1657D9] mt-0.5">{placementReport.counts.drives}</div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="text-[12px] font-semibold text-slate-500">Applications Tracked</div>
+                    <div className="text-2xl font-extrabold text-[#0B1528] mt-0.5">{placementReport.counts.applications}</div>
+                  </div>
+                </div>
+                {Object.keys(placementReport.applicationsByStatus).length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                    <span className="font-semibold text-slate-600">Application Status Breakdown:</span>
+                    {Object.entries(placementReport.applicationsByStatus).map(([status, count]) => (
+                      <span
+                        key={status}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 font-semibold rpihm-tabular"
+                      >
+                        {status.replace(/_/g, " ")}: <strong className="text-[#0B1528]">{count}</strong>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[13px] border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-600 uppercase tracking-wider text-[11px] font-semibold">
+                    <th className="py-3 px-4">Placement Drive</th>
+                    <th className="py-3 px-4">Employer</th>
+                    <th className="py-3 px-4">Drive Status</th>
+                    <th className="py-3 px-4 text-right">Applications</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {!placementReport ? (
+                    <tr>
+                      <td colSpan={4} className="py-12 text-center text-slate-400">
+                        {isPending ? "Loading placement summary report…" : "Placement summary data is currently unavailable."}
+                      </td>
+                    </tr>
+                  ) : placementReport.drives.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-12 text-center text-slate-500">
+                        No placement drives recorded yet. Genuine zero drives found.
+                      </td>
+                    </tr>
+                  ) : (
+                    placementReport.drives.map((drive) => (
+                      <tr key={drive.driveId} className="hover:bg-slate-50 transition-colors">
+                        <td className="py-3 px-4 font-semibold text-slate-900">{drive.title}</td>
+                        <td className="py-3 px-4 text-slate-600">{drive.employerName}</td>
+                        <td className="py-3 px-4">
+                          <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                            {drive.status.replace(/_/g, " ")}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-bold text-[#0B1528] rpihm-tabular">
+                          {drive.applicationCount}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        <V1OperationalReportsPanel />
       </div>
     </div>
   );

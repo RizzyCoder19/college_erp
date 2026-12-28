@@ -2,6 +2,7 @@ import prisma from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { Result } from "./types";
 import { assertWritableAcademicYear } from "@/lib/auth/academicYearContext";
+import type { ProgrammeScope } from "@/lib/auth/programmeScope";
 
 export interface AttendanceRecordInput {
   studentId: string;
@@ -47,15 +48,24 @@ export function normalizeDateToUTC(dateInput: string | Date): Date {
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0));
 }
 
+const UTC_WEEKDAYS = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"] as const;
+
 export class AttendanceRepository {
   /**
-   * Loads the active student cohort for a semester and optional division.
+   * Loads the active student cohort for a semester, optional division, and optional academic year.
    */
-  static async getCohortForSession(semesterId: string, divisionId?: string | null): Promise<Result<unknown[]>> {
+  static async getCohortForSession(
+    semesterId: string,
+    divisionId?: string | null,
+    scope?: ProgrammeScope,
+    academicYearId?: string | null
+  ): Promise<Result<unknown[]>> {
     try {
       const where: Prisma.EnrolmentWhereInput = {
         semesterId,
         status: "ENROLLED",
+        ...(academicYearId ? { academicYearId } : {}),
+        ...(scope ? { studentId: { in: scope.studentIds }, programmeId: { in: scope.programmeIds } } : {}),
       };
 
       if (divisionId) {
@@ -107,6 +117,74 @@ export class AttendanceRepository {
     try {
       const sessionDateUtc = normalizeDateToUTC(dto.sessionDate);
 
+      // 0. RESOLVE AUTHORITATIVE ACADEMIC YEAR & VALIDATE TIMETABLE LINKAGE
+      const ayGuard = await assertWritableAcademicYear(dto.academicYearId);
+      if (!ayGuard.success || !ayGuard.data) {
+        return {
+          success: false,
+          error: ayGuard.error || "Cannot record attendance outside the official current academic year.",
+          code: ayGuard.code || "NO_CURRENT_ACADEMIC_YEAR",
+        };
+      }
+      const resolvedAcademicYearId = ayGuard.data.id;
+
+      if (dto.timetableEntryId) {
+        const slot = await prisma.timetableEntry.findUnique({
+          where: { id: dto.timetableEntryId },
+          select: {
+            id: true,
+            academicYearId: true,
+            semesterId: true,
+            divisionId: true,
+            subjectId: true,
+            dayOfWeek: true,
+            status: true,
+            teachingAssignment: { select: { staffId: true } },
+          },
+        });
+        if (!slot) {
+          return {
+            success: false,
+            error: "Referenced timetable slot does not exist.",
+            code: "TIMETABLE_ENTRY_NOT_FOUND",
+          };
+        }
+        if (slot.status === "CANCELLED") {
+          return {
+            success: false,
+            error: "Cannot record attendance against a cancelled timetable slot.",
+            code: "TIMETABLE_ENTRY_CANCELLED",
+          };
+        }
+        if (slot.academicYearId && slot.academicYearId !== resolvedAcademicYearId) {
+          return {
+            success: false,
+            error: "Timetable slot belongs to a different academic year than the attendance session.",
+            code: "TIMETABLE_YEAR_MISMATCH",
+          };
+        }
+        const sessionWeekday = UTC_WEEKDAYS[sessionDateUtc.getUTCDay()];
+        if (slot.dayOfWeek.toUpperCase() !== sessionWeekday) {
+          return {
+            success: false,
+            error: `Session date (${sessionDateUtc.toISOString().split("T")[0]}, ${sessionWeekday}) does not match the scheduled timetable day (${slot.dayOfWeek.toUpperCase()}).`,
+            code: "TIMETABLE_DAY_MISMATCH",
+          };
+        }
+        if (
+          slot.semesterId !== dto.semesterId ||
+          slot.subjectId !== dto.subjectId ||
+          (slot.divisionId || null) !== (dto.divisionId || null) ||
+          slot.teachingAssignment.staffId !== dto.facultyId
+        ) {
+          return {
+            success: false,
+            error: "Attendance session semester, division, subject, or faculty does not match the referenced timetable slot.",
+            code: "TIMETABLE_ENTRY_MISMATCH",
+          };
+        }
+      }
+
       // 1. DUPLICATE SESSION DETECTION & DRAFT UPDATE IDENTIFICATION
       let existingDraftId: string | null = null;
       if (dto.timetableEntryId) {
@@ -156,6 +234,7 @@ export class AttendanceRepository {
       // 2. COHORT INTEGRITY & CROSS-COHORT TAMPERING PREVENTION
       const activeEnrolments = await prisma.enrolment.findMany({
         where: {
+          academicYearId: resolvedAcademicYearId,
           semesterId: dto.semesterId,
           divisionId: dto.divisionId ? dto.divisionId : undefined,
           status: "ENROLLED",
@@ -238,17 +317,9 @@ export class AttendanceRepository {
             },
           });
         } else {
-          const ayGuard = await assertWritableAcademicYear(dto.academicYearId);
-          if (!ayGuard.success || !ayGuard.data) {
-            throw new Error(
-              ayGuard.code === "HISTORICAL_YEAR_READ_ONLY"
-                ? `HISTORICAL_YEAR_READ_ONLY:${ayGuard.error}`
-                : ayGuard.error || "NO_CURRENT_ACADEMIC_YEAR"
-            );
-          }
           session = await tx.attendanceSession.create({
             data: {
-              academicYearId: ayGuard.data.id,
+              academicYearId: resolvedAcademicYearId,
               timetableEntryId: dto.timetableEntryId || null,
               semesterId: dto.semesterId,
               divisionId: dto.divisionId || null,
@@ -287,9 +358,7 @@ export class AttendanceRepository {
 
         // 4. Update student cached attendance rate from real ledger
         if (isFinalized) {
-          for (const record of dto.records) {
-            await AttendanceRepository.recalculateStudentRate(record.studentId, tx);
-          }
+          await AttendanceRepository.recalculateStudentRates(dto.records.map((record) => record.studentId), tx);
         }
 
         return session;
@@ -351,6 +420,35 @@ export class AttendanceRepository {
     });
 
     return calculatedRate;
+  }
+
+  /** Batch ledger reads when a whole attendance sheet is finalized. */
+  static async recalculateStudentRates(studentIds: string[], db: Prisma.TransactionClient): Promise<void> {
+    const ids = [...new Set(studentIds)];
+    if (!ids.length) return;
+    const counts = await db.attendanceRecord.groupBy({
+      by: ["studentId", "status"],
+      where: { studentId: { in: ids }, session: { status: { not: "CANCELLED" } } },
+      _count: { id: true },
+    });
+    const rates = new Map<string, { attended: number; eligible: number }>();
+    for (const row of counts) {
+      const rate = rates.get(row.studentId) ?? { attended: 0, eligible: 0 };
+      if (row.status === "PRESENT" || row.status === "LATE") {
+        rate.attended += row._count.id;
+        rate.eligible += row._count.id;
+      } else if (row.status === "ABSENT") {
+        rate.eligible += row._count.id;
+      }
+      rates.set(row.studentId, rate);
+    }
+    for (const id of ids) {
+      const rate = rates.get(id);
+      await db.student.update({
+        where: { id },
+        data: { attendanceRate: rate?.eligible ? Math.round(rate.attended / rate.eligible * 1000) / 10 : null },
+      });
+    }
   }
 
   /**
@@ -442,9 +540,7 @@ export class AttendanceRepository {
           },
         });
 
-        for (const rec of session.attendanceRecords) {
-          await AttendanceRepository.recalculateStudentRate(rec.studentId, tx);
-        }
+        await AttendanceRepository.recalculateStudentRates(session.attendanceRecords.map((rec) => rec.studentId), tx);
 
         return res;
       });
@@ -462,9 +558,11 @@ export class AttendanceRepository {
   /**
    * Lists recorded attendance sessions with filters and zero-safe metrics.
    */
-  static async getAttendanceSessions(filter: AttendanceFilter = {}): Promise<Result<unknown[]>> {
+  static async getAttendanceSessions(filter: AttendanceFilter = {}, scope?: ProgrammeScope): Promise<Result<unknown[]>> {
     try {
       const where: Prisma.AttendanceSessionWhereInput = {};
+      if (scope) where.AND = [{ semester: { programmeId: { in: scope.programmeIds } } },
+        { subject: { semester: { programmeId: { in: scope.programmeIds } } } }];
 
       if (filter.academicYearId !== undefined && filter.academicYearId !== "") {
         where.academicYearId = filter.academicYearId;
@@ -562,7 +660,7 @@ export class AttendanceRepository {
   /**
    * Retrieves single session details with all student records and audit trails.
    */
-  static async getSessionDetails(sessionId: string): Promise<Result<unknown>> {
+  static async getSessionDetails(sessionId: string, scope?: ProgrammeScope): Promise<Result<unknown>> {
     try {
       const session = await prisma.attendanceSession.findUnique({
         where: { id: sessionId },
@@ -580,6 +678,7 @@ export class AttendanceRepository {
             select: { id: true, fullName: true, role: true, email: true },
           },
           attendanceRecords: {
+            ...(scope ? { where: { studentId: { in: scope.studentIds } } } : {}),
             include: {
               student: true,
               amendedBy: {
@@ -610,10 +709,11 @@ export class AttendanceRepository {
   /**
    * Calculates comprehensive attendance metrics across a cohort or for a student with per-subject breakdown.
    */
-  static async getAttendanceSummary(filter: AttendanceFilter = {}): Promise<Result<unknown>> {
+  static async getAttendanceSummary(filter: AttendanceFilter = {}, scope?: ProgrammeScope): Promise<Result<unknown>> {
     try {
       const whereSession: Prisma.AttendanceSessionWhereInput = {
-        status: { not: "CANCELLED" },
+        status: "FINALIZED",
+        ...(scope ? { semester: { programmeId: { in: scope.programmeIds } } } : {}),
       };
 
       if (filter.semesterId) whereSession.semesterId = filter.semesterId;
@@ -636,6 +736,7 @@ export class AttendanceRepository {
       if (filter.studentId) {
         recordsWhere.studentId = filter.studentId;
       }
+      if (scope) recordsWhere.AND = [{ studentId: { in: scope.studentIds } }];
 
       const records = await prisma.attendanceRecord.findMany({
         where: recordsWhere,

@@ -3,6 +3,10 @@
 import React, { useState, useEffect, useTransition, useMemo } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/common/Icon";
+import { ModuleSearchInput } from "@/components/common/ui";
+import { TactileButton } from "@/components/ui/tactile";
+import { GlassSurface } from "@/components/ui/glass";
+import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 import {
   getExamSessionsAction,
   createExamSessionAction,
@@ -164,6 +168,7 @@ interface StudentSummaryOption {
 }
 
 export const ExaminationsView: React.FC = () => {
+  const { selectedYearCode } = useAcademicYear();
   const [activeTab, setActiveTab] = useState<TabType>("overview");
   const [isPending, startTransition] = useTransition();
   const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
@@ -857,85 +862,140 @@ export const ExaminationsView: React.FC = () => {
         </div>
       )}
 
-      {/* Header Banner */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0B1528] via-[#102244] to-[#1657D9] p-6 text-white shadow-md">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center space-x-2">
-              <span className="px-2.5 py-0.5 text-[10px] font-bold tracking-wider uppercase rounded-full bg-blue-500/30 text-blue-200 border border-blue-400/30">
+      {/* Examination Management Studio Header */}
+      <div className="rounded-2xl rpihm-glass-panel p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-bold bg-[#0B1528] text-white">
+                <Icon name="academic-cap" className="h-3.5 w-3.5 text-red-300" />
+                <span>Examination Management Studio</span>
+              </span>
+              {selectedYearCode && (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-blue-50 text-[#1657D9] border border-blue-200">
+                  AY {selectedYearCode}
+                </span>
+              )}
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-medium bg-slate-100 text-slate-700">
                 CBCS 10-Point Framework
               </span>
-              <span className="px-2.5 py-0.5 text-[10px] font-bold tracking-wider uppercase rounded-full bg-emerald-500/30 text-emerald-200 border border-emerald-400/30">
-                Milestone 2C Phase 3: Division Moderation & Approval
-              </span>
             </div>
-            <h1 className="text-xl font-bold tracking-tight">Examination Administration & Assessment Lifecycle</h1>
-            <p className="text-xs text-blue-100 max-w-2xl">
-              Institution-wide HOD moderation workspace, division-level assessment governance, authoritative roster audit tracking, and provisional result ratification.
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#0B1528]">
+              Examination Administration &amp; Moderation
+            </h1>
+            <p className="text-[13px] text-slate-600 max-w-2xl">
+              Division-level assessment governance, HOD moderation workspace, examination schedules, and controlled result publication.
             </p>
           </div>
 
-          <div className="flex items-center space-x-3 shrink-0">
-            <button
-              onClick={() => setShowNewSessionModal(true)}
-              className="px-3.5 py-2 text-xs font-bold bg-white text-[#1657D9] hover:bg-blue-50 rounded-xl transition-all shadow-xs cursor-pointer flex items-center space-x-1.5"
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <GlassSurface className="hidden sm:inline-flex items-center gap-3 px-3.5 py-2 rounded-xl border border-slate-200/80 text-[12px] rpihm-tabular">
+              <span className="text-slate-600">
+                Sessions: <strong className="text-[#0B1528]">{examSessions.length}</strong>
+              </span>
+              <span className="h-3.5 w-px bg-slate-200" />
+              <span className="text-slate-600">
+                Pending HOD: <strong className="text-[#D92534]">{(adminStats?.submittedCount ?? 0) + (adminStats?.moderatedCount ?? 0)}</strong>
+              </span>
+            </GlassSurface>
+
+            <TactileButton
+              variant="secondary"
+              size="md"
+              disabled={isLoadingOverview}
+              onClick={loadAdministrativeOverview}
             >
-              <Icon name="clipboard-check" className="w-4 h-4" />
-              <span>New Exam Session</span>
-            </button>
+              <Icon name="refresh" className="w-4 h-4 mr-1.5" />
+              {isLoadingOverview ? "Refreshing..." : "Refresh"}
+            </TactileButton>
+
+            <TactileButton
+              variant="primary"
+              size="md"
+              onClick={() => setShowNewSessionModal(true)}
+              id="exam-new-session-btn"
+            >
+              <Icon name="clipboard-check" className="w-4 h-4 mr-1.5" />
+              New Exam Session
+            </TactileButton>
           </div>
         </div>
-      </div>
 
-      {/* Operational Navigation Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
-        <button
-          onClick={() => setActiveTab("overview")}
-          className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center space-x-2 ${activeTab === "overview" ? "bg-[#1657D9] text-white shadow-xs" : "text-slate-600 hover:bg-slate-200"
-            }`}
-        >
-          <Icon name="chart-bar" className="w-3.5 h-3.5" />
-          <span>Overview & Metrics</span>
-        </button>
+        {/* Studio Navigation Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pt-3 border-t border-slate-100" role="tablist" aria-label="Examinations workspace tabs">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "overview"}
+            onClick={() => setActiveTab("overview")}
+            className={`px-3.5 py-2 text-[13px] font-semibold rounded-xl transition-all cursor-pointer flex items-center gap-2 shrink-0 ${activeTab === "overview"
+              ? "bg-[#0B1528] text-white shadow-xs"
+              : "bg-slate-100/80 text-slate-700 hover:bg-slate-200/80"
+              }`}
+          >
+            <Icon name="chart-bar" className="w-4 h-4" />
+            <span>Overview &amp; Pipeline</span>
+          </button>
 
-        <button
-          onClick={() => setActiveTab("submissions")}
-          className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center space-x-2 ${activeTab === "submissions" ? "bg-[#1657D9] text-white shadow-xs" : "text-slate-600 hover:bg-slate-200"
-            }`}
-        >
-          <Icon name="users" className="w-3.5 h-3.5" />
-          <span>Division Submissions ({adminSubmissions.length})</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "submissions"}
+            onClick={() => setActiveTab("submissions")}
+            className={`px-3.5 py-2 text-[13px] font-semibold rounded-xl transition-all cursor-pointer flex items-center gap-2 shrink-0 ${activeTab === "submissions"
+              ? "bg-[#0B1528] text-white shadow-xs"
+              : "bg-slate-100/80 text-slate-700 hover:bg-slate-200/80"
+              }`}
+          >
+            <Icon name="users" className="w-4 h-4" />
+            <span>Division Submissions ({adminSubmissions.length})</span>
+          </button>
 
-        <button
-          onClick={() => setActiveTab("moderation")}
-          className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center space-x-2 ${activeTab === "moderation" ? "bg-[#1657D9] text-white shadow-xs" : "text-slate-600 hover:bg-slate-200"
-            }`}
-        >
-          <Icon name="award" className="w-3.5 h-3.5" />
-          <span>HOD Moderation Workspace {selectedSubmission ? `(${selectedSubmission.subjectCode} - ${selectedSubmission.divisionName})` : ""}</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "moderation"}
+            onClick={() => setActiveTab("moderation")}
+            className={`px-3.5 py-2 text-[13px] font-semibold rounded-xl transition-all cursor-pointer flex items-center gap-2 shrink-0 ${activeTab === "moderation"
+              ? "bg-[#0B1528] text-white shadow-xs"
+              : "bg-slate-100/80 text-slate-700 hover:bg-slate-200/80"
+              }`}
+          >
+            <Icon name="award" className="w-4 h-4" />
+            <span>HOD Moderation {selectedSubmission ? `(${selectedSubmission.subjectCode} - ${selectedSubmission.divisionName})` : ""}</span>
+          </button>
 
-        <button
-          onClick={() => setActiveTab("sessions")}
-          className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center space-x-2 ${activeTab === "sessions" ? "bg-[#1657D9] text-white shadow-xs" : "text-slate-600 hover:bg-slate-200"
-            }`}
-        >
-          <Icon name="briefcase" className="w-3.5 h-3.5" />
-          <span>Sessions & Schedules ({examSessions.length})</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "sessions"}
+            onClick={() => setActiveTab("sessions")}
+            className={`px-3.5 py-2 text-[13px] font-semibold rounded-xl transition-all cursor-pointer flex items-center gap-2 shrink-0 ${activeTab === "sessions"
+              ? "bg-[#0B1528] text-white shadow-xs"
+              : "bg-slate-100/80 text-slate-700 hover:bg-slate-200/80"
+              }`}
+          >
+            <Icon name="briefcase" className="w-4 h-4" />
+            <span>Sessions &amp; Heads ({examSessions.length})</span>
+          </button>
 
-        <button
-          onClick={() => {
-            setActiveTab("gradecards");
-            if (selectedSessionId) loadStudentSummaries(selectedSessionId);
-          }}
-          className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center space-x-2 ${activeTab === "gradecards" ? "bg-[#1657D9] text-white shadow-xs" : "text-slate-600 hover:bg-slate-200"
-            }`}
-        >
-          <Icon name="academic-cap" className="w-3.5 h-3.5" />
-          <span>Grade Cards & Publication Gate</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "gradecards"}
+            onClick={() => {
+              setActiveTab("gradecards");
+              if (selectedSessionId) loadStudentSummaries(selectedSessionId);
+            }}
+            className={`px-3.5 py-2 text-[13px] font-semibold rounded-xl transition-all cursor-pointer flex items-center gap-2 shrink-0 ${activeTab === "gradecards"
+              ? "bg-[#0B1528] text-white shadow-xs"
+              : "bg-slate-100/80 text-slate-700 hover:bg-slate-200/80"
+              }`}
+          >
+            <Icon name="academic-cap" className="w-4 h-4" />
+            <span>Grade Cards &amp; Publication</span>
+          </button>
+        </div>
       </div>
 
       {/* =========================================================================
@@ -1080,15 +1140,15 @@ export const ExaminationsView: React.FC = () => {
       {activeTab === "submissions" && (
         <div className="space-y-4">
           {/* Filter Bar */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
+          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
               {/* Exam Session Filter */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Exam Session</label>
+                <label className="block text-[12px] font-semibold text-slate-600 mb-1">Exam Session</label>
                 <select
                   value={filterSessionId}
                   onChange={(e) => setFilterSessionId(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 font-medium text-slate-900"
+                  className="rpihm-input-recessed w-full px-3 py-2 min-h-[38px] text-[13px]"
                 >
                   <option value="">All Sessions</option>
                   {examSessions.map((s) => (
@@ -1099,7 +1159,7 @@ export const ExaminationsView: React.FC = () => {
 
               {/* Programme Filter */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Programme</label>
+                <label className="block text-[12px] font-semibold text-slate-600 mb-1">Programme</label>
                 <select
                   value={filterProgrammeId}
                   onChange={(e) => {
@@ -1107,7 +1167,7 @@ export const ExaminationsView: React.FC = () => {
                     setFilterSemesterId("");
                     setFilterSubjectId("");
                   }}
-                  className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 font-medium text-slate-900"
+                  className="rpihm-input-recessed w-full px-3 py-2 min-h-[38px] text-[13px]"
                 >
                   <option value="">All Programmes</option>
                   {programmes.map((p) => (
@@ -1118,14 +1178,14 @@ export const ExaminationsView: React.FC = () => {
 
               {/* Semester Filter */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Semester</label>
+                <label className="block text-[12px] font-semibold text-slate-600 mb-1">Semester</label>
                 <select
                   value={filterSemesterId}
                   onChange={(e) => {
                     setFilterSemesterId(e.target.value);
                     setFilterSubjectId("");
                   }}
-                  className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 font-medium text-slate-900"
+                  className="rpihm-input-recessed w-full px-3 py-2 min-h-[38px] text-[13px]"
                 >
                   <option value="">All Semesters</option>
                   {filteredSemestersForSubmissions.map((s: SemesterOption) => (
@@ -1138,11 +1198,11 @@ export const ExaminationsView: React.FC = () => {
 
               {/* Subject Filter */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Subject</label>
+                <label className="block text-[12px] font-semibold text-slate-600 mb-1">Subject</label>
                 <select
                   value={filterSubjectId}
                   onChange={(e) => setFilterSubjectId(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 font-medium text-slate-900"
+                  className="rpihm-input-recessed w-full px-3 py-2 min-h-[38px] text-[13px]"
                 >
                   <option value="">All Subjects</option>
                   {filteredSubjectsForSubmissions.map((sub: SubjectOption) => (
@@ -1153,11 +1213,11 @@ export const ExaminationsView: React.FC = () => {
 
               {/* Status Filter */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Batch Status</label>
+                <label className="block text-[12px] font-semibold text-slate-600 mb-1">Batch Status</label>
                 <select
                   value={filterStatus}
                   onChange={(e) => setFilterStatus(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 font-bold text-slate-900"
+                  className="rpihm-input-recessed w-full px-3 py-2 min-h-[38px] text-[13px]"
                 >
                   <option value="ALL">All Statuses</option>
                   <option value="DRAFT">DRAFT (Faculty editing)</option>
@@ -1168,34 +1228,59 @@ export const ExaminationsView: React.FC = () => {
               </div>
 
               {/* Search Box */}
-              <div className="flex-1 min-w-[200px]">
-                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Search Submissions</label>
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-600 mb-1">Search Submissions</label>
                 <input
+                  id="exam-submissions-search"
                   type="text"
-                  placeholder="Search subject code, title, division, faculty..."
+                  placeholder="Subject, division, faculty..."
                   value={tableSearchQuery}
                   onChange={(e) => setTableSearchQuery(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 text-slate-900"
+                  className="rpihm-input-recessed w-full px-3 py-2 min-h-[38px] text-[13px]"
                 />
               </div>
+            </div>
 
-              <button
-                onClick={loadAdministrativeOverview}
-                disabled={isLoadingOverview}
-                className="mt-5 px-3 py-1.5 text-xs font-bold bg-slate-100 hover:bg-slate-200 rounded-xl transition-all cursor-pointer flex items-center space-x-1"
-              >
-                <Icon name="refresh" className="w-3.5 h-3.5 text-slate-700" />
-                <span>{isLoadingOverview ? "Refreshing..." : "Refresh"}</span>
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[13px]">
+              <span className="text-slate-600 rpihm-tabular">
+                Showing <strong className="text-[#0B1528]">{filteredSubmissionsList.length}</strong> of {adminSubmissions.length} division batches
+              </span>
+              <div className="flex items-center gap-2">
+                {(filterSessionId || filterProgrammeId || filterSemesterId || filterSubjectId || filterStatus !== "ALL" || tableSearchQuery) && (
+                  <TactileButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setFilterSessionId("");
+                      setFilterProgrammeId("");
+                      setFilterSemesterId("");
+                      setFilterSubjectId("");
+                      setFilterStatus("ALL");
+                      setTableSearchQuery("");
+                    }}
+                  >
+                    Reset Filters
+                  </TactileButton>
+                )}
+                <TactileButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={loadAdministrativeOverview}
+                  disabled={isLoadingOverview}
+                >
+                  <Icon name="refresh" className="w-3.5 h-3.5 mr-1" />
+                  {isLoadingOverview ? "Refreshing..." : "Refresh"}
+                </TactileButton>
+              </div>
             </div>
           </div>
 
-          {/* Dense Submissions Table */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+          {/* Dense Submissions Table (Desktop md+) */}
+          <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="rpihm-table-wrap">
+              <table className="w-full text-left border-collapse text-[14px]">
                 <thead>
-                  <tr className="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] tracking-wider border-b border-slate-200">
+                  <tr className="bg-slate-50 text-slate-600 font-bold uppercase text-[12px] tracking-wider border-b border-slate-200">
                     <th className="px-4 py-3">Prog / Sem</th>
                     <th className="px-4 py-3">Division</th>
                     <th className="px-4 py-3">Subject</th>
@@ -1216,36 +1301,36 @@ export const ExaminationsView: React.FC = () => {
                       <tr key={`${sub.componentId}-${sub.divisionId}`} className="hover:bg-slate-50/80 transition-colors">
                         <td className="px-4 py-3 font-medium text-slate-900">
                           {sub.programmeName}
-                          <div className="text-[10px] text-slate-500">Sem {sub.semesterNumber}</div>
+                          <div className="text-[12px] text-slate-500">Sem {sub.semesterNumber}</div>
                         </td>
 
                         <td className="px-4 py-3">
-                          <span className="font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                          <span className="font-bold text-[12px] text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-md border border-slate-200">
                             Div {sub.divisionName}
                           </span>
                         </td>
 
                         <td className="px-4 py-3">
-                          <div className="font-bold text-slate-900">{sub.subjectCode}</div>
-                          <div className="text-[10px] text-slate-500 truncate max-w-xs">{sub.subjectTitle}</div>
+                          <div className="font-bold text-[#0B1528]">{sub.subjectCode}</div>
+                          <div className="text-[12px] text-slate-500 truncate max-w-xs">{sub.subjectTitle}</div>
                         </td>
 
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-900">{sub.componentName}</div>
-                          <div className="text-[10px] text-slate-500">{sub.componentType} • Max: {sub.maxMarks}</div>
+                          <div className="text-[12px] text-slate-500 rpihm-tabular">{sub.componentType} • Max: {sub.maxMarks}</div>
                         </td>
 
-                        <td className="px-4 py-3 text-slate-700">
+                        <td className="px-4 py-3 text-slate-700 text-[13px]">
                           {sub.responsibleFacultyName}
                         </td>
 
-                        <td className="px-4 py-3 text-center">
-                          <div className="text-[11px] font-bold text-slate-800">
+                        <td className="px-4 py-3 text-center rpihm-tabular">
+                          <div className="text-[13px] font-bold text-slate-800">
                             {sub.completedMarksCount} / {sub.enrolledCount}
                           </div>
                           <div className="w-24 bg-slate-200 rounded-full h-1.5 mx-auto mt-1 overflow-hidden">
                             <div
-                              className={`h-full ${isFullyGraded ? "bg-emerald-500" : "bg-blue-500"}`}
+                              className={`h-full ${isFullyGraded ? "bg-emerald-500" : "bg-[#1657D9]"}`}
                               style={{ width: `${progressPercent}%` }}
                             />
                           </div>
@@ -1255,11 +1340,11 @@ export const ExaminationsView: React.FC = () => {
                           {getStatusBadge(sub.status)}
                         </td>
 
-                        <td className="px-4 py-3 text-[11px] text-slate-500">
+                        <td className="px-4 py-3 text-[12px] text-slate-500">
                           {sub.latestEvent ? (
                             <div>
                               <span className="font-semibold text-slate-700">{sub.latestEvent.action}</span> by {sub.latestEvent.performedByName}
-                              <div className="text-[10px] text-slate-400">{new Date(sub.latestEvent.performedAt).toLocaleDateString()}</div>
+                              <div className="text-[11px] text-slate-400">{new Date(sub.latestEvent.performedAt).toLocaleDateString()}</div>
                             </div>
                           ) : (
                             <span className="text-slate-400">Initialized</span>
@@ -1267,13 +1352,14 @@ export const ExaminationsView: React.FC = () => {
                         </td>
 
                         <td className="px-4 py-3 text-right">
-                          <button
+                          <TactileButton
+                            variant="primary"
+                            size="sm"
                             onClick={() => handleOpenModerationWorkspace(sub)}
-                            className="px-3 py-1.5 text-xs font-bold bg-[#1657D9] text-white hover:bg-blue-700 rounded-lg transition-all shadow-xs cursor-pointer flex items-center space-x-1 ml-auto"
                           >
-                            <Icon name="award" className="w-3.5 h-3.5" />
-                            <span>Moderate</span>
-                          </button>
+                            <Icon name="award" className="w-3.5 h-3.5 mr-1" />
+                            Moderate
+                          </TactileButton>
                         </td>
                       </tr>
                     );
@@ -1281,7 +1367,7 @@ export const ExaminationsView: React.FC = () => {
 
                   {filteredSubmissionsList.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="px-4 py-8 text-center text-slate-500 text-xs">
+                      <td colSpan={9} className="px-4 py-8 text-center text-slate-500 text-[14px]">
                         No division assessment batches match the selected criteria.
                       </td>
                     </tr>
@@ -1289,6 +1375,44 @@ export const ExaminationsView: React.FC = () => {
                 </tbody>
               </table>
             </div>
+          </div>
+
+          {/* Mobile Submissions Cards (md:hidden) */}
+          <div className="md:hidden space-y-3">
+            {filteredSubmissionsList.map((sub) => {
+              const progressPercent = sub.enrolledCount > 0 ? Math.round((sub.completedMarksCount / sub.enrolledCount) * 100) : 0;
+              return (
+                <div key={`m-${sub.componentId}-${sub.divisionId}`} className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5 shadow-2xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-bold text-[#0B1528] truncate">
+                        {sub.subjectCode} — {sub.subjectTitle}
+                      </div>
+                      <div className="text-[12px] text-slate-500">
+                        {sub.programmeName} • Sem {sub.semesterNumber} • Div {sub.divisionName}
+                      </div>
+                    </div>
+                    {getStatusBadge(sub.status)}
+                  </div>
+                  <div className="text-[13px] text-slate-700">
+                    <strong>{sub.componentName}</strong> (Max {sub.maxMarks}) • {sub.responsibleFacultyName}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[12px] font-semibold text-slate-600 rpihm-tabular">
+                      Graded: {sub.completedMarksCount}/{sub.enrolledCount} ({progressPercent}%)
+                    </span>
+                    <TactileButton variant="primary" size="sm" onClick={() => handleOpenModerationWorkspace(sub)}>
+                      Moderate
+                    </TactileButton>
+                  </div>
+                </div>
+              );
+            })}
+            {filteredSubmissionsList.length === 0 && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-[14px] text-slate-500">
+                No division assessment batches match the selected criteria.
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1929,12 +2053,12 @@ export const ExaminationsView: React.FC = () => {
                   </span>
                 )}
               </div>
-              <input
-                type="text"
-                placeholder="Search PRN, roll, or student name..."
+              <ModuleSearchInput
                 value={gradeCardSearch}
-                onChange={(e) => setGradeCardSearch(e.target.value)}
-                className="px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-white w-64 shadow-2xs"
+                onChange={setGradeCardSearch}
+                placeholder="Search PRN, roll, or student name..."
+                ariaLabel="Search examination grade cards"
+                className="w-full sm:w-72"
               />
             </div>
 

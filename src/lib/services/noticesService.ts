@@ -456,6 +456,14 @@ export class NoticesService {
       };
     }
 
+    if (notice.expiresAt && notice.expiresAt.getTime() <= Date.now()) {
+      return {
+        success: false,
+        error: "Cannot publish notice: expiry date is in the past.",
+        code: "INVALID_EXPIRY_DATE",
+      };
+    }
+
     // Validate audience scope before publication
     const scopeCheck = this.validateAudienceScope(
       notice.targetAudience as NoticeAudience,
@@ -469,9 +477,9 @@ export class NoticesService {
     // Resolve publisher attribution
     const publisherAttribution = await this.resolveAttributionSnapshots(actor);
 
-    // Atomic publication transaction
+    // Atomic publication transaction with DRAFT state guard to prevent double-publish races
     try {
-      const publishedNotice = await prisma.$transaction(async (tx) => {
+      await prisma.$transaction(async (tx) => {
         // Allocate sequence atomically
         const seqRes = await NoticesRepository.allocateNoticeSequence(notice.academicYearCode, tx);
         if (!seqRes.success || seqRes.data === undefined) {
@@ -480,8 +488,8 @@ export class NoticesService {
         const seq = seqRes.data;
         const noticeNumber = `RPIHM/NOTICES/${notice.academicYearCode}/${String(seq).padStart(4, "0")}`;
 
-        const updated = await tx.institutionalNotice.update({
-          where: { id: noticeId },
+        const updateResult = await tx.institutionalNotice.updateMany({
+          where: { id: noticeId, status: "DRAFT" },
           data: {
             status: "PUBLISHED",
             noticeNumber,
@@ -492,18 +500,23 @@ export class NoticesService {
             isLatest: true,
             version: 1,
           },
-          include: {
-            department: true,
-            programme: true,
-          },
         });
 
-        return updated;
+        if (updateResult.count === 0) {
+          throw new Error("CONFLICT_ALREADY_PUBLISHED");
+        }
       });
 
-      return NoticesRepository.getPublishedNoticeById(publishedNotice.id);
+      return NoticesRepository.getPublishedNoticeById(noticeId);
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "Failed to publish notice transactionally";
+      if (message === "CONFLICT_ALREADY_PUBLISHED") {
+        return {
+          success: false,
+          error: "Notice was already published or its status changed concurrently.",
+          code: "INVALID_STATUS_FOR_PUBLICATION",
+        };
+      }
       return { success: false, error: message };
     }
   }
@@ -728,11 +741,19 @@ export class NoticesService {
     }
     const notice = noticeRes.data;
 
-    if (notice.status !== "PUBLISHED") {
+    if (notice.status !== "PUBLISHED" || !notice.isLatest) {
       return {
         success: false,
-        error: "Cannot record read receipt: notice is not in published status.",
+        error: "Cannot record read receipt: notice is not an active published circular.",
         code: "NOTICE_NOT_PUBLISHED",
+      };
+    }
+
+    if (notice.expiresAt && notice.expiresAt.getTime() <= Date.now()) {
+      return {
+        success: false,
+        error: "Cannot record read receipt: circular has expired.",
+        code: "NOTICE_EXPIRED",
       };
     }
 

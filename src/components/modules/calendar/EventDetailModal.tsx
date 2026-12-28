@@ -157,30 +157,37 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
           <div className="flex items-start justify-between p-6 border-b border-slate-100 bg-slate-50/50">
             <div className="space-y-1.5 pr-6">
               <div className="flex flex-wrap items-center gap-2">
-                <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${getEventTypePill(event.eventType)}`}>
+                <span className={`text-[12px] font-bold px-2.5 py-0.5 rounded-full border ${getEventTypePill(event.eventType)}`}>
                   {event.eventType.replace(/_/g, " ")}
                 </span>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                <span className="text-[12px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
                   {event.targetAudience === "CAMPUS_WIDE" ? "Campus-Wide" : `Dept: ${event.department?.code || "Scoped"}`}
                 </span>
                 {event.status === "CANCELLED" && (
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200">
+                  <span className="text-[12px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200">
                     Cancelled
                   </span>
                 )}
                 {event.status === "DRAFT" && (
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200">
+                  <span className="text-[12px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200">
                     Draft
                   </span>
                 )}
+                {event.status === "PUBLISHED" && (
+                  <span className="text-[12px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    Confirmed
+                  </span>
+                )}
               </div>
-              <h2 className="text-xl font-bold text-slate-900 tracking-tight font-serif mt-1">
+              <h2 className="text-xl font-bold text-[#0B1528] tracking-tight font-serif mt-1">
                 {event.title}
               </h2>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              className="p-1 text-slate-400 rounded-lg hover:text-slate-600 hover:bg-slate-100 transition-colors"
+              aria-label="Close event details"
+              className="p-1.5 text-slate-400 rounded-lg hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
             >
               <Icon name="x-mark" className="w-5 h-5" />
             </button>

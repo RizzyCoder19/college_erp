@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/roles";
+import { requireScopedStudent } from "@/lib/auth/programmeScope";
 import { StudentRepository } from "@/lib/dal/studentRepository";
 
 export async function GET(
@@ -28,6 +29,9 @@ export async function GET(
       );
     }
     const user = session.user;
+    if (user.role === "ACADEMIC_ADMIN" && !(await requireScopedStudent(user, studentId)).success) {
+      return NextResponse.json({ error: "Access denied." }, { status: 403 });
+    }
 
     // 2. Fetch document record
     const document = await prisma.studentDocument.findUnique({

@@ -1,4 +1,5 @@
 import prisma from "@/lib/db";
+import { cache } from "react";
 import type { Result } from "@/lib/dal/types";
 
 export interface AcademicYearRecord {
@@ -28,7 +29,7 @@ export interface UnmappedLegacyAcademicYearAudit {
  * Returns the institution's officially designated current AcademicYear from the database.
  * Never derives the official year from client state or URL parameters.
  */
-export async function getOfficialCurrentAcademicYear(): Promise<AcademicYearRecord | null> {
+export const getOfficialCurrentAcademicYear = cache(async (): Promise<AcademicYearRecord | null> => {
   return prisma.academicYear.findFirst({
     where: { isCurrent: true, status: "ACTIVE" },
     select: {
@@ -41,7 +42,7 @@ export async function getOfficialCurrentAcademicYear(): Promise<AcademicYearReco
       status: true,
     },
   });
-}
+});
 
 /**
  * Safely resolves a user-supplied viewing academic year (by code or id).

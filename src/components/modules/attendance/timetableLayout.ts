@@ -20,7 +20,7 @@ export interface TimetableCardItem {
   subjectId: string;
   teachingAssignmentId: string;
   subject: { id: string; code: string; title: string };
-  teachingAssignment?: { staffId?: string; staff?: { id: string; fullName: string } };
+  teachingAssignment?: { staffId?: string; staff?: { id: string; fullName: string; photoUrl?: string | null; photoStatus?: "VERIFIED" | "NONE" } };
   division?: { name: string };
   isCancelled?: boolean;
 }

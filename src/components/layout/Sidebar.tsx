@@ -1,31 +1,23 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
 import { MODULES_LIST } from "@/data/mockData";
-import { getCurrentUserAction } from "@/lib/actions/auth";
+import { useWorkspaceIdentity } from "@/components/layout/WorkspaceIdentityContext";
+import { hasPermission } from "@/lib/auth/roles";
 
 interface SidebarProps {
   onNavigate?: () => void;
-  onOpenHelp?: () => void;
 }
 
-export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp }) => {
+export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate }) => {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const currentTab = searchParams ? (searchParams.get("tab") || "overview") : "overview";
-  const [currentUser, setCurrentUser] = useState<{ role: string; fullName: string } | null>(null);
-
-  useEffect(() => {
-    getCurrentUserAction().then((res) => {
-      if (res.success && res.data) {
-        setCurrentUser(res.data);
-      }
-    });
-  }, []);
+  const currentUser = useWorkspaceIdentity();
 
   const isDashboard = pathname === "/";
   const isStudent = currentUser?.role === "STUDENT_VIEWER" || pathname.startsWith("/portal/student");
@@ -37,24 +29,25 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
   const systemModules = MODULES_LIST.filter((m) => m.category === "system");
 
   return (
-    <div className="flex h-full w-full flex-col bg-[#0B1528] text-slate-300 select-none text-[15px]">
-      {/* Brand & Official Logo Header with Camouflage Backdrop & Hover Zoom */}
-      <div className="relative overflow-hidden px-5 py-5 border-b border-[#16243E] bg-[#070E1C] group">
-        <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none opacity-20 group-hover:opacity-35 transition-opacity duration-500">
+    <div className="flex h-full w-full flex-col bg-transparent text-slate-300 select-none text-[15px]">
+      {/* Brand & Official Logo Header with Crimson Institutional Accent */}
+      <div className="relative overflow-hidden px-5 py-5 border-b border-white/10 bg-[#070E1C]/80 backdrop-blur-sm group">
+        <div className="absolute top-0 inset-x-0 h-[3px] bg-gradient-to-r from-[#D92534] via-[#B91C1C] to-[#1657D9]" />
+        <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none opacity-15 group-hover:opacity-28 transition-opacity duration-500">
           <Image
             src="/images/campus-illuminated-sign.png"
             alt=""
             fill
             sizes="300px"
-            className="object-cover object-center transition-transform duration-700 ease-out group-hover:scale-115"
+            className="object-cover object-center transition-transform duration-700 ease-out group-hover:scale-110"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-[#070E1C]/75 via-[#070E1C]/85 to-[#070E1C] backdrop-blur-[1px]"></div>
+          <div className="absolute inset-0 bg-gradient-to-b from-[#070E1C]/70 via-[#070E1C]/85 to-[#070E1C]"></div>
         </div>
 
         <Link
           href="/"
           onClick={onNavigate}
-          className="relative z-10 flex flex-col gap-2 focus:outline-none"
+          className="relative z-10 flex flex-col gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-lg"
         >
           {/* Official Logo without white box */}
           <div className="py-1 px-0.5 transition-all">
@@ -69,16 +62,16 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
           </div>
 
           <div className="mt-1">
-            <div className="flex items-center space-x-1.5">
-              <span className="text-base font-bold text-white tracking-tight">
+            <div className="flex items-center space-x-2">
+              <span className="text-[16px] font-bold text-white tracking-tight">
                 CampusOS
               </span>
-              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-400/30">
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#D92534]/20 text-rose-200 border border-[#D92534]/40 tracking-wide">
                 ERP
               </span>
             </div>
-            <p className="text-xs text-slate-400 font-medium">
-              Academic & Administrative ERP
+            <p className="text-[12px] text-slate-400 font-medium mt-0.5">
+              Institutional ERP • Vasai
             </p>
           </div>
         </Link>
@@ -110,7 +103,7 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
                   key={item.id}
                   href={item.href}
                   onClick={onNavigate}
-                  className={`magic-nav-item flex items-center justify-between rounded-lg px-3.5 py-2.5 transition-all text-xs font-medium ${
+                  className={`magic-nav-item flex items-center justify-between rounded-xl px-3.5 py-2.5 transition-all text-[14px] font-medium ${
                     isActive
                       ? "magic-nav-active bg-gradient-to-r from-[#1657D9] to-[#2563EB] text-white font-semibold shadow-md border-l-4 border-blue-300 pl-2.5"
                       : "text-slate-300 hover:bg-[#13223E] hover:text-white border-l-4 border-transparent pl-2.5"
@@ -155,7 +148,7 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
                   key={item.id}
                   href={item.href}
                   onClick={onNavigate}
-                  className={`magic-nav-item flex items-center justify-between rounded-lg px-3.5 py-2.5 transition-all text-xs font-medium ${
+                  className={`magic-nav-item flex items-center justify-between rounded-xl px-3.5 py-2.5 transition-all text-[14px] font-medium ${
                     isActive
                       ? "magic-nav-active bg-gradient-to-r from-[#1657D9] to-[#2563EB] text-white font-semibold shadow-md border-l-4 border-blue-300 pl-2.5"
                       : "text-slate-300 hover:bg-[#13223E] hover:text-white border-l-4 border-transparent pl-2.5"
@@ -179,21 +172,24 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
           </nav>
         ) : (
           <>
-            {/* Dashboard Link with Magic Navigation Active Indicator */}
+            {/* Dashboard Link with Editorial Crimson Rail Active Indicator */}
             <nav className="space-y-1">
+              <div className="px-3 text-[11.5px] font-bold uppercase tracking-[0.12em] text-slate-400/80 mb-2">
+                Overview
+              </div>
               <Link
                 href="/"
                 onClick={onNavigate}
-                className={`magic-nav-item flex items-center space-x-3 rounded-lg px-3.5 py-2.5 transition-all ${
+                className={`magic-nav-item flex items-center space-x-3 rounded-lg px-3 py-2.5 text-[14px] transition-all border-l-[3px] ${
                   isDashboard
-                    ? "magic-nav-active bg-[#1657D9] text-white font-semibold shadow-md"
-                    : "text-slate-300 hover:bg-[#13223E] hover:text-white"
+                    ? "magic-nav-active bg-white/[0.11] text-white font-semibold border-[#D92534] shadow-xs"
+                    : "text-slate-300 hover:bg-white/[0.06] hover:text-white border-transparent"
                 }`}
               >
                 <Icon
                   name="dashboard"
                   className={`h-5 w-5 shrink-0 ${
-                    isDashboard ? "text-white" : "text-slate-400"
+                    isDashboard ? "text-rose-300" : "text-slate-400"
                   }`}
                 />
                 <span>Dashboard</span>
@@ -202,26 +198,30 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
 
             {/* Core Academic & Administrative Modules */}
             <nav className="space-y-1">
+              <div className="px-3 text-[11.5px] font-bold uppercase tracking-[0.12em] text-slate-400/80 mb-2">
+                Institutional Modules
+              </div>
               {mainModules.map((module) => {
                 const isActive = pathname === `/modules/${module.slug}`;
                 return (
                   <Link
                     key={module.slug}
                     href={`/modules/${module.slug}`}
+                    title={module.title}
                     onClick={onNavigate}
-                    className={`magic-nav-item flex items-center space-x-3 rounded-lg px-3.5 py-2 transition-all ${
+                    className={`magic-nav-item flex items-center space-x-3 rounded-lg px-3 py-2.5 text-[14px] leading-snug transition-all border-l-[3px] ${
                       isActive
-                        ? "magic-nav-active bg-[#1657D9] text-white font-semibold shadow-md"
-                        : "text-slate-300 hover:bg-[#13223E] hover:text-white"
+                        ? "magic-nav-active bg-white/[0.11] text-white font-semibold border-[#D92534] shadow-xs"
+                        : "text-slate-300 hover:bg-white/[0.06] hover:text-white border-transparent"
                     }`}
                   >
                     <Icon
                       name={module.icon}
-                      className={`h-5 w-5 shrink-0 ${
-                        isActive ? "text-white" : "text-slate-400"
+                      className={`h-[18px] w-[18px] shrink-0 ${
+                        isActive ? "text-rose-300" : "text-slate-400"
                       }`}
                     />
-                    <span className="truncate">{module.title}</span>
+                    <span className="leading-snug">{module.title}</span>
                   </Link>
                 );
               })}
@@ -257,10 +257,20 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
           </div>
         ) : (
           <div>
-            <div className="px-3.5 text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-              SYSTEM
+            <div className="px-3 text-[11.5px] font-bold uppercase tracking-[0.12em] text-slate-400/80 mb-2">
+              System &amp; Support
             </div>
             <nav className="space-y-1">
+              {(currentUser?.role === "SYSTEM_ADMIN" || hasPermission(currentUser?.role ?? "", "MANAGE_ACADEMICS")) && (
+                <Link
+                  href="/modules/imports"
+                  onClick={onNavigate}
+                  className={`magic-nav-item flex items-center space-x-3 rounded-lg px-3 py-2.5 text-[14px] transition-all border-l-[3px] ${pathname === "/modules/imports" ? "magic-nav-active bg-white/[0.11] text-white font-semibold border-[#D92534] shadow-xs" : "text-slate-300 hover:bg-white/[0.06] hover:text-white border-transparent"}`}
+                >
+                  <Icon name="document-text" className={`h-[18px] w-[18px] shrink-0 ${pathname === "/modules/imports" ? "text-rose-300" : "text-slate-400"}`} />
+                  <span>Bulk Imports</span>
+                </Link>
+              )}
               {systemModules.map((module) => {
                 const isActive = pathname === `/modules/${module.slug}`;
                 return (
@@ -268,16 +278,16 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
                     key={module.slug}
                     href={`/modules/${module.slug}`}
                     onClick={onNavigate}
-                    className={`magic-nav-item flex items-center space-x-3 rounded-lg px-3.5 py-2 transition-all ${
+                    className={`magic-nav-item flex items-center space-x-3 rounded-lg px-3 py-2.5 text-[14px] transition-all border-l-[3px] ${
                       isActive
-                        ? "magic-nav-active bg-[#1657D9] text-white font-semibold shadow-md"
-                        : "text-slate-300 hover:bg-[#13223E] hover:text-white"
+                        ? "magic-nav-active bg-white/[0.11] text-white font-semibold border-[#D92534] shadow-xs"
+                        : "text-slate-300 hover:bg-white/[0.06] hover:text-white border-transparent"
                     }`}
                   >
                     <Icon
                       name={module.icon}
-                      className={`h-5 w-5 shrink-0 ${
-                        isActive ? "text-white" : "text-slate-400"
+                      className={`h-[18px] w-[18px] shrink-0 ${
+                        isActive ? "text-rose-300" : "text-slate-400"
                       }`}
                     />
                     <span>{module.title}</span>
@@ -288,19 +298,19 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
               <Link
                 href="/modules/help"
                 onClick={onNavigate}
-                className={`magic-nav-item flex items-center space-x-3 rounded-lg px-3.5 py-2 transition-all ${
+                className={`magic-nav-item flex items-center space-x-3 rounded-lg px-3 py-2.5 text-[14px] transition-all border-l-[3px] ${
                   pathname === "/modules/help"
-                    ? "magic-nav-active bg-[#1657D9] text-white font-semibold shadow-md"
-                    : "text-slate-300 hover:bg-[#13223E] hover:text-white"
+                    ? "magic-nav-active bg-white/[0.11] text-white font-semibold border-[#D92534] shadow-xs"
+                    : "text-slate-300 hover:bg-white/[0.06] hover:text-white border-transparent"
                 }`}
               >
                 <Icon
                   name="question-mark-circle"
-                  className={`h-5 w-5 shrink-0 ${
-                    pathname === "/modules/help" ? "text-white" : "text-slate-400"
+                  className={`h-[18px] w-[18px] shrink-0 ${
+                    pathname === "/modules/help" ? "text-rose-300" : "text-slate-400"
                   }`}
                 />
-                <span>Help & Support</span>
+                <span>Help &amp; Support</span>
               </Link>
             </nav>
           </div>
@@ -308,7 +318,7 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
       </div>
 
       {/* Institutional System Footer with Camouflage Backdrop & Hover Zoom */}
-      <div className="relative overflow-hidden p-3.5 border-t border-[#16243E] bg-[#070E1C] group">
+      <div className="relative overflow-hidden p-3.5 border-t border-white/10 bg-[#070E1C]/60 backdrop-blur-sm group">
         <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none opacity-0 group-hover:opacity-20 transition-opacity duration-500">
           <Image
             src="/images/campus-illuminated-sign.png"
@@ -326,7 +336,7 @@ export const SidebarInner: React.FC<SidebarProps> = ({ onNavigate, onOpenHelp })
             <span className="text-slate-500">•</span>
             <span className="text-slate-400">v0.1.0</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1 leading-tight">
+          <p className="text-[12px] text-slate-400 mt-1 leading-snug">
             Vasai, Maharashtra • Affiliated to Univ. of Mumbai
           </p>
         </div>
