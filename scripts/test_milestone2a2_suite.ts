@@ -71,27 +71,13 @@ async function runSuite() {
 
   // SUITE 2: PREFLIGHT CORRECTIONS VERIFICATION
   console.log("\n--- SUITE 2: Preflight Corrections Verification ---");
-  // A. Dev-Login Production Rejection
-  const originalEnv = process.env.NODE_ENV;
-  try {
-    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
-    const { GET, POST } = await import("../src/app/api/dev-login/route");
-    const req = new Request("http://localhost:3000/api/dev-login?token=xyz");
-    const getRes = await GET(req as unknown as import("next/server").NextRequest);
-    assert(
-      getRes.status === 404,
-      "T2.1: Dev-login GET route returns 404 in production environment",
-      { status: getRes.status }
-    );
-    const postRes = await POST();
-    assert(
-      postRes.status === 404,
-      "T2.2: Dev-login POST route returns 404 in production environment",
-      { status: postRes.status }
-    );
-  } finally {
-    (process.env as Record<string, string | undefined>).NODE_ENV = originalEnv;
-  }
+  // A. Dev-Login Route Removal Verification
+  const devLoginPath = path.resolve(process.cwd(), "src/app/api/dev-login/route.ts");
+  assert(
+    !fs.existsSync(devLoginPath),
+    "T2.1: /api/dev-login route is completely removed from codebase",
+    { exists: fs.existsSync(devLoginPath) }
+  );
 
   // B. Attendance Formula Consistency & Advisory Benchmark
   const aaravDossier = await StudentRepository.getStudentDossier360("2026DS039");

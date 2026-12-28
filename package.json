@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node scripts/run_stage_tests.mjs",
     "test:portal-quality": "node scripts/run_safe_package_test.mjs test_portal_quality_and_authorization",
     "test:faculty-workstream-1": "node scripts/run_safe_package_test.mjs test_m2a4_s3_workstream_1",
     "test:faculty-workstream-2": "node scripts/run_safe_package_test.mjs test_m2a4_s3_workstream_2",

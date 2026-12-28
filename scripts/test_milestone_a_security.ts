@@ -28,7 +28,8 @@ async function runTests() {
   const { hashPassword } = await import("../src/lib/auth/password");
   const { createSession, verifySessionToken, revokeSessionToken, SESSION_COOKIE_NAME } = await import("../src/lib/auth/session");
   const { loginAction } = await import("../src/lib/actions/auth");
-  const { GET: devLoginGet, POST: devLoginPost } = await import("../src/app/api/dev-login/route");
+  const fsMod = await import("node:fs");
+  const pathMod = await import("node:path");
   const { GET: downloadGet } = await import("../src/app/api/students/[id]/documents/[docId]/download/route");
 
   console.log("=================================================================");
@@ -121,43 +122,11 @@ async function runTests() {
     "Unrelated legitimate user is not locked out (not RATE_LIMITED)"
   );
 
-  // 3. /api/dev-login hardening (Workstream C)
-  console.log("\n--- 3. /api/dev-login Hardening ---");
-  const origNodeEnv = process.env.NODE_ENV;
-  try {
-    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
-    const prodReq = new NextRequest("http://localhost:3000/api/dev-login?token=" + sess.token);
-    const prodGet = await devLoginGet(prodReq);
-    const prodPost = await devLoginPost();
-    assert(prodGet.status === 404 && prodPost.status === 404, "/api/dev-login returns 404 in production");
-  } finally {
-    (process.env as Record<string, string | undefined>).NODE_ENV = origNodeEnv;
-  }
-
-  const remoteReq = new NextRequest("https://fieldprojects.vercel.com/api/dev-login?token=" + sess.token, {
-    headers: { host: "fieldprojects.vercel.com" },
-  });
-  const remoteRes = await devLoginGet(remoteReq);
-  assert(remoteRes.status === 404, "/api/dev-login returns 404 for non-localhost host");
-
-  const xssReq = new NextRequest("http://localhost:3000/api/dev-login?token=%3Cscript%3Ealert(1)%3C/script%3E", {
-    headers: { host: "localhost:3000" },
-  });
-  const xssRes = await devLoginGet(xssReq);
-  assert(xssRes.status === 400, "/api/dev-login rejects non-64-hex / XSS token with 400");
-
-  const validDevReq = new NextRequest(
-    `http://localhost:3000/api/dev-login?token=${sess.token}&redirect=//evil.com`,
-    { headers: { host: "localhost:3000" } }
-  );
-  const validDevRes = await devLoginGet(validDevReq);
-  const location = validDevRes.headers.get("location") || "";
-  const setCookie = validDevRes.headers.get("set-cookie") || "";
+  // 3. /api/dev-login removal check (Workstream C)
+  console.log("\n--- 3. /api/dev-login Removal ---");
   assert(
-    validDevRes.status === 307 &&
-      location.endsWith("/modules/students") &&
-      setCookie.toLowerCase().includes("httponly"),
-    "/api/dev-login returns 307 redirect, sanitizes open redirect, and sets HttpOnly cookie"
+    !fsMod.existsSync(pathMod.resolve(process.cwd(), "src/app/api/dev-login/route.ts")),
+    "/api/dev-login route is completely removed"
   );
 
   // 4. Document download error hardening (Workstream D)

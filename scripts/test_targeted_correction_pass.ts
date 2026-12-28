@@ -50,7 +50,7 @@ async function runModuleRegistryAndAccessMatrixTests() {
   console.log("\n[1. Authoritative Module Registry & Role Access Matrix]");
 
   // 1.1 Authoritative module registry verification
-  assert(SUPPORTED_MODULE_SLUGS.length === 13, `SUPPORTED_MODULE_SLUGS contains exactly 13 modules (found ${SUPPORTED_MODULE_SLUGS.length})`);
+  assert((SUPPORTED_MODULE_SLUGS as readonly string[]).length === 13, `SUPPORTED_MODULE_SLUGS contains exactly 13 modules (found ${SUPPORTED_MODULE_SLUGS.length})`);
   for (const slug of SUPPORTED_MODULE_SLUGS) {
     assert(isSupportedModule(slug), `isSupportedModule('${slug}') is true`);
   }

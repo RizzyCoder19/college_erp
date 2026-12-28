@@ -204,7 +204,7 @@ export async function getComponentsForSessionAction(examSessionId: string, subje
     );
     return {
       success: true,
-      data: res.data.filter((c) => allowedSubjectIds.has(c.subjectId)),
+      data: res.data.filter((c) => allowedSubjectIds.has(String(c.subjectId))),
     };
   }
   return res;

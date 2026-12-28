@@ -16,6 +16,8 @@ const eslintConfig = defineConfig([
     "scripts/**",
     "scratch/**",
     "temp_edge*/**",
+    "docs/design-audit-g34/**",
+    "ui ux reference/**",
   ]),
   {
     rules: {
