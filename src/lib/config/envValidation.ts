@@ -91,7 +91,7 @@ export function assertProductionEnvironment(
   env: Record<string, string | undefined> = process.env
 ): void {
   const isProduction = env.NODE_ENV === "production" || env.VERCEL === "1";
-  if (!isProduction) return;
+  if (!isProduction || env.NEXT_PHASE === "phase-production-build") return;
 
   const result = validateRuntimeEnvironment(env);
   if (!result.valid) {
