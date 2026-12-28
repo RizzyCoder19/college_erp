@@ -127,6 +127,23 @@ async function main() {
     });
     assert.ok(tkt.success);
 
+    const tktGeneral = await support.createSupportTicketAction({
+      subject: "General ticket without programme",
+      category: "PORTAL_ACCESS",
+      message: "Need portal help",
+    });
+    assert.ok(tktGeneral.success);
+
+    await check("support-admin-sees-null-programme", "admin", async () => {
+      const r = await support.listSupportTicketsAction();
+      assert.ok(r.success && r.data);
+      assert.equal(r.data.some((t) => t.id === tktGeneral.data.id), true);
+    });
+    await check("support-hod-no-null-programme-leak", "hod", async () => {
+      const r = await support.listSupportTicketsAction();
+      assert.ok(r.success && r.data);
+      assert.equal(r.data.some((t) => t.id === tktGeneral.data.id), false);
+    });
     await check("support-peer-denied-detail", "peer", async () => {
       const r = await support.getSupportTicketDetailAction(tkt.data.id);
       assert.equal(r.success, false);
@@ -161,17 +178,76 @@ async function main() {
       assert.ok(r.success && r.data);
       assert.equal(r.data.some((l) => l.id === lve.data.id), false, "Faculty must not see another user's leave");
     });
+    await check("leave-faculty-cannot-approve-student", "faculty", async () => {
+      const r = await leave.reviewOrCancelLeaveAction({ leaveRequestId: lve.data.id, decision: "APPROVED" });
+      assert.equal(r.success, false);
+    });
+
+    // Seed an out-of-scope notice targeted only to programme p5
+    const ay0 = await db.academicYear.findFirstOrThrow();
+    await db.institutionalNotice.upsert({
+      where: { id: "notice-p5-only" },
+      update: {},
+      create: {
+        id: "notice-p5-only",
+        noticeNumber: "NTC-2026-P501",
+        academicYearCode: ay0.code,
+        title: "Confidential P5 Notice",
+        content: "Private notice for BSC-HS only",
+        category: "ACADEMIC",
+        priority: "NORMAL",
+        targetAudience: "PROGRAMME",
+        programmeId: "p5",
+        status: "PUBLISHED",
+        publishedAt: new Date(),
+        authorUserId: "admin",
+        authorNameSnapshot: "Admin User",
+      },
+    });
 
     await check("notice-student-admin-endpoints-denied", "student", async () => {
       const r = await notices.listAdministrativeNoticesAction();
       assert.equal(r.success, false);
     });
-    await check("search-student-no-peer-no-employeeId", "student", async () => {
+    await check("notice-student-other-programme-denied", "student", async () => {
+      const listRes = await notices.getRecipientNoticesAction();
+      assert.ok(listRes.success && listRes.data);
+      assert.equal(listRes.data.some((n) => n.id === "notice-p5-only"), false);
+      const detRes = await notices.getRecipientNoticeDetailAction("notice-p5-only");
+      assert.equal(detRes.success, false);
+    });
+    await check("search-student-peer-query-returns-no-peer", "student", async () => {
+      const peerMatch = await search.unifiedGlobalSearchAction("TEST-R4");
+      assert.ok(peerMatch.success && peerMatch.data);
+      assert.equal(peerMatch.data.students.length, 0, "Peer rollNumber TEST-R4 must not match");
+
       const r = await search.unifiedGlobalSearchAction("Synthetic");
       assert.ok(r.success && r.data);
       assert.equal(r.data.students.some((s) => s.id === "stu4"), false);
       for (const f of r.data.faculty) {
         assert.equal("employeeId" in f, false);
+      }
+    });
+    await check("exam-components-faculty-scoped-in-shared-session", "faculty", async () => {
+      // Seed an unassigned subject component into the faculty's active exam session
+      const firstSess = await db.examSession.findFirstOrThrow({ where: { id: { not: "es-out-of-scope" } } });
+      const sub4 = await db.subject.findFirst({ where: { semester: { programmeId: "p4" } } });
+      if (sub4) {
+        await db.assessmentComponent.upsert({
+          where: { id: "ac-p4-in-shared" },
+          update: {},
+          create: {
+            id: "ac-p4-in-shared",
+            examSessionId: firstSess.id,
+            subjectId: sub4.id,
+            name: "Unassigned P4 Paper",
+            componentType: "THEORY",
+            maxMarks: 100,
+          },
+        });
+        const comps = await exams.getComponentsForSessionAction(firstSess.id);
+        assert.ok(comps.success && comps.data);
+        assert.equal(comps.data.some((c) => c.id === "ac-p4-in-shared"), false);
       }
     });
 

@@ -309,28 +309,11 @@ export const LeaveRepository = {
     }
 
     if (actor.role === "FACULTY_MEMBER" && toStatus !== "CANCELLED") {
-      if (!actor.staffId || !existing.programmeId) {
-        return { success: false as const, error: "Verified staff and programme links are required for review.", code: "FORBIDDEN" };
-      }
-      if (existing.applicantType !== "STUDENT") {
-        return { success: false as const, error: "Faculty cannot approve/reject faculty leave.", code: "FORBIDDEN" };
-      }
-      if (existing.programmeId && actor.staffId) {
-        const teaches = await prisma.teachingAssignment.findFirst({
-          where: {
-            staffId: actor.staffId,
-            subject: { semester: { programmeId: existing.programmeId } },
-          },
-          select: { id: true },
-        });
-        if (!teaches) {
-          return {
-            success: false as const,
-            error: "You can only review student leave in programmes you teach.",
-            code: "FORBIDDEN",
-          };
-        }
-      }
+      return {
+        success: false as const,
+        error: "Faculty members cannot approve or reject leave requests; contact Principal or HOD.",
+        code: "FORBIDDEN",
+      };
     }
 
     const check = validateLeaveTransition(
