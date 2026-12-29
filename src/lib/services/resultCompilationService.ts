@@ -6,6 +6,13 @@ import { Role, hasPermission } from "@/lib/auth/roles";
 // RESULT COMPILATION ENGINE & INSTITUTIONAL POLICY TYPES
 // ============================================================================
 
+export interface GradeScaleBand {
+  minPercentage: number;
+  maxPercentage: number;
+  letterGrade: string;
+  gradePoint: number;
+}
+
 export interface ResultCompilationPolicy {
   /**
    * Policy 1: Separate passing heads.
@@ -59,6 +66,12 @@ export interface ResultCompilationPolicy {
    * Policy version identifier for reproducibility and audit provenance.
    */
   policyVersion?: string;
+
+  /**
+   * Optional custom grade scale bands covering 0-100 with no gaps or overlaps.
+   * When omitted, the default CBCS scale (>= 40 -> D) is used.
+   */
+  gradeScale?: GradeScaleBand[];
 }
 
 /**
@@ -181,7 +194,16 @@ export interface CBCSGrade {
  * 40% - 44.99% -> D (4)
  * < 40% -> F (0)
  */
-export function computeCBCSGrade(percentage: number): CBCSGrade {
+export function computeCBCSGrade(percentage: number, gradeScale?: GradeScaleBand[]): CBCSGrade {
+  if (gradeScale && gradeScale.length > 0) {
+    const clamped = Math.max(0, Math.min(100, percentage));
+    const sorted = [...gradeScale].sort((a, b) => b.minPercentage - a.minPercentage);
+    for (const band of sorted) {
+      if (clamped >= band.minPercentage && (clamped < band.maxPercentage || (band.maxPercentage === 100 && clamped <= 100))) {
+        return { gradePoint: band.gradePoint, letterGrade: band.letterGrade };
+      }
+    }
+  }
   if (percentage >= 80.0) return { gradePoint: 10, letterGrade: "O" };
   if (percentage >= 70.0) return { gradePoint: 9, letterGrade: "A+" };
   if (percentage >= 60.0) return { gradePoint: 8, letterGrade: "A" };
@@ -190,6 +212,48 @@ export function computeCBCSGrade(percentage: number): CBCSGrade {
   if (percentage >= 45.0) return { gradePoint: 5, letterGrade: "C" };
   if (percentage >= 40.0) return { gradePoint: 4, letterGrade: "D" };
   return { gradePoint: 0, letterGrade: "F" };
+}
+
+function validateGradeScale(scale: unknown): { isValid: boolean; error?: string; bands?: GradeScaleBand[] } {
+  if (!Array.isArray(scale) || scale.length === 0) {
+    return { isValid: false, error: "POLICY_UNCONFIGURED: gradeScale must be a non-empty array covering 0-100." };
+  }
+  const normalized: GradeScaleBand[] = [];
+  for (const raw of scale) {
+    if (!raw || typeof raw !== "object") {
+      return { isValid: false, error: "POLICY_UNCONFIGURED: Each gradeScale entry must be an object." };
+    }
+    const b = raw as Partial<GradeScaleBand>;
+    if (
+      typeof b.minPercentage !== "number" || !Number.isFinite(b.minPercentage) ||
+      typeof b.maxPercentage !== "number" || !Number.isFinite(b.maxPercentage) ||
+      b.minPercentage < 0 || b.maxPercentage > 100 || b.minPercentage >= b.maxPercentage
+    ) {
+      return { isValid: false, error: "POLICY_UNCONFIGURED: gradeScale band percentages must satisfy 0 <= minPercentage < maxPercentage <= 100." };
+    }
+    if (typeof b.letterGrade !== "string" || b.letterGrade.trim() === "") {
+      return { isValid: false, error: "POLICY_UNCONFIGURED: Each gradeScale band must specify a non-empty letterGrade." };
+    }
+    if (typeof b.gradePoint !== "number" || !Number.isFinite(b.gradePoint) || b.gradePoint < 0) {
+      return { isValid: false, error: "POLICY_UNCONFIGURED: Each gradeScale band must specify a non-negative finite gradePoint." };
+    }
+    normalized.push({
+      minPercentage: b.minPercentage,
+      maxPercentage: b.maxPercentage,
+      letterGrade: b.letterGrade.trim(),
+      gradePoint: b.gradePoint,
+    });
+  }
+  normalized.sort((a, b) => a.minPercentage - b.minPercentage);
+  if (normalized[0].minPercentage !== 0 || normalized[normalized.length - 1].maxPercentage !== 100) {
+    return { isValid: false, error: "POLICY_UNCONFIGURED: gradeScale must cover the full 0-100 range." };
+  }
+  for (let i = 1; i < normalized.length; i++) {
+    if (normalized[i].minPercentage !== normalized[i - 1].maxPercentage) {
+      return { isValid: false, error: "POLICY_UNCONFIGURED: gradeScale ranges must be contiguous with no gaps or overlaps." };
+    }
+  }
+  return { isValid: true, bands: normalized };
 }
 
 /**
@@ -260,6 +324,15 @@ export function validatePolicyConfiguration(policy: unknown): {
     };
   }
 
+  let validatedGradeScale: GradeScaleBand[] | undefined;
+  if (p.gradeScale !== undefined) {
+    const scaleCheck = validateGradeScale(p.gradeScale);
+    if (!scaleCheck.isValid) {
+      return { isValid: false, error: scaleCheck.error };
+    }
+    validatedGradeScale = scaleCheck.bands;
+  }
+
   return {
     isValid: true,
     policy: {
@@ -271,6 +344,7 @@ export function validatePolicyConfiguration(policy: unknown): {
       graceMarksRule: p.graceMarksRule,
       graceMarksParam: p.graceMarksParam ?? 0,
       policyVersion: p.policyVersion.trim(),
+      ...(validatedGradeScale ? { gradeScale: validatedGradeScale } : {}),
     },
   };
 }
@@ -655,7 +729,7 @@ export class ResultCompilationService {
             subjectMax > 0 ? (subjectObtained / subjectMax) * 100 : 0;
 
           // CBCS Grade computation
-          let { gradePoint, letterGrade } = computeCBCSGrade(subjectPercentage);
+          let { gradePoint, letterGrade } = computeCBCSGrade(subjectPercentage, policy.gradeScale);
 
           // Evaluate pass/fail for subject
           if (subjectStatus === "ABSENT") {
@@ -708,7 +782,7 @@ export class ResultCompilationService {
             ? Number(((totalSemesterObtained / totalSemesterMax) * 100).toFixed(2))
             : 0.0;
 
-        const { letterGrade: overallGrade } = computeCBCSGrade(semesterPercentage);
+        const { letterGrade: overallGrade } = computeCBCSGrade(semesterPercentage, policy.gradeScale);
 
         // Overall Result Classification
         let resultStatus: CalculatedStudentSummaryDTO["resultStatus"] = "PASSED";

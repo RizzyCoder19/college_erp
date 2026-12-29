@@ -418,6 +418,43 @@ export async function publishSessionResultsAction(
   });
 }
 
+export async function getActiveOfficialExamPolicyAction(examSessionId: string): Promise<
+  Result<{
+    hasOfficialPolicy: boolean;
+    policyTitle?: string;
+    policyCode?: string;
+    policyVersion?: number;
+    publicationAuthorityRole?: string;
+  }>
+> {
+  const guard = await requirePermission("MANAGE_EXAMS");
+  if (!guard.success || !guard.data) return guard as Result<never>;
+  const session = await prisma.examSession.findUnique({
+    where: { id: examSessionId },
+    select: { academicYearId: true },
+  });
+  if (!session) {
+    return { success: false, error: "Exam session not found.", code: "NOT_FOUND" };
+  }
+  const ratified = await PolicyRepository.getActiveOfficialPolicy(
+    "EXAMINATION_COMPILATION",
+    session.academicYearId
+  );
+  if (!ratified) {
+    return { success: true, data: { hasOfficialPolicy: false } };
+  }
+  return {
+    success: true,
+    data: {
+      hasOfficialPolicy: true,
+      policyTitle: ratified.title,
+      policyCode: ratified.code,
+      policyVersion: ratified.version,
+      publicationAuthorityRole: ratified.config.publicationAuthorityRole,
+    },
+  };
+}
+
 export async function getStudentResultSummariesAction(filters: {
   examSessionId?: string;
   studentId?: string;

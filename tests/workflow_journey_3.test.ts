@@ -4,6 +4,17 @@ import path from "node:path";
 import { hashPassword } from "../src/lib/auth/password";
 import { createTempMigratedDb, sleep, startProductionBrowserHarness } from "./helpers/browserHarness.mjs";
 
+const PROVISIONAL_GRADE_SCALE = [
+  { minPercentage: 0, maxPercentage: 40, letterGrade: "F", gradePoint: 0 },
+  { minPercentage: 40, maxPercentage: 45, letterGrade: "P", gradePoint: 4 },
+  { minPercentage: 45, maxPercentage: 50, letterGrade: "C", gradePoint: 5 },
+  { minPercentage: 50, maxPercentage: 55, letterGrade: "B", gradePoint: 6 },
+  { minPercentage: 55, maxPercentage: 60, letterGrade: "B+", gradePoint: 7 },
+  { minPercentage: 60, maxPercentage: 70, letterGrade: "A", gradePoint: 8 },
+  { minPercentage: 70, maxPercentage: 80, letterGrade: "A+", gradePoint: 9 },
+  { minPercentage: 80, maxPercentage: 100, letterGrade: "O", gradePoint: 10 },
+];
+
 async function main() {
   const dbInfo = await createTempMigratedDb("j3");
   process.env.DATABASE_URL = dbInfo.dbUrl;
@@ -14,6 +25,7 @@ async function main() {
 
   const uid = (p: string) => `wf3_${p}_${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
   const adminEmail = "wf3.admin@example.invalid";
+  const hodEmail = "wf3.hod@example.invalid";
   const facEmail = "wf3.fac@example.invalid";
   const stu1Email = "wf3.stu1@example.invalid";
   const stu2Email = "wf3.stu2@example.invalid";
@@ -60,7 +72,8 @@ async function main() {
   const h = hashPassword(pass);
   await prisma.userAccount.createMany({
     data: [
-      { id: adminId, email: adminEmail, passwordHash: h.hash, salt: h.salt, fullName: "WF3 Admin", role: "SYSTEM_ADMIN" },
+      { id: adminId, email: adminEmail, passwordHash: h.hash, salt: h.salt, fullName: "WF3 Principal", role: "SYSTEM_ADMIN" },
+      { id: uid("hod"), email: hodEmail, passwordHash: h.hash, salt: h.salt, fullName: "WF3 HOD", role: "ACADEMIC_ADMIN" },
       { id: uid("fac"), email: facEmail, passwordHash: h.hash, salt: h.salt, fullName: "Prof. Journey Three", role: "FACULTY_MEMBER", staffId },
       { id: uid("stu1"), email: stu1Email, passwordHash: h.hash, salt: h.salt, fullName: "Journey Three Student 1", role: "STUDENT_VIEWER", studentId: stu1Id },
     ],
@@ -79,19 +92,14 @@ async function main() {
       status: "ACTIVE",
     },
   });
-  await prisma.assessmentComponent.create({
-    data: {
-      id: uid("comp"),
-      examSessionId: sessionId,
-      subjectId: subId,
-      name: "WF3-101 Theory",
-      componentType: "THEORY_SEE",
-      maxMarks: 100,
-      minPassingMarks: 40,
-    },
+  await prisma.assessmentComponent.createMany({
+    data: [
+      { id: uid("cmp_ia"), examSessionId: sessionId, subjectId: subId, name: "WF3-101 Internal", componentType: "INTERNAL_IA", maxMarks: 40, minPassingMarks: 16 },
+      { id: uid("cmp_ee"), examSessionId: sessionId, subjectId: subId, name: "WF3-101 External", componentType: "THEORY_SEE", maxMarks: 60, minPassingMarks: 24 },
+    ],
   });
 
-  // Provisional grading policy seeded only for this temporary test DB (institutional grading rules remain provisional)
+  // PROVISIONAL grading policy seeded only for this temporary test DB
   await prisma.academicPolicy.create({
     data: {
       id: uid("pol"),
@@ -102,7 +110,17 @@ async function main() {
       version: 1,
       status: "APPROVED",
       isPrototype: false,
-      configJson: JSON.stringify({ passPercentage: 40, allowGraceMarks: false, maxGraceMarks: 0, maxBacklogsForAtkt: 2 }),
+      configJson: JSON.stringify({
+        separatePassingHeads: true,
+        componentWeightsEnabled: false,
+        atktMaxFailedSubjects: 2,
+        publicationAuthorityRole: "SYSTEM_ADMIN",
+        cumulativeCgpaEnabled: true,
+        graceMarksRule: "NONE",
+        graceMarksParam: 0,
+        policyVersion: "PROVISIONAL-TEST-V1",
+        gradeScale: PROVISIONAL_GRADE_SCALE,
+      }),
       proposedById: adminId,
       ratifiedById: adminId,
       ratifiedAt: new Date(),
@@ -111,73 +129,77 @@ async function main() {
 
   const harness = await startProductionBrowserHarness(dbInfo);
   try {
-    // 1. Faculty enters marks in /portal/faculty?tab=grading and submits for moderation
+    // 1. Faculty enters Internal (40) + External (60) marks in /portal/faculty?tab=grading and submits both
     await harness.login(facEmail, pass);
-    await harness.navigate("/portal/faculty?tab=grading");
-    await harness.waitFor(`document.body.innerText.includes("WF3-101")`, "Faculty grading card");
-    await harness.evaluate(`(() => {
-      const card = Array.from(document.querySelectorAll("div.cursor-pointer")).find((el) => el.innerText.includes("WF3-101"));
-      if (!card) throw new Error("Grading card for WF3-101 not found");
-      card.click();
-    })()`);
-    await harness.waitFor(`document.body.innerText.includes("Journey Three Student 1") && document.body.innerText.includes("Journey Three Student 2")`, "Grading roster");
-
-    await harness.evaluate(`(() => {
-      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      const rows = Array.from(document.querySelectorAll("tr"));
-      for (const [name, score] of [["Journey Three Student 1", "82"], ["Journey Three Student 2", "64"]]) {
-        const row = rows.find((r) => r.innerText.includes(name));
-        const input = row?.querySelector('input[type="number"]');
-        if (!input) throw new Error("Marks input missing for " + name);
-        set.call(input, score);
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new Event("change", { bubbles: true }));
+    for (const [compName, s1Score, s2Score] of [
+      ["WF3-101 Internal", "34", "18"],
+      ["WF3-101 External", "48", "24"],
+    ] as const) {
+      await harness.navigate("/portal/faculty?tab=grading");
+      await harness.waitFor(`document.body.innerText.includes(${JSON.stringify(compName)})`, `Grading card ${compName}`);
+      await harness.evaluate(`(() => {
+        const card = Array.from(document.querySelectorAll("div.cursor-pointer")).find((el) => el.innerText.includes(${JSON.stringify(compName)}));
+        if (!card) throw new Error("Grading card not found: " + ${JSON.stringify(compName)});
+        card.click();
+      })()`);
+      await harness.waitFor(`document.body.innerText.includes("Journey Three Student 1") && document.body.innerText.includes("Journey Three Student 2")`, "Grading roster");
+      await harness.evaluate(`(() => {
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        const rows = Array.from(document.querySelectorAll("tr"));
+        for (const [name, score] of [["Journey Three Student 1", ${JSON.stringify(s1Score)}], ["Journey Three Student 2", ${JSON.stringify(s2Score)}]]) {
+          const row = rows.find((r) => r.innerText.includes(name));
+          const input = row?.querySelector('input[type="number"]');
+          if (!input) throw new Error("Marks input missing for " + name);
+          set.call(input, score);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      })()`);
+      await harness.clickButtonByText("Save Draft");
+      await harness.waitFor(`(() => { const b = Array.from(document.querySelectorAll("button")).find((el) => el.innerText.includes("Submit")); return !!b && !b.disabled; })()`, "Submit enabled");
+      await harness.clickButtonByText("Submit");
+      await harness.waitFor(`document.body.innerText.includes("Confirm") || document.body.innerText.includes("SUBMITTED")`, "Submit confirmation");
+      const hasModal = await harness.evaluate(`!!Array.from(document.querySelectorAll("div.fixed button")).find((b) => /Yes, Submit|Confirm/i.test(b.innerText))`);
+      if (hasModal) {
+        await harness.evaluate(`Array.from(document.querySelectorAll("div.fixed button")).find((b) => /Yes, Submit|Confirm/i.test(b.innerText))?.click()`);
       }
-    })()`);
-    await harness.clickButtonByText("Save Draft");
-    await harness.waitFor(`(() => { const b = Array.from(document.querySelectorAll("button")).find((el) => el.innerText.includes("Submit")); return !!b && !b.disabled; })()`, "Submit button enabled");
-    await harness.clickButtonByText("Submit");
-    await harness.waitFor(`document.body.innerText.includes("Confirm") || document.body.innerText.includes("SUBMITTED")`, "Submit confirmation");
-    const hasConfirmModal = await harness.evaluate(`!!Array.from(document.querySelectorAll("div.fixed button")).find((b) => /Yes, Submit|Confirm/i.test(b.innerText))`);
-    if (hasConfirmModal) {
-      await harness.evaluate(`Array.from(document.querySelectorAll("div.fixed button")).find((b) => /Yes, Submit|Confirm/i.test(b.innerText))?.click()`);
+      await harness.waitFor(`document.body.innerText.includes("SUBMITTED")`, `Submitted ${compName}`);
     }
-    await harness.waitFor(`document.body.innerText.includes("SUBMITTED")`, "Submitted status");
 
-    // 2. Admin moderates/approves division batch in /modules/examinations
-    await harness.login(adminEmail, pass);
-    await harness.navigate("/modules/examinations");
-    await harness.waitFor(`document.body.innerText.includes("WF3 Mid-Term 2026")`, "Exam session loaded");
+    // 2. HOD moderates & approves both division batches, compiles officially, and approves semester results (cannot publish)
+    await harness.login(hodEmail, pass);
+    for (const compName of ["WF3-101 Internal", "WF3-101 External"]) {
+      await harness.navigate("/modules/examinations");
+      await harness.waitFor(`document.body.innerText.includes("WF3 Mid-Term 2026")`, "Exam session loaded");
+      await harness.clickButtonByText("Division Submissions");
+      await harness.waitFor(`document.body.innerText.includes(${JSON.stringify(compName)})`, `Submission row ${compName}`);
+      await harness.evaluate(`(() => {
+        const rows = Array.from(document.querySelectorAll("tr"));
+        const row = rows.find((r) => r.innerText.includes(${JSON.stringify(compName)}));
+        const btn = row && Array.from(row.querySelectorAll("button")).find((b) => b.innerText.includes("Moderate"));
+        if (!btn) throw new Error("Moderate button not found for " + ${JSON.stringify(compName)});
+        btn.click();
+      })()`);
+      await harness.waitFor(`(() => { const b = Array.from(document.querySelectorAll("button")).find((el) => el.innerText.includes("Save Moderation")); return !!b && !b.disabled; })()`, "Save Moderation enabled");
+      await harness.clickButtonByText("Save Moderation");
+      await harness.waitFor(`!!document.querySelector("div.fixed textarea")`, "Moderation modal");
+      await harness.evaluate(`(() => {
+        const ta = document.querySelector("div.fixed textarea");
+        const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+        set.call(ta, "Verified rubric alignment.");
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+        ta.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await harness.clickButtonByText("Save & Set MODERATED");
+      await harness.waitFor(`(() => { const b = Array.from(document.querySelectorAll("button")).find((el) => el.innerText.includes("Approve Division Batch")); return !!b && !b.disabled; })()`, "Approve Division Batch enabled");
+      await harness.clickButtonByText("Approve Division Batch");
+      await harness.waitFor(`document.body.innerText.includes("Approve Division Assessment Batch")`, "Approve confirm modal");
+      await harness.evaluate(`Array.from(document.querySelectorAll("div.fixed button")).find((b) => /Approve|Confirm/i.test(b.innerText) && !b.innerText.includes("Cancel")).click()`);
+      await harness.waitFor(`document.body.innerText.includes("APPROVED")`, `Approved ${compName}`);
+    }
 
-    await harness.clickButtonByText("Division Submissions");
-    await harness.waitFor(`document.body.innerText.includes("WF3-101")`, "Submitted batch in division submissions");
-    await harness.clickButtonByText("Moderate");
-    await harness.waitFor(`(() => { const b = Array.from(document.querySelectorAll("button")).find((el) => el.innerText.includes("Save Moderation")); return !!b && !b.disabled; })()`, "Save Moderation button enabled");
-    await harness.clickButtonByText("Save Moderation");
-    await harness.waitFor(`!!document.querySelector("div.fixed textarea")`, "Moderation justification modal");
-    await harness.evaluate(`(() => {
-      const ta = document.querySelector("div.fixed textarea");
-      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
-      set.call(ta, "Verified rubric alignment for WF3-101.");
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
-      ta.dispatchEvent(new Event("change", { bubbles: true }));
-    })()`);
-    await harness.clickButtonByText("Save & Set MODERATED");
-    await harness.waitFor(`(() => { const b = Array.from(document.querySelectorAll("button")).find((el) => el.innerText.includes("Approve Division Batch")); return !!b && !b.disabled; })()`, "Batch moderated & Approve enabled");
-    await harness.clickButtonByText("Approve Division Batch");
-    await harness.waitFor(`document.body.innerText.includes("Approve Division Assessment Batch")`, "Approve confirm modal");
-    await harness.evaluate(`Array.from(document.querySelectorAll("div.fixed button")).find((b) => /Approve|Confirm/i.test(b.innerText) && !b.innerText.includes("Cancel")).click()`);
-    await harness.waitFor(`document.body.innerText.includes("APPROVED")`, "Batch approved");
-
-    // 3. Provisional simulation runs in Grade Cards & Publication, but UI blocks official compilation & has no Approve Results screen
     await harness.clickButtonByText("Grade Cards & Publication");
-    await harness.waitFor(`document.body.innerText.includes("Authorize & Publish Dossiers")`, "Compilation tab");
-    const officialBtnDisabled = await harness.evaluate(`(() => {
-      const b = Array.from(document.querySelectorAll("button")).find((el) => el.innerText.includes("Official Compilation Blocked"));
-      return !!b && b.disabled;
-    })()`);
-    assert.equal(officialBtnDisabled, true, "Official compilation button is hardcoded disabled until Allow Provisional Simulation is checked");
-
+    await harness.waitFor(`document.body.innerText.includes("Run Official Compilation")`, "Official compilation button enabled");
     await harness.evaluate(`(() => {
       const setSel = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
       for (const sel of document.querySelectorAll("select")) {
@@ -187,23 +209,44 @@ async function main() {
           sel.dispatchEvent(new Event("change", { bubbles: true }));
         }
       }
-      const cb = document.querySelector('input[type="checkbox"]');
-      if (cb && !cb.checked) cb.click();
     })()`);
     await sleep(400);
-    await harness.clickButtonByText("Run Provisional Simulation (Draft)");
-    await harness.waitFor(`/TOTAL EVALUATED/i.test(document.body.innerText)`, "Provisional compilation stats rendered");
+    await harness.clickButtonByText("Run Official Compilation");
+    await harness.waitFor(`/TOTAL EVALUATED/i.test(document.body.innerText) && document.body.innerText.includes("Journey Three Student 1")`, "Compiled official dossiers");
 
-    // 4. Student 1 logs in and sees no leaked unpublished/other-student results
+    // Verify HOD can approve results, and Publish is disabled for HOD
+    await harness.waitFor(`(() => { const b = document.querySelector("#exam-approve-results-btn"); return !!b && !b.disabled; })()`, "Approve Semester Results enabled");
+    const hodPublishDisabled = await harness.evaluate(`!!document.querySelector("#exam-publish-results-btn")?.disabled`);
+    assert.equal(hodPublishDisabled, true, "Publish must be disabled for HOD when policy restricts publication to SYSTEM_ADMIN");
+
+    await harness.evaluate(`document.querySelector("#exam-approve-results-btn").click()`);
+    await harness.waitFor(`document.body.innerText.includes("Approve Compiled Semester Results")`, "Approve results modal");
+    await harness.clickButtonByText("Confirm & Approve Results");
+    await harness.waitFor(`!document.body.innerText.includes("Approve Compiled Semester Results")`, "Approve results modal closed");
+    await sleep(400);
+
+    // 3. Principal logs in and publishes approved results
+    await harness.login(adminEmail, pass);
+    await harness.navigate("/modules/examinations");
+    await harness.waitFor(`document.body.innerText.includes("WF3 Mid-Term 2026")`, "Exam session loaded for Principal");
+    await harness.clickButtonByText("Grade Cards & Publication");
+    await harness.waitFor(`(() => { const b = document.querySelector("#exam-publish-results-btn"); return !!b && !b.disabled; })()`, "Publish button enabled for Principal");
+    await harness.evaluate(`document.querySelector("#exam-publish-results-btn").click()`);
+    await harness.waitFor(`document.body.innerText.includes("Confirm & Publish Results")`, "Publish confirm modal");
+    await harness.clickButtonByText("Confirm & Publish Results");
+    await harness.waitFor(`!document.body.innerText.includes("Confirm & Publish Results")`, "Publish modal closed");
+    await sleep(500);
+
+    // 4. Student 1 logs in and sees their OWN published result (82 / O), not Student 2 (42 / P)
     await harness.login(stu1Email, pass);
     await harness.navigate("/portal/student?tab=examinations");
-    await harness.waitFor(`document.body.innerText.includes("Published Examination Results")`, "Student examinations tab");
+    await harness.waitFor(`document.body.innerText.includes("WF3-101") && document.body.innerText.includes("82")`, "Student 1 sees own published result");
     const stu1Text = String(await harness.evaluate(`document.body.innerText`));
     assert.ok(!stu1Text.includes("Journey Three Student 2"), "Student 1 must not see Student 2");
-    assert.ok(!stu1Text.includes("64"), "Student 1 must not see Student 2's score");
+    assert.ok(!stu1Text.includes("42"), "Student 1 must not see Student 2's score");
 
     await sleep(300);
-    console.log("JOURNEY_3_BROWSER=PASS (grading-rules=PROVISIONAL; official-compile-and-approve-ui=MISSING)");
+    console.log("JOURNEY_3_BROWSER=PASS (grading-rules=PROVISIONAL)");
   } finally {
     await prisma.$disconnect();
     await harness.close();

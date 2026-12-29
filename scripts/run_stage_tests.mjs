@@ -150,3 +150,10 @@ execFileSync(NPX, ["tsx", "tests/student_login_provisioning.test.ts"], {
   stdio: "inherit",
   shell: process.platform === "win32",
 });
+
+execFileSync(NPX, ["tsx", "tests/results_policy_and_approval.test.ts"], {
+  cwd: ROOT,
+  env: { ...process.env, APP_ENV: "test" },
+  stdio: "inherit",
+  shell: process.platform === "win32",
+});

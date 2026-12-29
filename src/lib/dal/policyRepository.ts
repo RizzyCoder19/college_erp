@@ -127,7 +127,10 @@ function parsePolicyConfig(raw: string, fallbackVersion: string): AcademicPolicy
           ? Math.max(0, Math.floor(parsed.atktMaxFailedSubjects))
           : DEFAULT_COMPILATION_POLICY.atktMaxFailedSubjects,
       publicationAuthorityRole:
-        parsed.publicationAuthorityRole === "SYSTEM_ADMIN_ONLY" || parsed.publicationAuthorityRole === "ALL_AUTHORIZED"
+        parsed.publicationAuthorityRole === "SYSTEM_ADMIN" ||
+        parsed.publicationAuthorityRole === "SYSTEM_ADMIN_ONLY" ||
+        parsed.publicationAuthorityRole === "ACADEMIC_ADMIN" ||
+        parsed.publicationAuthorityRole === "ALL_AUTHORIZED"
           ? parsed.publicationAuthorityRole
           : DEFAULT_COMPILATION_POLICY.publicationAuthorityRole,
       cumulativeCgpaEnabled: Boolean(parsed.cumulativeCgpaEnabled ?? DEFAULT_COMPILATION_POLICY.cumulativeCgpaEnabled),
@@ -148,6 +151,7 @@ function parsePolicyConfig(raw: string, fallbackVersion: string): AcademicPolicy
           ? Math.max(0, Math.min(100, parsed.minPracticalAttendancePct))
           : 85,
       policyVersion: parsed.policyVersion?.trim() || fallbackVersion,
+      ...(Array.isArray(parsed.gradeScale) ? { gradeScale: parsed.gradeScale } : {}),
     };
   } catch {
     return {
@@ -174,7 +178,11 @@ function normalizeConfigInput(
         ? Math.max(0, Math.min(10, Math.floor(input.atktMaxFailedSubjects)))
         : 2,
     publicationAuthorityRole:
-      input.publicationAuthorityRole === "SYSTEM_ADMIN_ONLY" ? "SYSTEM_ADMIN_ONLY" : "ALL_AUTHORIZED",
+      input.publicationAuthorityRole === "SYSTEM_ADMIN" ||
+      input.publicationAuthorityRole === "SYSTEM_ADMIN_ONLY" ||
+      input.publicationAuthorityRole === "ACADEMIC_ADMIN"
+        ? input.publicationAuthorityRole
+        : "ALL_AUTHORIZED",
     cumulativeCgpaEnabled: Boolean(input.cumulativeCgpaEnabled ?? true),
     graceMarksRule:
       input.graceMarksRule === "ORDINANCE_5042" || input.graceMarksRule === "POLICY_MANUAL"
@@ -193,6 +201,7 @@ function normalizeConfigInput(
         ? Math.max(0, Math.min(100, input.minPracticalAttendancePct))
         : 85,
     policyVersion: input.policyVersion?.trim() || defaultVer,
+    ...(Array.isArray(input.gradeScale) ? { gradeScale: input.gradeScale } : {}),
   };
 }
 

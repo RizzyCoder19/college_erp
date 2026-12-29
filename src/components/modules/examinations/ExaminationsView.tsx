@@ -25,7 +25,10 @@ import {
   reopenDivisionBatchAction,
   validateSessionCompilationReadinessAction,
   compileSessionResultsAction,
+  approveSessionResultsAction,
+  getActiveOfficialExamPolicyAction,
 } from "@/lib/actions/examinations";
+import { getCurrentUserAction } from "@/lib/actions/auth";
 import { getAcademicYearsAction, getSubjectsAction, getSemestersAction, getProgrammesAction } from "@/lib/actions/academics";
 import {
   AdministrativeDivisionSubmissionDTO,
@@ -276,6 +279,15 @@ export const ExaminationsView: React.FC = () => {
   } | null>(null);
   const [showCandidateDossierModal, setShowCandidateDossierModal] = useState<boolean>(false);
   const [allowProvisionalSim, setAllowProvisionalSim] = useState<boolean>(false);
+  const [officialPolicyStatus, setOfficialPolicyStatus] = useState<{
+    hasOfficialPolicy: boolean;
+    policyTitle?: string;
+    policyCode?: string;
+    policyVersion?: number;
+    publicationAuthorityRole?: string;
+  }>({ hasOfficialPolicy: false });
+  const [userRole, setUserRole] = useState<string>("");
+  const [showApproveResultsConfirm, setShowApproveResultsConfirm] = useState<boolean>(false);
 
   // Grade Cards Tab
   const [gradeCardSearch, setGradeCardSearch] = useState<string>("");
@@ -317,12 +329,16 @@ export const ExaminationsView: React.FC = () => {
 
   // Load Reference Data
   const loadReferenceData = async () => {
-    const [ayRes, progRes, semRes, subRes] = await Promise.all([
+    const [ayRes, progRes, semRes, subRes, userRes] = await Promise.all([
       getAcademicYearsAction(),
       getProgrammesAction(),
       getSemestersAction(),
       getSubjectsAction(),
+      getCurrentUserAction(),
     ]);
+    if (userRes.success && userRes.data) {
+      setUserRole(userRes.data.role);
+    }
     if (ayRes.success && ayRes.data) {
       setAcademicYears(ayRes.data);
       if (ayRes.data.length > 0) {
@@ -772,6 +788,23 @@ export const ExaminationsView: React.FC = () => {
     handleCompileResults(allowProvisionalSim);
   };
 
+  const handleApproveResults = async () => {
+    if (!selectedSessionId || !moderationSemesterId) {
+      showToast("Select both an Exam Session and a Semester Cohort.", "error");
+      return;
+    }
+    startTransition(async () => {
+      const res = await approveSessionResultsAction(selectedSessionId, moderationSemesterId);
+      if (res.success) {
+        showToast("Semester results approved for publication.");
+        setShowApproveResultsConfirm(false);
+        loadStudentSummaries(selectedSessionId);
+      } else {
+        showToast(res.error || "Failed to approve semester results.", "error");
+      }
+    });
+  };
+
   const handlePublishResults = async () => {
     if (!selectedSessionId || !moderationSemesterId) return;
     startTransition(async () => {
@@ -985,7 +1018,12 @@ export const ExaminationsView: React.FC = () => {
             aria-selected={activeTab === "gradecards"}
             onClick={() => {
               setActiveTab("gradecards");
-              if (selectedSessionId) loadStudentSummaries(selectedSessionId);
+              if (selectedSessionId) {
+                loadStudentSummaries(selectedSessionId);
+                getActiveOfficialExamPolicyAction(selectedSessionId).then((res) => {
+                  if (res.success && res.data) setOfficialPolicyStatus(res.data);
+                });
+              }
             }}
             className={`px-3.5 py-2 text-[13px] font-semibold rounded-xl transition-all cursor-pointer flex items-center gap-2 shrink-0 ${activeTab === "gradecards"
               ? "bg-[#0B1528] text-white shadow-xs"
@@ -1880,14 +1918,18 @@ export const ExaminationsView: React.FC = () => {
                   className="px-3.5 py-2 text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 rounded-xl transition-all shadow-xs cursor-pointer flex items-center space-x-1.5"
                 >
                   <Icon name="cog" className="w-4 h-4 text-amber-600" />
-                  <span>Policy: {compilationPolicy.policyVersion} (Unratified Prototype)</span>
+                  <span>
+                    {officialPolicyStatus.hasOfficialPolicy
+                      ? `Policy: ${officialPolicyStatus.policyCode || "OFFICIAL"} (v${officialPolicyStatus.policyVersion ?? 1} Approved)`
+                      : `Policy: ${compilationPolicy.policyVersion} (Unratified Prototype)`}
+                  </span>
                 </button>
 
                 <button
                   onClick={() => handleCompileResults(allowProvisionalSim)}
-                  disabled={isPending || !allowProvisionalSim}
-                  title={!allowProvisionalSim ? "Official compilation blocked: Academic Council policy ratification pending. Check 'Allow Provisional Simulation' for draft testing." : "Run provisional draft calculation."}
-                  className={`px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-xs flex items-center space-x-1.5 ${allowProvisionalSim
+                  disabled={isPending || (!allowProvisionalSim && !officialPolicyStatus.hasOfficialPolicy)}
+                  title={!allowProvisionalSim && !officialPolicyStatus.hasOfficialPolicy ? "Official compilation blocked: Academic Council policy ratification pending. Check 'Allow Provisional Simulation' for draft testing." : allowProvisionalSim ? "Run provisional draft calculation." : "Run official compilation using approved institutional policy."}
+                  className={`px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-xs flex items-center space-x-1.5 ${allowProvisionalSim || officialPolicyStatus.hasOfficialPolicy
                     ? "bg-[#1657D9] text-white hover:bg-blue-700 cursor-pointer"
                     : "bg-slate-200 text-slate-500 cursor-not-allowed"
                     }`}
@@ -1898,13 +1940,15 @@ export const ExaminationsView: React.FC = () => {
                       ? "Compiling..."
                       : allowProvisionalSim
                         ? "Run Provisional Simulation (Draft)"
-                        : "Official Compilation Blocked (Pending Policy)"}
+                        : officialPolicyStatus.hasOfficialPolicy
+                          ? "Run Official Compilation"
+                          : "Official Compilation Blocked (Pending Policy)"}
                   </span>
                 </button>
               </div>
             </div>
 
-            <div className="flex items-center space-x-3">
+            <div className="flex flex-wrap items-center gap-3">
               <label className="flex items-center space-x-2 text-xs text-slate-600 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1916,8 +1960,39 @@ export const ExaminationsView: React.FC = () => {
               </label>
 
               <button
+                id="exam-approve-results-btn"
+                onClick={() => setShowApproveResultsConfirm(true)}
+                disabled={
+                  isPending ||
+                  !officialPolicyStatus.hasOfficialPolicy ||
+                  !moderationSemesterId ||
+                  !studentSummaries.some((s) => s.approvalStatus === "DRAFT")
+                }
+                title={
+                  !officialPolicyStatus.hasOfficialPolicy
+                    ? "Requires an approved institutional policy."
+                    : "Approve compiled DRAFT results before publication."
+                }
+                className="px-4 py-2 text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl transition-all shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-1.5"
+              >
+                <Icon name="check-circle" className="w-4 h-4" />
+                <span>Approve Semester Results</span>
+              </button>
+
+              <button
+                id="exam-publish-results-btn"
                 onClick={() => setShowPublishConfirm(true)}
-                className="px-4 py-2 text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 rounded-xl transition-all shadow-xs cursor-pointer flex items-center space-x-1.5"
+                disabled={
+                  isPending ||
+                  !officialPolicyStatus.hasOfficialPolicy ||
+                  (officialPolicyStatus.publicationAuthorityRole === "SYSTEM_ADMIN" && userRole !== "SYSTEM_ADMIN")
+                }
+                title={
+                  officialPolicyStatus.publicationAuthorityRole === "SYSTEM_ADMIN" && userRole !== "SYSTEM_ADMIN"
+                    ? "Publication is restricted to Principal (SYSTEM_ADMIN) by active policy."
+                    : "Authorize and publish approved semester results."
+                }
+                className="px-4 py-2 text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 rounded-xl transition-all shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-1.5"
               >
                 <Icon name="award" className="w-4 h-4" />
                 <span>Authorize & Publish Dossiers</span>
@@ -2419,6 +2494,39 @@ export const ExaminationsView: React.FC = () => {
                 className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold hover:bg-slate-200 cursor-pointer"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Approve Semester Results */}
+      {showApproveResultsConfirm && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
+            <div className="flex items-center space-x-3 text-indigo-600">
+              <Icon name="check-circle" className="w-6 h-6" />
+              <h3 className="text-base font-bold text-slate-900">Approve Compiled Semester Results</h3>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              This transitions all complete compiled <strong>DRAFT</strong> semester results for the selected cohort to{" "}
+              <strong>APPROVED</strong> status so the Principal can publish them to student portals.
+            </p>
+            <div className="flex justify-end space-x-2 pt-4 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowApproveResultsConfirm(false)}
+                className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleApproveResults}
+                disabled={isPending}
+                className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition-all cursor-pointer disabled:opacity-50"
+              >
+                {isPending ? "Approving..." : "Confirm & Approve Results"}
               </button>
             </div>
           </div>
