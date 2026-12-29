@@ -9,7 +9,7 @@ export type ImportRowOutcomeStatus = "VALIDATED" | "REJECTED" | "DUPLICATE_SKIPP
 export interface ImportChunkRowOutcome { rowNumber: number; status: ImportRowOutcomeStatus; errorCode?: string | null; fieldPath?: string | null; safeMessage?: string | null; targetEntityType?: string | null; targetEntityId?: string | null; }
 export interface ImportChunkRecord { id: string; jobId: string; chunkNumber: number; firstRowNumber: number; lastRowNumber: number; status: string; attemptCount: number; workerId: string | null; ownershipVersion: number; insertedCount: number; duplicateCount: number; errorCount: number; lastErrorCode: string | null; startedAt: Date | null; completedAt: Date | null; }
 export interface ImportRowOutcomeRecord extends ImportChunkRowOutcome { id: string; jobId: string; updatedAt: Date; }
-export interface FencedChunkInput { lease: ImportWorkerLease; chunkNumber: number; firstRowNumber: number; lastRowNumber: number; outcomes: ImportChunkRowOutcome[]; now?: Date; leaseDurationMs?: number; applyDestinationWrites?: (tx: Prisma.TransactionClient) => Promise<void>; }
+export interface FencedChunkInput { lease: ImportWorkerLease; chunkNumber: number; firstRowNumber: number; lastRowNumber: number; outcomes: ImportChunkRowOutcome[]; now?: Date; leaseDurationMs?: number; applyDestinationWrites?: (tx: Prisma.TransactionClient) => Promise<ImportChunkRowOutcome[] | void>; }
 
 export class ImportWorkerOwnershipError extends Error {
   constructor(readonly code: "STALE_WORKER_FENCE" | "CHUNK_ALREADY_COMMITTED" | "CHUNK_ORDER_INVALID" | "CHUNK_INPUT_INVALID" | "IMPORT_NOT_READY") { super(code); this.name = "ImportWorkerOwnershipError"; }
@@ -65,8 +65,6 @@ export class ImportWorkerOwnership {
     const now = input.now ?? new Date(); const duration = input.leaseDurationMs ?? 30_000; validateLeaseDuration(duration);
     if (input.lease.workerId !== this.workerId || !Number.isSafeInteger(input.chunkNumber) || input.chunkNumber < 1 || !Number.isSafeInteger(input.firstRowNumber) || input.firstRowNumber < 1 || !Number.isSafeInteger(input.lastRowNumber) || input.lastRowNumber < input.firstRowNumber || input.outcomes.length !== input.lastRowNumber-input.firstRowNumber+1) throw new ImportWorkerOwnershipError("CHUNK_INPUT_INVALID");
     for (let i=0;i<input.outcomes.length;i++) { const row=input.outcomes[i]; if(row.rowNumber!==input.firstRowNumber+i || !ROW_STATUSES.has(row.status) || (row.safeMessage?.length??0)>1000 || (row.fieldPath?.length??0)>200 || (row.errorCode?.length??0)>100) throw new ImportWorkerOwnershipError("CHUNK_INPUT_INVALID"); }
-    const inserted=input.outcomes.filter(x=>x.status==="COMMITTED").length, duplicates=input.outcomes.filter(x=>x.status==="DUPLICATE_SKIPPED").length;
-    const errors=input.outcomes.filter(x=>["REJECTED","CONFLICT","FAILED_RETRYABLE","FAILED_FINAL"].includes(x.status)).length;
     return this.db.$transaction(async tx => {
       const fence=await tx.$executeRaw`UPDATE "ImportJob" SET "leaseExpiresAt"=${new Date(now.getTime()+duration)} WHERE "id"=${input.lease.jobId} AND "status"='PROCESSING' AND "leaseOwner"=${input.lease.workerId} AND "ownershipVersion"=${input.lease.fencingToken} AND "leaseExpiresAt">${now}`;
       if(fence!==1) throw new ImportWorkerOwnershipError("STALE_WORKER_FENCE");
@@ -77,25 +75,35 @@ export class ImportWorkerOwnership {
       const existing=await readChunk(tx,job.id,input.chunkNumber); if(existing?.status==="COMMITTED") throw new ImportWorkerOwnershipError("CHUNK_ALREADY_COMMITTED");
       const chunkId=existing?.id ?? randomUUID();
       if(existing) {
-        const count=await tx.$executeRaw`UPDATE "ImportChunk" SET "firstRowNumber"=${input.firstRowNumber}, "lastRowNumber"=${input.lastRowNumber}, "status"='PROCESSING', "attemptCount"="attemptCount"+1, "workerId"=${input.lease.workerId}, "ownershipVersion"=${input.lease.fencingToken}, "insertedCount"=${inserted}, "duplicateCount"=${duplicates}, "errorCount"=${errors}, "lastErrorCode"=NULL, "startedAt"=${now}, "completedAt"=NULL WHERE "id"=${chunkId} AND "jobId"=${job.id} AND "status"<>'COMMITTED'`;
+        const count=await tx.$executeRaw`UPDATE "ImportChunk" SET "firstRowNumber"=${input.firstRowNumber}, "lastRowNumber"=${input.lastRowNumber}, "status"='PROCESSING', "attemptCount"="attemptCount"+1, "workerId"=${input.lease.workerId}, "ownershipVersion"=${input.lease.fencingToken}, "lastErrorCode"=NULL, "startedAt"=${now}, "completedAt"=NULL WHERE "id"=${chunkId} AND "jobId"=${job.id} AND "status"<>'COMMITTED'`;
         if(count!==1) throw new ImportWorkerOwnershipError("CHUNK_ALREADY_COMMITTED");
       } else {
-        await tx.$executeRaw`INSERT INTO "ImportChunk" ("id","jobId","chunkNumber","firstRowNumber","lastRowNumber","status","attemptCount","workerId","ownershipVersion","insertedCount","duplicateCount","errorCount","startedAt") VALUES (${chunkId},${job.id},${input.chunkNumber},${input.firstRowNumber},${input.lastRowNumber},'PROCESSING',1,${input.lease.workerId},${input.lease.fencingToken},${inserted},${duplicates},${errors},${now})`;
+        await tx.$executeRaw`INSERT INTO "ImportChunk" ("id","jobId","chunkNumber","firstRowNumber","lastRowNumber","status","attemptCount","workerId","ownershipVersion","startedAt") VALUES (${chunkId},${job.id},${input.chunkNumber},${input.firstRowNumber},${input.lastRowNumber},'PROCESSING',1,${input.lease.workerId},${input.lease.fencingToken},${now})`;
       }
-      if(input.applyDestinationWrites) await input.applyDestinationWrites(tx);
+      const finalOutcomes = (await input.applyDestinationWrites?.(tx)) ?? input.outcomes;
+      if (finalOutcomes.length !== input.lastRowNumber - input.firstRowNumber + 1) throw new ImportWorkerOwnershipError("CHUNK_INPUT_INVALID");
+      for (let i = 0; i < finalOutcomes.length; i++) {
+        const row = finalOutcomes[i];
+        if (row.rowNumber !== input.firstRowNumber + i || !ROW_STATUSES.has(row.status) || (row.safeMessage?.length ?? 0) > 1000 || (row.fieldPath?.length ?? 0) > 200 || (row.errorCode?.length ?? 0) > 100) {
+          throw new ImportWorkerOwnershipError("CHUNK_INPUT_INVALID");
+        }
+      }
+      const inserted = finalOutcomes.filter(x => x.status === "COMMITTED").length;
+      const duplicates = finalOutcomes.filter(x => x.status === "DUPLICATE_SKIPPED").length;
+      const errors = finalOutcomes.filter(x => ["REJECTED", "CONFLICT", "FAILED_RETRYABLE", "FAILED_FINAL"].includes(x.status)).length;
       const priorRows = await tx.$queryRaw<Array<{ rowNumber: number; status: string }>>`SELECT "rowNumber","status" FROM "ImportRowOutcome" WHERE "jobId"=${job.id} AND "rowNumber">=${input.firstRowNumber} AND "rowNumber"<=${input.lastRowNumber}`;
       if (priorRows.some((row) => row.status === "COMMITTED")) throw new ImportWorkerOwnershipError("CHUNK_ALREADY_COMMITTED");
-      for (let offset = 0; offset < input.outcomes.length; offset += 80) {
-        const batch = input.outcomes.slice(offset, offset + 80);
+      for (let offset = 0; offset < finalOutcomes.length; offset += 80) {
+        const batch = finalOutcomes.slice(offset, offset + 80);
         const values = batch.map((row) => Prisma.sql`(${randomUUID()},${job.id},${row.rowNumber},${row.status},${row.errorCode??null},${row.fieldPath??null},${row.safeMessage??null},${row.targetEntityType??null},${row.targetEntityId??null},${now})`);
         await tx.$executeRaw(Prisma.sql`INSERT INTO "ImportRowOutcome" ("id","jobId","rowNumber","status","errorCode","fieldPath","safeMessage","targetEntityType","targetEntityId","updatedAt") VALUES ${Prisma.join(values)} ON CONFLICT("jobId","rowNumber") DO UPDATE SET "status"=excluded."status","errorCode"=excluded."errorCode","fieldPath"=excluded."fieldPath","safeMessage"=excluded."safeMessage","targetEntityType"=excluded."targetEntityType","targetEntityId"=excluded."targetEntityId","updatedAt"=excluded."updatedAt"`);
       }
       const outcomes = await tx.$queryRaw<ImportRowOutcomeRecord[]>`SELECT * FROM "ImportRowOutcome" WHERE "jobId"=${job.id} AND "rowNumber">=${input.firstRowNumber} AND "rowNumber"<=${input.lastRowNumber} ORDER BY "rowNumber"`;
-      if (outcomes.length !== input.outcomes.length) throw new ImportWorkerOwnershipError("CHUNK_INPUT_INVALID");
-      const chunkCount=await tx.$executeRaw`UPDATE "ImportChunk" SET "status"='COMMITTED',"completedAt"=${now} WHERE "id"=${chunkId} AND "status"='PROCESSING' AND "workerId"=${input.lease.workerId} AND "ownershipVersion"=${input.lease.fencingToken}`;
+      if (outcomes.length !== finalOutcomes.length) throw new ImportWorkerOwnershipError("CHUNK_INPUT_INVALID");
+      const chunkCount=await tx.$executeRaw`UPDATE "ImportChunk" SET "status"='COMMITTED',"insertedCount"=${inserted},"duplicateCount"=${duplicates},"errorCount"=${errors},"completedAt"=${now} WHERE "id"=${chunkId} AND "status"='PROCESSING' AND "workerId"=${input.lease.workerId} AND "ownershipVersion"=${input.lease.fencingToken}`;
       if(chunkCount!==1) throw new ImportWorkerOwnershipError("STALE_WORKER_FENCE");
-      const rejected=input.outcomes.filter(x=>x.status==="FAILED_FINAL"||x.status==="REJECTED").length, conflicts=input.outcomes.filter(x=>x.status==="CONFLICT").length;
-      const update=await tx.$executeRaw`UPDATE "ImportJob" SET "nextRowNumber"=${input.lastRowNumber+1},"processedRows"="processedRows"+${input.outcomes.length},"insertedRows"="insertedRows"+${inserted},"duplicateRows"="duplicateRows"+${duplicates},"rejectedRows"="rejectedRows"+${rejected},"conflictRows"="conflictRows"+${conflicts} WHERE "id"=${job.id} AND "status"='PROCESSING' AND "leaseOwner"=${input.lease.workerId} AND "ownershipVersion"=${input.lease.fencingToken} AND "leaseExpiresAt">${now} AND "nextRowNumber"=${input.firstRowNumber}`;
+      const rejected=finalOutcomes.filter(x=>x.status==="FAILED_FINAL"||x.status==="REJECTED").length, conflicts=finalOutcomes.filter(x=>x.status==="CONFLICT").length;
+      const update=await tx.$executeRaw`UPDATE "ImportJob" SET "nextRowNumber"=${input.lastRowNumber+1},"processedRows"="processedRows"+${finalOutcomes.length},"insertedRows"="insertedRows"+${inserted},"duplicateRows"="duplicateRows"+${duplicates},"rejectedRows"="rejectedRows"+${rejected},"conflictRows"="conflictRows"+${conflicts} WHERE "id"=${job.id} AND "status"='PROCESSING' AND "leaseOwner"=${input.lease.workerId} AND "ownershipVersion"=${input.lease.fencingToken} AND "leaseExpiresAt">${now} AND "nextRowNumber"=${input.firstRowNumber}`;
       if(update!==1) throw new ImportWorkerOwnershipError("STALE_WORKER_FENCE");
       return {job:await readJob(tx,job.id),chunk:(await readChunk(tx,job.id,input.chunkNumber))!,outcomes};
     },{maxWait:5000,timeout:30000});

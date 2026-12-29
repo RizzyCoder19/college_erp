@@ -8,7 +8,7 @@ import { importFileLimits, openStagedImportFileForWorker } from "@/lib/services/
 
 type CsvRecord = string[];
 type MappedRow = { rowNumber: number; values: Record<string, string> };
-type Candidate = MappedRow & { outcome: ImportChunkRowOutcome; id?: string; relationship?: { academicYearId: string; programmeId: string; semesterId: string; divisionId: string; departmentId: string }; dob?: Date };
+type Candidate = MappedRow & { outcome: ImportChunkRowOutcome; id?: string; relationship?: { academicYearId: string; programmeId: string; semesterId: string; divisionId: string; departmentId: string; divisionName?: string; academicYearCode?: string }; dob?: Date };
 
 export class ImportProcessingError extends Error {
   constructor(readonly code: "IMPORT_NOT_READY" | "FILE_INTEGRITY_FAILED" | "PREVIEW_INVALID" | "CANCELLED", detail: string = code) { super(detail); this.name = "ImportProcessingError"; }
@@ -136,7 +136,7 @@ async function resolveRows(entity: ImportEntityType, rows: Candidate[], job: Imp
       if (!error && p && !sem) error = safeMessage("semesterNumber", "UNKNOWN_SEMESTER", "Semester does not belong to the selected programme.");
       if (!error && sem && !div) error = safeMessage("divisionName", "UNKNOWN_DIVISION", "Division does not belong to the selected semester.");
       if (error) row.outcome = { ...error, rowNumber: row.rowNumber };
-      else { row.dob = date; row.relationship = { academicYearId: y!.id, programmeId: p!.id, semesterId: sem!.id, divisionId: div!.id, departmentId: "" }; }
+      else { row.dob = date; row.relationship = { academicYearId: y!.id, programmeId: p!.id, semesterId: sem!.id, divisionId: div!.id, departmentId: "", divisionName: div!.name, academicYearCode: y!.code }; }
     }
     const insertable = candidates.filter((row) => row.outcome.status === "VALIDATED" && row.relationship);
     if (insertable.length) {
@@ -208,8 +208,53 @@ async function processChunk(worker: ImportWorkerOwnership, lease: ImportWorkerLe
     lease, chunkNumber: Math.floor((rows[0].rowNumber - 1) / (await findImportJob(jobId)).chunkSize) + 1,
     firstRowNumber: rows[0].rowNumber, lastRowNumber: last, outcomes,
     applyDestinationWrites: async (tx) => {
-      for (let offset = 0; offset < writes.length; offset += 40) {
-        const batch = writes.slice(offset, offset + 40);
+      const outcomeIndexByRow = new Map(outcomes.map((o, idx) => [o.rowNumber, idx]));
+      let acceptedWrites = writes;
+      if (entity === "STUDENT" && writes.length > 0) {
+        const divIds = [...new Set(writes.map((w) => w.relationship!.divisionId))];
+        const yearIds = [...new Set(writes.map((w) => w.relationship!.academicYearId))];
+        const [divisionRows, enrolledRows] = await Promise.all([
+          tx.division.findMany({ where: { id: { in: divIds } }, select: { id: true, maxCapacity: true } }),
+          tx.$queryRaw<Array<{ divisionId: string; academicYearId: string; cnt: number | bigint }>>`
+            SELECT "divisionId","academicYearId",COUNT(*) AS "cnt"
+            FROM "Enrolment"
+            WHERE "status"='ENROLLED'
+              AND "divisionId" IN (${Prisma.join(divIds)})
+              AND "academicYearId" IN (${Prisma.join(yearIds)})
+            GROUP BY "divisionId","academicYearId"
+          `,
+        ]);
+        const maxCapByDiv = new Map(divisionRows.map((d) => [d.id, d.maxCapacity]));
+        const countByPair = new Map(
+          enrolledRows.map((r) => [`${r.divisionId}:${r.academicYearId}`, Number(r.cnt)])
+        );
+        acceptedWrites = [];
+        for (const row of writes) {
+          const rel = row.relationship!;
+          const pairKey = `${rel.divisionId}:${rel.academicYearId}`;
+          const maxCap = maxCapByDiv.get(rel.divisionId) ?? 0;
+          const current = countByPair.get(pairKey) ?? 0;
+          if (current < maxCap) {
+            countByPair.set(pairKey, current + 1);
+            acceptedWrites.push(row);
+          } else {
+            const idx = outcomeIndexByRow.get(row.rowNumber);
+            if (idx !== undefined) {
+              outcomes[idx] = {
+                rowNumber: row.rowNumber,
+                status: "REJECTED",
+                errorCode: "DIVISION_CAPACITY_EXCEEDED",
+                fieldPath: "divisionName",
+                safeMessage: `Division '${rel.divisionName ?? ""}' has reached its maximum capacity of ${maxCap} for academic year ${rel.academicYearCode ?? ""}.`,
+                targetEntityType: null,
+                targetEntityId: null,
+              };
+            }
+          }
+        }
+      }
+      for (let offset = 0; offset < acceptedWrites.length; offset += 40) {
+        const batch = acceptedWrites.slice(offset, offset + 40);
         if (entity === "STUDENT") {
           const students = batch.map((row) => { const v = row.values; const now = new Date(); return Prisma.sql`(${row.id},${v.rollNumber},${v.prn},${v.fullName},${v.email.toLowerCase()},${v.phone},${row.dob},${v.gender ? v.gender.toUpperCase() : null},'ACTIVE',${now},${now})`; });
           await tx.$executeRaw(Prisma.sql`INSERT INTO "Student" ("id","rollNumber","prn","fullName","email","phone","dob","gender","status","createdAt","updatedAt") VALUES ${Prisma.join(students)}`);
@@ -220,6 +265,7 @@ async function processChunk(worker: ImportWorkerOwnership, lease: ImportWorkerLe
           await tx.$executeRaw(Prisma.sql`INSERT INTO "Staff" ("id","employeeId","fullName","email","phone","designation","category","departmentId","dateOfJoining","status","createdAt","updatedAt") VALUES ${Prisma.join(staff)}`);
         }
       }
+      return outcomes;
     },
   });
 }

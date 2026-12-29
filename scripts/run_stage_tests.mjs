@@ -55,3 +55,37 @@ runFixtureSuite("g18_2_fixture.py", [
 runFixtureSuite("g18_2_r1_fixture.py", [
   "tests/g18_2_r1_security.test.ts",
 ]);
+
+function runImportCapacitySuite() {
+  const hex = crypto.randomBytes(16).toString("hex");
+  const dir = path.join(os.tmpdir(), `campusos-cap-${hex}`);
+  const storageDir = path.join(dir, "import-staging");
+  const dbPath = path.join(dir, "cap_fixture.db");
+  fs.mkdirSync(storageDir, { recursive: true });
+
+  try {
+    const env = {
+      ...process.env,
+      APP_ENV: "test",
+      IMPORT_CAPACITY_TEST_DB: dbPath,
+      CAMPUSOS_IMPORT_STORAGE_DIR: storageDir,
+      DATABASE_URL: `file:${dbPath.replace(/\\/g, "/")}`,
+    };
+    execFileSync(NPX, ["prisma", "migrate", "deploy"], {
+      cwd: ROOT,
+      env,
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    });
+    execFileSync(NPX, ["tsx", "tests/import_division_capacity.test.ts"], {
+      cwd: ROOT,
+      env,
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+runImportCapacitySuite();
