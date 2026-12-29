@@ -103,6 +103,7 @@ async function main() {
     await harness.fillBySelector('input[placeholder*="Aarav Sharma"]', "Journey Created Student");
     await harness.fillBySelector('input[placeholder*="student.name.26"]', "journey.created@example.invalid");
     await harness.fillBySelector('input[placeholder*="+91 98000"]', "9812345678");
+    await harness.waitFor(`document.querySelector("#student-form")?.innerText.includes("Cap:")`, "Divisions loaded in StudentFormModal");
     await harness.clickButtonByText("Enroll Student");
 
     await harness.waitFor(`document.body.innerText.includes("Journey Created Student")`, "Created student in directory");
