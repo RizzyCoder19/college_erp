@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/db";
+import { reserveDivisionCapacitiesInTx } from "@/lib/dal/divisionCapacity";
 import { resolveImportAuthority, type ImportEntityType } from "@/lib/services/importAuthorizationService";
 import { calculateImportPreviewFingerprint, findImportJob, finishImportCancellation, type ImportJobRecord } from "@/lib/services/importJobLifecycle";
 import { ImportWorkerOwnership, ImportWorkerOwnershipError, type ImportChunkRowOutcome, type ImportWorkerLease } from "@/lib/services/importWorkerOwnership";
@@ -211,31 +212,19 @@ async function processChunk(worker: ImportWorkerOwnership, lease: ImportWorkerLe
       const outcomeIndexByRow = new Map(outcomes.map((o, idx) => [o.rowNumber, idx]));
       let acceptedWrites = writes;
       if (entity === "STUDENT" && writes.length > 0) {
-        const divIds = [...new Set(writes.map((w) => w.relationship!.divisionId))];
-        const yearIds = [...new Set(writes.map((w) => w.relationship!.academicYearId))];
-        const [divisionRows, enrolledRows] = await Promise.all([
-          tx.division.findMany({ where: { id: { in: divIds } }, select: { id: true, maxCapacity: true } }),
-          tx.$queryRaw<Array<{ divisionId: string; academicYearId: string; cnt: number | bigint }>>`
-            SELECT "divisionId","academicYearId",COUNT(*) AS "cnt"
-            FROM "Enrolment"
-            WHERE "status"='ENROLLED'
-              AND "divisionId" IN (${Prisma.join(divIds)})
-              AND "academicYearId" IN (${Prisma.join(yearIds)})
-            GROUP BY "divisionId","academicYearId"
-          `,
-        ]);
-        const maxCapByDiv = new Map(divisionRows.map((d) => [d.id, d.maxCapacity]));
-        const countByPair = new Map(
-          enrolledRows.map((r) => [`${r.divisionId}:${r.academicYearId}`, Number(r.cnt)])
+        const reservations = await reserveDivisionCapacitiesInTx(
+          tx,
+          writes.map((w) => ({
+            divisionId: w.relationship!.divisionId,
+            academicYearId: w.relationship!.academicYearId,
+            divisionName: w.relationship!.divisionName,
+            academicYearCode: w.relationship!.academicYearCode,
+          }))
         );
         acceptedWrites = [];
-        for (const row of writes) {
-          const rel = row.relationship!;
-          const pairKey = `${rel.divisionId}:${rel.academicYearId}`;
-          const maxCap = maxCapByDiv.get(rel.divisionId) ?? 0;
-          const current = countByPair.get(pairKey) ?? 0;
-          if (current < maxCap) {
-            countByPair.set(pairKey, current + 1);
+        writes.forEach((row, idxInWrites) => {
+          const reservation = reservations[idxInWrites];
+          if (reservation.allowed) {
             acceptedWrites.push(row);
           } else {
             const idx = outcomeIndexByRow.get(row.rowNumber);
@@ -245,13 +234,13 @@ async function processChunk(worker: ImportWorkerOwnership, lease: ImportWorkerLe
                 status: "REJECTED",
                 errorCode: "DIVISION_CAPACITY_EXCEEDED",
                 fieldPath: "divisionName",
-                safeMessage: `Division '${rel.divisionName ?? ""}' has reached its maximum capacity of ${maxCap} for academic year ${rel.academicYearCode ?? ""}.`,
+                safeMessage: reservation.safeMessage ?? "Division has reached its maximum capacity.",
                 targetEntityType: null,
                 targetEntityId: null,
               };
             }
           }
-        }
+        });
       }
       for (let offset = 0; offset < acceptedWrites.length; offset += 40) {
         const batch = acceptedWrites.slice(offset, offset + 40);

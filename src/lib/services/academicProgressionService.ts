@@ -1,4 +1,5 @@
 import prisma from "@/lib/db";
+import { DivisionCapacityError, lockAndCheckDivisionCapacityInTx, runCapacityTransaction } from "@/lib/dal/divisionCapacity";
 import { Result } from "@/lib/dal/types";
 import { Role } from "@/lib/auth/roles";
 
@@ -470,18 +471,16 @@ export class AcademicProgressionService {
         return { success: false, error: "Destination academic year not found.", code: "ACADEMIC_YEAR_NOT_FOUND" };
       }
 
-      // Check destination division capacity
-      const currentEnrolledCount = destDivision._count.enrolments;
-      if (currentEnrolledCount + studentIds.length > destDivision.maxCapacity) {
-        return {
-          success: false,
-          error: `DIVISION_CAPACITY_EXCEEDED: Destination division '${destDivision.name}' has capacity ${destDivision.maxCapacity} with ${currentEnrolledCount} currently enrolled. Cannot add ${studentIds.length} candidates.`,
-          code: "DIVISION_CAPACITY_EXCEEDED",
-        };
-      }
-
       // Transactional Execution
-      const result = await prisma.$transaction(async (tx) => {
+      const result = await runCapacityTransaction(async (tx) => {
+        const cap = await lockAndCheckDivisionCapacityInTx(tx, {
+          divisionId: destinationDivisionId,
+          academicYearId: destinationAcademicYearId,
+          additionalCount: studentIds.length,
+        });
+        if (!cap.allowed) {
+          throw new DivisionCapacityError(cap.code ?? "DIVISION_CAPACITY_EXCEEDED", cap.error ?? "Division capacity exceeded.");
+        }
         const details: ExecuteProgressionResultDTO["details"] = [];
         let successfulCount = 0;
         let failedCount = 0;
@@ -663,69 +662,74 @@ export class AcademicProgressionService {
         };
       }
 
-      const enrolment = await prisma.enrolment.findUnique({
-        where: { id: enrolmentId },
-        include: { division: true, semester: true },
+      const transferResult = await runCapacityTransaction(async (tx) => {
+        const enrolment = await tx.enrolment.findUnique({
+          where: { id: enrolmentId },
+          include: { division: true, semester: true },
+        });
+        if (!enrolment) {
+          return { success: false as const, error: "Enrolment record not found.", code: "NOT_FOUND" };
+        }
+
+        if (enrolment.status !== "ENROLLED") {
+          return {
+            success: false as const,
+            error: `Cannot transfer division: Enrolment is not in active ENROLLED status (${enrolment.status}).`,
+            code: "INVALID_ENROLMENT_STATUS",
+          };
+        }
+
+        const targetDivision = await tx.division.findUnique({
+          where: { id: targetDivisionId },
+        });
+        if (!targetDivision) {
+          return { success: false as const, error: "Target division not found.", code: "NOT_FOUND" };
+        }
+
+        if (targetDivision.semesterId !== enrolment.semesterId) {
+          return {
+            success: false as const,
+            error: "Target division belongs to a different semester. Cross-semester transfers must use cohort progression.",
+            code: "CROSS_SEMESTER_DIVISION_MISMATCH",
+          };
+        }
+
+        if (targetDivision.id === enrolment.divisionId) {
+          return {
+            success: false as const,
+            error: "Student is already allocated to this division.",
+            code: "ALREADY_ALLOCATED",
+          };
+        }
+
+        const cap = await lockAndCheckDivisionCapacityInTx(tx, {
+          divisionId: targetDivisionId,
+          academicYearId: enrolment.academicYearId,
+          excludeStudentId: enrolment.studentId,
+        });
+        if (!cap.allowed) {
+          throw new DivisionCapacityError(cap.code ?? "DIVISION_CAPACITY_EXCEEDED", cap.error ?? "Division capacity exceeded.");
+        }
+
+        await tx.enrolment.update({
+          where: { id: enrolmentId },
+          data: { divisionId: targetDivisionId },
+        });
+
+        return {
+          success: true as const,
+          data: {
+            enrolmentId,
+            newDivisionName: targetDivision.name,
+          },
+        };
       });
-      if (!enrolment) {
-        return { success: false, error: "Enrolment record not found.", code: "NOT_FOUND" };
-      }
 
-      if (enrolment.status !== "ENROLLED") {
-        return {
-          success: false,
-          error: `Cannot transfer division: Enrolment is not in active ENROLLED status (${enrolment.status}).`,
-          code: "INVALID_ENROLMENT_STATUS",
-        };
-      }
-
-      const targetDivision = await prisma.division.findUnique({
-        where: { id: targetDivisionId },
-        include: {
-          _count: { select: { enrolments: { where: { status: "ENROLLED" } } } },
-        },
-      });
-      if (!targetDivision) {
-        return { success: false, error: "Target division not found.", code: "NOT_FOUND" };
-      }
-
-      if (targetDivision.semesterId !== enrolment.semesterId) {
-        return {
-          success: false,
-          error: "Target division belongs to a different semester. Cross-semester transfers must use cohort progression.",
-          code: "CROSS_SEMESTER_DIVISION_MISMATCH",
-        };
-      }
-
-      if (targetDivision.id === enrolment.divisionId) {
-        return {
-          success: false,
-          error: "Student is already allocated to this division.",
-          code: "ALREADY_ALLOCATED",
-        };
-      }
-
-      if (targetDivision._count.enrolments >= targetDivision.maxCapacity) {
-        return {
-          success: false,
-          error: `Target division '${targetDivision.name}' has reached its maximum capacity of ${targetDivision.maxCapacity}.`,
-          code: "DIVISION_CAPACITY_EXCEEDED",
-        };
-      }
-
-      await prisma.enrolment.update({
-        where: { id: enrolmentId },
-        data: { divisionId: targetDivisionId },
-      });
-
-      return {
-        success: true,
-        data: {
-          enrolmentId,
-          newDivisionName: targetDivision.name,
-        },
-      };
+      return transferResult;
     } catch (err: unknown) {
+      if (err instanceof DivisionCapacityError) {
+        return { success: false, error: err.message, code: err.code };
+      }
       console.error("[AcademicProgressionService.transferStudentDivision]", err);
       return { success: false, error: err instanceof Error ? err.message : "Division transfer failed" };
     }

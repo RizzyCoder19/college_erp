@@ -56,7 +56,7 @@ runFixtureSuite("g18_2_r1_fixture.py", [
   "tests/g18_2_r1_security.test.ts",
 ]);
 
-function runImportCapacitySuite() {
+function runIsolatedMigratedTest(testFile, dbEnvVar) {
   const hex = crypto.randomBytes(16).toString("hex");
   const dir = path.join(os.tmpdir(), `campusos-cap-${hex}`);
   const storageDir = path.join(dir, "import-staging");
@@ -67,7 +67,7 @@ function runImportCapacitySuite() {
     const env = {
       ...process.env,
       APP_ENV: "test",
-      IMPORT_CAPACITY_TEST_DB: dbPath,
+      [dbEnvVar]: dbPath,
       CAMPUSOS_IMPORT_STORAGE_DIR: storageDir,
       DATABASE_URL: `file:${dbPath.replace(/\\/g, "/")}`,
     };
@@ -77,7 +77,7 @@ function runImportCapacitySuite() {
       stdio: "inherit",
       shell: process.platform === "win32",
     });
-    execFileSync(NPX, ["tsx", "tests/import_division_capacity.test.ts"], {
+    execFileSync(NPX, ["tsx", testFile], {
       cwd: ROOT,
       env,
       stdio: "inherit",
@@ -88,4 +88,5 @@ function runImportCapacitySuite() {
   }
 }
 
-runImportCapacitySuite();
+runIsolatedMigratedTest("tests/import_division_capacity.test.ts", "IMPORT_CAPACITY_TEST_DB");
+runIsolatedMigratedTest("tests/all_routes_division_capacity.test.ts", "ALL_ROUTES_CAPACITY_TEST_DB");

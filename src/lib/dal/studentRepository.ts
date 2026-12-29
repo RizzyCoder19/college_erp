@@ -1,4 +1,5 @@
 import prisma from "@/lib/db";
+import { DivisionCapacityError, lockAndCheckDivisionCapacityInTx, runCapacityTransaction } from "@/lib/dal/divisionCapacity";
 import { Student, Enrolment, Programme, Semester, Division, AcademicYear, Prisma, StudentDocument } from "@prisma/client";
 import { resolveViewingAcademicYear } from "@/lib/auth/academicYearContext";
 import type { ProgrammeScope } from "@/lib/auth/programmeScope";
@@ -1216,7 +1217,7 @@ export class StudentRepository {
         }
       }
 
-      const result = await prisma.$transaction(async (tx) => {
+      const result = await runCapacityTransaction(async (tx) => {
         // Workstream A: Server-side validation of enrolment hierarchy
         const validation = await validateEnrolmentPlacement(
           {
@@ -1233,6 +1234,14 @@ export class StudentRepository {
         }
 
         const { academicYear, programme, semester, division } = validation.data;
+
+        const cap = await lockAndCheckDivisionCapacityInTx(tx, {
+          divisionId: division.id,
+          academicYearId: academicYear.id,
+        });
+        if (!cap.allowed) {
+          throw new DivisionCapacityError(cap.code ?? "DIVISION_CAPACITY_EXCEEDED", cap.error ?? "Division capacity exceeded.");
+        }
 
         const student = await tx.student.create({
           data: {
@@ -1270,6 +1279,9 @@ export class StudentRepository {
 
       return { success: true, data: result };
     } catch (error: unknown) {
+      if (error instanceof DivisionCapacityError) {
+        return { success: false, error: error.message, code: error.code };
+      }
       const message = error instanceof Error ? error.message : "Failed to create student and enrolment";
       return { success: false, error: message };
     }
@@ -1401,7 +1413,7 @@ export class StudentRepository {
       }
 
       // 3. Atomically update student record and manage academic history inside a transaction
-      const updated = await prisma.$transaction(async (tx) => {
+      const updated = await runCapacityTransaction(async (tx) => {
         const studentUpdate: Prisma.StudentUpdateInput = {};
         if (data.fullName !== undefined) studentUpdate.fullName = data.fullName.trim();
         if (cleanPrn !== undefined) studentUpdate.prn = cleanPrn;
@@ -1453,6 +1465,15 @@ export class StudentRepository {
           }
 
           const { academicYear, programme, semester, division } = validation.data;
+
+          const cap = await lockAndCheckDivisionCapacityInTx(tx, {
+            divisionId: division.id,
+            academicYearId: academicYear.id,
+            excludeStudentId: targetId,
+          });
+          if (!cap.allowed) {
+            throw new DivisionCapacityError(cap.code ?? "DIVISION_CAPACITY_EXCEEDED", cap.error ?? "Division capacity exceeded.");
+          }
 
           if (
             latestEnrolment &&
@@ -1540,6 +1561,9 @@ export class StudentRepository {
 
       return { success: true, data: updated };
     } catch (error: unknown) {
+      if (error instanceof DivisionCapacityError) {
+        return { success: false, error: error.message, code: error.code };
+      }
       const message = error instanceof Error ? error.message : "Failed to update student record";
       return { success: false, error: message };
     }
@@ -2227,15 +2251,6 @@ export class StudentRepository {
         };
       }
 
-      // Check destination division capacity
-      if (destDivision._count.enrolments + uniqueStudentIds.length > destDivision.maxCapacity) {
-        return {
-          success: false,
-          error: `DIVISION_CAPACITY_EXCEEDED: Destination division '${destDivision.name}' capacity of ${destDivision.maxCapacity} would be exceeded (current: ${destDivision._count.enrolments}, adding: ${uniqueStudentIds.length}).`,
-          code: "DIVISION_CAPACITY_EXCEEDED",
-        };
-      }
-
       const destAy = await prisma.academicYear.findUnique({
         where: { id: destinationAcademicYearId },
       });
@@ -2243,7 +2258,15 @@ export class StudentRepository {
         return { success: false, error: "Destination academic year not found.", code: "ACADEMIC_YEAR_NOT_FOUND" };
       }
 
-      const result = await prisma.$transaction(async (tx) => {
+      const result = await runCapacityTransaction(async (tx) => {
+        const cap = await lockAndCheckDivisionCapacityInTx(tx, {
+          divisionId: destinationDivisionId,
+          academicYearId: destinationAcademicYearId,
+          additionalCount: uniqueStudentIds.length,
+        });
+        if (!cap.allowed) {
+          throw new DivisionCapacityError(cap.code ?? "DIVISION_CAPACITY_EXCEEDED", cap.error ?? "Division capacity exceeded.");
+        }
         const successfulIds: string[] = [];
         const failedRecords: Array<CohortProgressionFailure> = [];
 
@@ -2464,6 +2487,9 @@ export class StudentRepository {
 
       return { success: true, data: result };
     } catch (err: unknown) {
+      if (err instanceof DivisionCapacityError) {
+        return { success: false, error: err.message, code: err.code };
+      }
       const msg = err instanceof Error ? err.message : "Transactional cohort progression failed";
       return { success: false, error: msg };
     }

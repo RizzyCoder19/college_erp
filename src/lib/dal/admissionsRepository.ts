@@ -1,4 +1,5 @@
 import prisma from "@/lib/db";
+import { DivisionCapacityError, lockAndCheckDivisionCapacityInTx, runCapacityTransaction } from "@/lib/dal/divisionCapacity";
 import type { Role } from "@/lib/auth/roles";
 import { getProgrammeScope } from "@/lib/auth/programmeScope";
 import {
@@ -397,64 +398,79 @@ export const AdmissionsRepository = {
       };
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      const studentCount = await tx.student.count();
-      const seq = String(studentCount + 1).padStart(3, "0");
-      const yr = new Date().getFullYear();
-      const rollNumber = `RPIHM-${yr}-${seq}-${app.applicationNumber.slice(-4)}`;
-      const prn = `${yr}0164${String(studentCount + 1).padStart(8, "0")}`;
-
-      const student = await tx.student.create({
-        data: {
-          rollNumber,
-          prn,
-          fullName: app.applicant.fullName,
-          email,
-          phone: app.applicant.normalizedPhone ?? "0000000000",
-          dob,
-          status: "ACTIVE",
-          currentSemester: division.semester.semesterNumber,
-          guardianName: app.applicant.guardianName,
-          guardianPhone: app.applicant.guardianPhone,
-        },
-      });
-
-      const enrolment = await tx.enrolment.create({
-        data: {
-          studentId: student.id,
-          academicYearId: app.academicYearId,
-          programmeId: app.programmeId,
-          semesterId: input.semesterId,
+    try {
+      const result = await runCapacityTransaction(async (tx) => {
+        const cap = await lockAndCheckDivisionCapacityInTx(tx, {
           divisionId: input.divisionId,
-          status: "ENROLLED",
-        },
+          academicYearId: app.academicYearId,
+        });
+        if (!cap.allowed) {
+          throw new DivisionCapacityError(cap.code ?? "DIVISION_CAPACITY_EXCEEDED", cap.error ?? "Division capacity exceeded.");
+        }
+
+        const studentCount = await tx.student.count();
+        const seq = String(studentCount + 1).padStart(3, "0");
+        const yr = new Date().getFullYear();
+        const rollNumber = `RPIHM-${yr}-${seq}-${app.applicationNumber.slice(-4)}`;
+        const prn = `${yr}0164${String(studentCount + 1).padStart(8, "0")}`;
+
+        const student = await tx.student.create({
+          data: {
+            rollNumber,
+            prn,
+            fullName: app.applicant.fullName,
+            email,
+            phone: app.applicant.normalizedPhone ?? "0000000000",
+            dob,
+            status: "ACTIVE",
+            currentSemester: division.semester.semesterNumber,
+            guardianName: app.applicant.guardianName,
+            guardianPhone: app.applicant.guardianPhone,
+          },
+        });
+
+        const enrolment = await tx.enrolment.create({
+          data: {
+            studentId: student.id,
+            academicYearId: app.academicYearId,
+            programmeId: app.programmeId,
+            semesterId: input.semesterId,
+            divisionId: input.divisionId,
+            status: "ENROLLED",
+          },
+        });
+
+        await tx.admissionApplicant.update({
+          where: { id: app.applicantId },
+          data: { convertedStudentId: student.id },
+        });
+
+        await tx.admissionApplication.update({
+          where: { id: app.id },
+          data: { convertedEnrolmentId: enrolment.id },
+        });
+
+        await tx.admissionActivity.create({
+          data: {
+            applicationId: app.id,
+            actorUserId: actor.id,
+            activityType: "CONVERSION",
+            fromStage: app.stage,
+            toStage: app.stage,
+            summary: `Converted to Student (${student.rollNumber}) and Enrolment (${enrolment.id}). No auto-invoice created.`,
+          },
+        });
+
+        return { student, enrolment };
       });
 
-      await tx.admissionApplicant.update({
-        where: { id: app.applicantId },
-        data: { convertedStudentId: student.id },
-      });
-
-      await tx.admissionApplication.update({
-        where: { id: app.id },
-        data: { convertedEnrolmentId: enrolment.id },
-      });
-
-      await tx.admissionActivity.create({
-        data: {
-          applicationId: app.id,
-          actorUserId: actor.id,
-          activityType: "CONVERSION",
-          fromStage: app.stage,
-          toStage: app.stage,
-          summary: `Converted to Student (${student.rollNumber}) and Enrolment (${enrolment.id}). No auto-invoice created.`,
-        },
-      });
-
-      return { student, enrolment };
-    });
-
-    return { success: true as const, data: result };
+      return { success: true as const, data: result };
+    } catch (error: unknown) {
+      if (error instanceof DivisionCapacityError) {
+        return { success: false as const, error: error.message, code: error.code };
+      }
+      throw error;
+    }
   },
 
   async getPipelineSummary(actor: AdmissionsActor) {
