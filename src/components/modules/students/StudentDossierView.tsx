@@ -15,7 +15,14 @@ import {
   verifyStudentProfilePhotoAction,
 } from "@/lib/actions/profilePhotos";
 import type { ProfilePhotoStateDTO } from "@/lib/dal/profilePhotoRepository";
-import { getCurrentUserAction } from "@/lib/actions/auth";
+import {
+  getCurrentUserAction,
+  getStudentLoginStatusAction,
+  provisionStudentLoginAction,
+  resetStudentLoginPasswordAction,
+  setStudentLoginActiveAction,
+  type StudentLoginStatusDTO,
+} from "@/lib/actions/auth";
 import { getProgrammesAction, getProgrammeDetailsAction, getCurrentAcademicYearAction } from "@/lib/actions/academics";
 import { StudentDossier360Data } from "@/lib/dal/studentRepository";
 import { AcademicProgrammeDTO } from "@/lib/dal/academicRepository";
@@ -61,6 +68,10 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [programmes, setProgrammes] = useState<AcademicProgrammeDTO[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [loginStatus, setLoginStatus] = useState<StudentLoginStatusDTO | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [tempPasswordOnce, setTempPasswordOnce] = useState<{ email: string; password: string } | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -99,6 +110,15 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
             if (pRes.success && pRes.data) setPhotoState(pRes.data);
           })
           .catch(() => {});
+        if (userRes.success && userRes.data && (userRes.data.role === "SYSTEM_ADMIN" || userRes.data.role === "ACADEMIC_ADMIN")) {
+          getStudentLoginStatusAction(dossierRes.data.student.id)
+            .then((lRes) => {
+              if (lRes.success && lRes.data) setLoginStatus(lRes.data);
+            })
+            .catch(() => {});
+        } else {
+          setLoginStatus(null);
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Network error contacting campus database";
@@ -962,6 +982,158 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                 )}
               </div>
             </div>
+
+            {/* Student Portal Login Management (Principal & Scoped HOD only) */}
+            {canWrite && (
+              <div className="rounded-xl border border-slate-200 p-5 space-y-4 bg-slate-50/50">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-slate-200/80">
+                  <div className="flex items-center space-x-2 text-xs font-bold text-slate-900 uppercase tracking-wider">
+                    <Icon name="lock-closed" className="h-4 w-4 text-[#1657D9]" />
+                    <span>Student Portal Login</span>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${
+                      !loginStatus?.hasAccount
+                        ? "bg-slate-200 text-slate-700"
+                        : loginStatus.isActive
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-rose-100 text-rose-800"
+                    }`}
+                  >
+                    {!loginStatus?.hasAccount
+                      ? "Not Provisioned"
+                      : loginStatus.isActive
+                        ? "Active"
+                        : "Deactivated"}
+                  </span>
+                </div>
+
+                {loginError && (
+                  <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                    {loginError}
+                  </div>
+                )}
+
+                {tempPasswordOnce && (
+                  <div
+                    id="student-temp-password-box"
+                    className="p-4 rounded-xl bg-amber-50 border border-amber-300 space-y-2 text-xs text-amber-950"
+                  >
+                    <div className="font-bold">
+                      One-Time Temporary Password (shown once — stored only as a hash)
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span>
+                        Email: <strong className="font-mono">{tempPasswordOnce.email}</strong>
+                      </span>
+                      <span>
+                        Temporary Password:{" "}
+                        <code
+                          id="student-temp-password-value"
+                          className="px-2 py-0.5 rounded bg-white border border-amber-300 font-mono font-bold select-all"
+                        >
+                          {tempPasswordOnce.password}
+                        </code>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setTempPasswordOnce(null)}
+                        className="px-3 py-1 rounded-lg bg-amber-900 text-white text-[11px] font-semibold hover:bg-amber-800 cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="text-slate-600">
+                    {loginStatus?.hasAccount ? (
+                      <span>
+                        Account Email: <strong className="font-mono text-slate-900">{loginStatus.email}</strong>
+                      </span>
+                    ) : (
+                      <span>
+                        Will provision <code className="font-mono">STUDENT_VIEWER</code> account for{" "}
+                        <strong className="font-mono text-slate-900">{student.email}</strong>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!loginStatus?.hasAccount ? (
+                      <TactileButton
+                        id="student-login-create-btn"
+                        variant="primary"
+                        size="sm"
+                        disabled={loginBusy}
+                        onClick={async () => {
+                          setLoginBusy(true);
+                          setLoginError(null);
+                          const res = await provisionStudentLoginAction({ studentId: student.id });
+                          if (res.success && res.data) {
+                            setTempPasswordOnce({ email: res.data.email, password: res.data.temporaryPassword });
+                            setLoginStatus({ hasAccount: true, email: res.data.email, isActive: res.data.isActive, lastLoginAt: null });
+                            showToast("Student portal login created.");
+                          } else {
+                            setLoginError(res.error || "Failed to create student login.");
+                          }
+                          setLoginBusy(false);
+                        }}
+                      >
+                        Create Student Login
+                      </TactileButton>
+                    ) : (
+                      <>
+                        <TactileButton
+                          id="student-login-reset-btn"
+                          variant="secondary"
+                          size="sm"
+                          disabled={loginBusy}
+                          onClick={async () => {
+                            setLoginBusy(true);
+                            setLoginError(null);
+                            const res = await resetStudentLoginPasswordAction(student.id);
+                            if (res.success && res.data) {
+                              setTempPasswordOnce({ email: res.data.email, password: res.data.temporaryPassword });
+                              showToast("Temporary password reset and active sessions ended.");
+                            } else {
+                              setLoginError(res.error || "Failed to reset password.");
+                            }
+                            setLoginBusy(false);
+                          }}
+                        >
+                          Reset Password
+                        </TactileButton>
+                        <TactileButton
+                          id="student-login-toggle-btn"
+                          variant={loginStatus.isActive ? "secondary" : "primary"}
+                          size="sm"
+                          disabled={loginBusy}
+                          onClick={async () => {
+                            setLoginBusy(true);
+                            setLoginError(null);
+                            const nextActive = !loginStatus.isActive;
+                            const res = await setStudentLoginActiveAction({ studentId: student.id, isActive: nextActive });
+                            if (res.success && res.data) {
+                              setLoginStatus({ ...loginStatus, isActive: res.data.isActive });
+                              showToast(nextActive ? "Student login reactivated." : "Student login deactivated and active sessions ended.");
+                            } else {
+                              setLoginError(res.error || "Failed to update login status.");
+                            }
+                            setLoginBusy(false);
+                          }}
+                        >
+                          {loginStatus.isActive ? "Deactivate Login" : "Reactivate Login"}
+                        </TactileButton>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

@@ -114,21 +114,49 @@ async function main() {
     assert.equal(dbCreated.enrolments.length, 1, "Enrolment must be persisted via UI");
     assert.equal(dbCreated.enrolments[0].status, "ENROLLED");
 
-    // Step 2: Check for any student login-provisioning screen -> confirm none exists (MISSING)
-    const hasProvisionButton = await harness.evaluate(
-      `document.body.innerText.includes("Provision Login") || document.body.innerText.includes("Grant Portal Access") || document.body.innerText.includes("Create Login")`
-    );
-    assert.equal(hasProvisionButton, false, "No student login provisioning UI exists");
+    // Step 2: Open created student's profile (/modules/students/[id]) and create student login
+    await harness.navigate(`/modules/students/${dbCreated.id}`);
+    await harness.waitFor(`!!document.querySelector("#student-login-create-btn")`, "Create Student Login button");
+    await harness.evaluate(`document.querySelector("#student-login-create-btn").click()`);
+    await harness.waitFor(`!!document.querySelector("#student-temp-password-value")`, "Temporary password displayed once");
+    const tempPass1 = String(await harness.evaluate(`document.querySelector("#student-temp-password-value").innerText.trim()`));
+    assert.ok(tempPass1.length >= 12, "Temporary password generated");
 
-    // Step 3: Verify /portal/student shows the exact logged-in student record
-    await harness.login(stuPortalEmail, stuPortalPass);
-    await harness.waitFor(`document.body.innerText.includes("Portal Identity Student")`, "Student Portal name");
+    const acct = await prisma.userAccount.findUnique({ where: { studentId: dbCreated.id } });
+    assert.ok(acct, "UserAccount created for student");
+    assert.equal(acct.role, "STUDENT_VIEWER");
+    assert.notEqual(acct.passwordHash, tempPass1, "Password must be stored only as a hash");
+    assert.ok(acct.salt && acct.salt.length >= 16, "Salt must be stored");
+
+    // Step 3: Created student logs in with temporary password and sees their own portal
+    await harness.login("journey.created@example.invalid", tempPass1);
+    await harness.waitFor(`document.body.innerText.includes("Journey Created Student")`, "Student Portal name");
     const portalText = String(await harness.evaluate(`document.body.innerText`));
-    assert.ok(portalText.includes("PRN-WF1-PORTAL-01"), "Portal must show student PRN");
-    assert.ok(!portalText.includes("Journey Created Student"), "Portal must not show another student");
+    assert.ok(portalText.includes("WF1-CREATED-01"), "Portal must show newly created student PRN");
+    assert.ok(!portalText.includes("Portal Identity Student"), "Portal must not show another student");
+
+    // Step 4: Admin resets password and deactivates login, verifying old password & deactivated account fail
+    await harness.login(adminEmail, adminPass);
+    await harness.navigate(`/modules/students/${dbCreated.id}`);
+    await harness.waitFor(`!!document.querySelector("#student-login-reset-btn")`, "Reset Password button");
+    await harness.evaluate(`document.querySelector("#student-login-reset-btn").click()`);
+    await harness.waitFor(`!!document.querySelector("#student-temp-password-value")`, "Reset temporary password displayed");
+    const tempPass2 = String(await harness.evaluate(`document.querySelector("#student-temp-password-value").innerText.trim()`));
+    assert.notEqual(tempPass2, tempPass1, "Reset must issue a new temporary password");
+
+    await harness.evaluate(`document.querySelector("#student-login-toggle-btn").click()`);
+    await harness.waitFor(`/DEACTIVATED/i.test(document.body.innerText)`, "Deactivated status badge");
+
+    // Verify deactivated login cannot sign in
+    await harness.navigate("/login");
+    await harness.waitFor(`!!document.querySelector('input[type="email"]')`, "Login page");
+    await harness.fillBySelector('input[type="email"]', "journey.created@example.invalid");
+    await harness.fillBySelector('input[type="password"]', tempPass2);
+    await harness.evaluate(`document.querySelector('button[type="submit"]').click()`);
+    await harness.waitFor(`document.body.innerText.includes("Invalid email address or password")`, "Deactivated login rejected");
 
     await sleep(300);
-    console.log("JOURNEY_1_BROWSER=PASS (student-login-provisioning-screen=MISSING)");
+    console.log("JOURNEY_1_BROWSER=PASS");
   } finally {
     await prisma.$disconnect();
     await harness.close();

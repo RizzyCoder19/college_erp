@@ -143,3 +143,10 @@ print("LEAVE_ACK_MIGRATION_CHECK=PASS")
 }
 
 runLeaveAckMigrationCheck();
+
+execFileSync(NPX, ["tsx", "tests/student_login_provisioning.test.ts"], {
+  cwd: ROOT,
+  env: { ...process.env, APP_ENV: "test" },
+  stdio: "inherit",
+  shell: process.platform === "win32",
+});

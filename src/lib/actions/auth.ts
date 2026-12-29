@@ -1,5 +1,6 @@
 "use server";
 
+import crypto from "node:crypto";
 import { cookies, headers } from "next/headers";
 import prisma from "@/lib/db";
 import { verifyPassword, hashPassword, validatePasswordStrength } from "@/lib/auth/password";
@@ -17,6 +18,7 @@ import {
   AuthenticatedUser,
 } from "@/lib/auth/session";
 import { getCurrentUser, requirePermission } from "@/lib/auth/guards";
+import { requireScopedStudent } from "@/lib/auth/programmeScope";
 import { Role } from "@/lib/auth/roles";
 import { Result } from "@/lib/dal/types";
 
@@ -421,5 +423,175 @@ export async function clearStaleSessionAction(): Promise<Result<boolean>> {
       code: "COOKIE_ERROR",
     };
   }
+}
+
+export interface StudentLoginStatusDTO {
+  hasAccount: boolean;
+  email: string | null;
+  isActive: boolean;
+  lastLoginAt: string | null;
+}
+
+export interface StudentLoginProvisionResultDTO {
+  email: string;
+  isActive: boolean;
+  temporaryPassword: string;
+}
+
+async function authorizeStudentLoginManager(studentId: string): Promise<Result<AuthenticatedUser>> {
+  const user = await getCurrentUser();
+  if (!user) {
+    return { success: false, error: "Authentication required.", code: "UNAUTHORIZED" };
+  }
+  if (user.role !== "SYSTEM_ADMIN" && user.role !== "ACADEMIC_ADMIN") {
+    return { success: false, error: "Only Principal (SYSTEM_ADMIN) or scoped HOD (ACADEMIC_ADMIN) can manage student logins.", code: "FORBIDDEN" };
+  }
+  const scoped = await requireScopedStudent(user, studentId);
+  if (!scoped.success) {
+    return { success: false, error: scoped.error || "Student is outside your programme scope.", code: scoped.code || "FORBIDDEN" };
+  }
+  return { success: true, data: user };
+}
+
+function generateTemporaryStudentPassword(): string {
+  return `Tmp#${crypto.randomBytes(8).toString("base64url")}9!`;
+}
+
+export async function getStudentLoginStatusAction(studentId: string): Promise<Result<StudentLoginStatusDTO>> {
+  const authz = await authorizeStudentLoginManager(studentId);
+  if (!authz.success) return authz as Result<never>;
+
+  const account = await prisma.userAccount.findUnique({
+    where: { studentId },
+    select: { email: true, isActive: true, lastLoginAt: true },
+  });
+
+  if (!account) {
+    return { success: true, data: { hasAccount: false, email: null, isActive: false, lastLoginAt: null } };
+  }
+
+  return {
+    success: true,
+    data: {
+      hasAccount: true,
+      email: account.email,
+      isActive: account.isActive,
+      lastLoginAt: account.lastLoginAt ? account.lastLoginAt.toISOString() : null,
+    },
+  };
+}
+
+export async function provisionStudentLoginAction(dto: {
+  studentId: string;
+  email?: string;
+}): Promise<Result<StudentLoginProvisionResultDTO>> {
+  const authz = await authorizeStudentLoginManager(dto.studentId);
+  if (!authz.success) return authz as Result<never>;
+
+  const student = await prisma.student.findUnique({
+    where: { id: dto.studentId },
+    include: { userAccount: { select: { id: true, email: true } } },
+  });
+  if (!student) {
+    return { success: false, error: "Student record not found.", code: "NOT_FOUND" };
+  }
+  if (student.userAccount) {
+    return {
+      success: false,
+      error: `Student "${student.fullName}" already has a login account (${student.userAccount.email}).`,
+      code: "CONFLICT",
+    };
+  }
+
+  const normalizedEmail = (dto.email || student.email || "").trim().toLowerCase();
+  if (!normalizedEmail || !normalizedEmail.includes("@")) {
+    return { success: false, error: "A valid student email address is required to create a login.", code: "INVALID_INPUT" };
+  }
+
+  const existingEmail = await prisma.userAccount.findUnique({ where: { email: normalizedEmail } });
+  if (existingEmail) {
+    return { success: false, error: `A user account with email "${normalizedEmail}" already exists.`, code: "DUPLICATE_EMAIL" };
+  }
+
+  const temporaryPassword = generateTemporaryStudentPassword();
+  const { hash, salt } = hashPassword(temporaryPassword);
+
+  const created = await prisma.userAccount.create({
+    data: {
+      email: normalizedEmail,
+      fullName: student.fullName,
+      role: "STUDENT_VIEWER",
+      passwordHash: hash,
+      salt,
+      studentId: student.id,
+      isActive: true,
+    },
+  });
+
+  return {
+    success: true,
+    data: {
+      email: created.email,
+      isActive: created.isActive,
+      temporaryPassword,
+    },
+  };
+}
+
+export async function resetStudentLoginPasswordAction(studentId: string): Promise<Result<StudentLoginProvisionResultDTO>> {
+  const authz = await authorizeStudentLoginManager(studentId);
+  if (!authz.success) return authz as Result<never>;
+
+  const account = await prisma.userAccount.findUnique({ where: { studentId } });
+  if (!account || account.role !== "STUDENT_VIEWER") {
+    return { success: false, error: "No student portal login exists for this student.", code: "NOT_FOUND" };
+  }
+
+  const temporaryPassword = generateTemporaryStudentPassword();
+  const { hash, salt } = hashPassword(temporaryPassword);
+
+  await prisma.userAccount.update({
+    where: { id: account.id },
+    data: { passwordHash: hash, salt },
+  });
+  await revokeAllUserSessions(account.id);
+
+  return {
+    success: true,
+    data: {
+      email: account.email,
+      isActive: account.isActive,
+      temporaryPassword,
+    },
+  };
+}
+
+export async function setStudentLoginActiveAction(dto: {
+  studentId: string;
+  isActive: boolean;
+}): Promise<Result<{ email: string; isActive: boolean }>> {
+  const authz = await authorizeStudentLoginManager(dto.studentId);
+  if (!authz.success) return authz as Result<never>;
+
+  const account = await prisma.userAccount.findUnique({ where: { studentId: dto.studentId } });
+  if (!account || account.role !== "STUDENT_VIEWER") {
+    return { success: false, error: "No student portal login exists for this student.", code: "NOT_FOUND" };
+  }
+
+  const updated = await prisma.userAccount.update({
+    where: { id: account.id },
+    data: { isActive: dto.isActive },
+  });
+  if (!dto.isActive) {
+    await revokeAllUserSessions(account.id);
+  }
+
+  return {
+    success: true,
+    data: {
+      email: updated.email,
+      isActive: updated.isActive,
+    },
+  };
 }
 
