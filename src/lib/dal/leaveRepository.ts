@@ -26,6 +26,15 @@ const VALID_CATEGORIES: LeaveCategory[] = [
   "OTHER",
 ];
 
+async function getScopedStaffIdsForHod(programmeIds: string[]): Promise<string[]> {
+  if (programmeIds.length === 0) return [];
+  const assignments = await prisma.teachingAssignment.findMany({
+    where: { division: { semester: { programmeId: { in: programmeIds } } } },
+    select: { staffId: true },
+  });
+  return Array.from(new Set(assignments.map((a) => a.staffId)));
+}
+
 export const LeaveRepository = {
   async listLeaveRequests(
     actor: LeaveActor,
@@ -47,8 +56,12 @@ export const LeaveRepository = {
         return { success: true as const, data: [] };
       }
       if (scopeRes.data) {
+        const scopedStaffIds = await getScopedStaffIdsForHod(scopeRes.data.programmeIds);
         where.OR = [
           { programmeId: { in: scopeRes.data.programmeIds } },
+          ...(scopedStaffIds.length > 0
+            ? [{ applicantType: "FACULTY", staffId: { in: scopedStaffIds } }]
+            : []),
           { requesterUserId: actor.id },
         ];
       }
@@ -203,7 +216,14 @@ export const LeaveRepository = {
     }
     if (actor.role === "ACADEMIC_ADMIN") {
       const scope = await getProgrammeScope(actor);
-      if (!scope.success || !programmeId || (scope.data && !scope.data.programmeIds.includes(programmeId))) {
+      if (!scope.success) {
+        return { success: false as const, error: "Verified programme scope is required.", code: "FORBIDDEN" };
+      }
+      if (input.applicantType === "STUDENT") {
+        if (!programmeId || (scope.data && !scope.data.programmeIds.includes(programmeId))) {
+          return { success: false as const, error: "Verified programme scope is required.", code: "FORBIDDEN" };
+        }
+      } else if (programmeId && scope.data && !scope.data.programmeIds.includes(programmeId)) {
         return { success: false as const, error: "Verified programme scope is required.", code: "FORBIDDEN" };
       }
     }
@@ -293,18 +313,29 @@ export const LeaveRepository = {
       return { success: false as const, error: "Leave request not found.", code: "NOT_FOUND" };
     }
 
-    if (actor.role === "ACADEMIC_ADMIN" && !existing.programmeId &&
-        (toStatus !== "CANCELLED" || existing.requesterUserId !== actor.id)) {
-      return { success: false as const, error: "Leave has no verified programme.", code: "FORBIDDEN" };
-    }
-    if (actor.role === "ACADEMIC_ADMIN" && existing.programmeId) {
+    if (actor.role === "ACADEMIC_ADMIN") {
       const scopeRes = await getProgrammeScope(actor);
-      if (!scopeRes.success || (scopeRes.data && !scopeRes.data.programmeIds.includes(existing.programmeId))) {
-        return {
-          success: false as const,
-          error: "Access denied outside your assigned programme scope.",
-          code: "FORBIDDEN",
-        };
+      if (!scopeRes.success) {
+        return { success: false as const, error: "Access denied outside your assigned programme scope.", code: "FORBIDDEN" };
+      }
+      const isSelfCancel = toStatus === "CANCELLED" && existing.requesterUserId === actor.id;
+      if (!isSelfCancel && scopeRes.data) {
+        const inProgrammeScope =
+          Boolean(existing.programmeId) && scopeRes.data.programmeIds.includes(existing.programmeId!);
+        let inFacultyScope = false;
+        if (!inProgrammeScope && existing.applicantType === "FACULTY" && existing.staffId) {
+          const scopedStaffIds = await getScopedStaffIdsForHod(scopeRes.data.programmeIds);
+          inFacultyScope = scopedStaffIds.includes(existing.staffId);
+        }
+        if (!inProgrammeScope && !inFacultyScope) {
+          return {
+            success: false as const,
+            error: existing.programmeId
+              ? "Access denied outside your assigned programme scope."
+              : "Leave has no verified programme.",
+            code: "FORBIDDEN",
+          };
+        }
       }
     }
 

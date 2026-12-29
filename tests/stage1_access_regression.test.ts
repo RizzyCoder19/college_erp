@@ -183,6 +183,130 @@ async function main() {
       assert.equal(r.success, false);
     });
 
+    // 4b. Leave workflow & scoping (HOD faculty approval, shared-department isolation, no self-approval, admin approves HOD)
+    await check("leave-hod-approves-in-scope-faculty", "faculty", async () => {
+      const sub = await leave.submitLeaveRequestAction({
+        applicantType: "FACULTY",
+        leaveCategory: "PERSONAL",
+        startDateIso: "2027-04-01",
+        endDateIso: "2027-04-02",
+        reason: "Stage 1 in-scope faculty leave",
+      });
+      assert.ok(sub.success && sub.data);
+      setTestSessionToken(sessions["hod"]);
+      const listed = await leave.listLeaveRequestsAction({ applicantType: "FACULTY" });
+      assert.ok(listed.success && listed.data);
+      assert.equal(listed.data.some((l) => l.id === sub.data.id), true, "HOD must see in-scope faculty leave");
+      const approved = await leave.reviewOrCancelLeaveAction({ leaveRequestId: sub.data.id, decision: "APPROVED" });
+      assert.equal(approved.success, true, "HOD must be able to approve in-scope faculty leave");
+    });
+
+    await check("leave-hod-blocked-out-of-scope-shared-dept-faculty", "hod", async () => {
+      const ay = await db.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
+      await db.staff.upsert({
+        where: { id: "staff-p5" },
+        update: {},
+        create: {
+          id: "staff-p5",
+          employeeId: "TEST-F-P5",
+          fullName: "Out of Scope Shared Dept Faculty",
+          email: "faculty.p5@example.test",
+          phone: "0000000005",
+          designation: "Faculty",
+          category: "TEACHING",
+          departmentId: "dep",
+          dateOfJoining: new Date("2025-01-01"),
+        },
+      });
+      await db.teachingAssignment.upsert({
+        where: { id: "ta-p5-only" },
+        update: {},
+        create: {
+          id: "ta-p5-only",
+          academicYearId: ay.id,
+          staffId: "staff-p5",
+          subjectId: "sub5-1",
+          divisionId: "d5-1",
+          weeklyHours: 4,
+        },
+      });
+      await db.userAccount.upsert({
+        where: { id: "faculty-p5" },
+        update: {},
+        create: {
+          id: "faculty-p5",
+          email: "faculty.p5@example.test",
+          passwordHash: "00".repeat(64),
+          salt: "synthetic-fac-p5",
+          fullName: "Out of Scope Shared Dept Faculty",
+          role: "FACULTY_MEMBER",
+          staffId: "staff-p5",
+        },
+      });
+      const facP5Session = (await createSession("faculty-p5")).token;
+      setTestSessionToken(facP5Session);
+      const subP5 = await leave.submitLeaveRequestAction({
+        applicantType: "FACULTY",
+        leaveCategory: "MEDICAL",
+        startDateIso: "2027-04-05",
+        endDateIso: "2027-04-06",
+        reason: "Out-of-scope shared dept faculty leave",
+      });
+      assert.ok(subP5.success && subP5.data);
+
+      setTestSessionToken(sessions["hod"]);
+      const hodList = await leave.listLeaveRequestsAction();
+      assert.ok(hodList.success && hodList.data);
+      assert.equal(hodList.data.some((l) => l.id === subP5.data.id), false, "HOD must not see shared-dept out-of-scope faculty leave");
+      const hodAct = await leave.reviewOrCancelLeaveAction({ leaveRequestId: subP5.data.id, decision: "APPROVED" });
+      assert.equal(hodAct.success, false, "HOD must not approve shared-dept out-of-scope faculty leave");
+    });
+
+    await check("leave-nobody-approves-own-leave-and-admin-approves-hod", "admin", async () => {
+      const admSub = await leave.submitLeaveRequestAction({
+        applicantType: "FACULTY",
+        leaveCategory: "PERSONAL",
+        startDateIso: "2027-05-01",
+        endDateIso: "2027-05-02",
+        reason: "Admin self-approval block test",
+      });
+      assert.ok(admSub.success && admSub.data);
+      assert.equal((await leave.reviewOrCancelLeaveAction({ leaveRequestId: admSub.data.id, decision: "APPROVED" })).success, false, "SYSTEM_ADMIN must not self-approve");
+      assert.equal((await leave.reviewOrCancelLeaveAction({ leaveRequestId: admSub.data.id, decision: "REJECTED" })).success, false, "SYSTEM_ADMIN must not self-reject");
+
+      setTestSessionToken(sessions["faculty"]);
+      const facSub = await leave.submitLeaveRequestAction({
+        applicantType: "FACULTY",
+        leaveCategory: "PERSONAL",
+        startDateIso: "2027-05-10",
+        endDateIso: "2027-05-11",
+        reason: "Faculty self-approval block test",
+      });
+      assert.ok(facSub.success && facSub.data);
+      assert.equal((await leave.reviewOrCancelLeaveAction({ leaveRequestId: facSub.data.id, decision: "APPROVED" })).success, false, "FACULTY_MEMBER must not self-approve");
+
+      setTestSessionToken(sessions["student"]);
+      assert.equal((await leave.reviewOrCancelLeaveAction({ leaveRequestId: lve.data.id, decision: "APPROVED" })).success, false, "STUDENT_VIEWER must not self-approve");
+
+      setTestSessionToken(sessions["hod"]);
+      const hodSub = await leave.submitLeaveRequestAction({
+        applicantType: "FACULTY",
+        leaveCategory: "ACADEMIC_DUTY",
+        startDateIso: "2027-05-15",
+        endDateIso: "2027-05-16",
+        reason: "HOD leave for admin approval test",
+      });
+      assert.ok(hodSub.success && hodSub.data);
+      assert.equal((await leave.reviewOrCancelLeaveAction({ leaveRequestId: hodSub.data.id, decision: "APPROVED" })).success, false, "ACADEMIC_ADMIN must not self-approve");
+
+      setTestSessionToken(sessions["admin"]);
+      const admList = await leave.listLeaveRequestsAction({ applicantType: "FACULTY" });
+      assert.ok(admList.success && admList.data);
+      assert.equal(admList.data.some((l) => l.id === hodSub.data.id), true, "Admin must see HOD leave");
+      const admApprove = await leave.reviewOrCancelLeaveAction({ leaveRequestId: hodSub.data.id, decision: "APPROVED" });
+      assert.equal(admApprove.success, true, "Admin must be able to approve HOD leave");
+    });
+
     // Seed an out-of-scope notice targeted only to programme p5
     const ay0 = await db.academicYear.findFirstOrThrow();
     await db.institutionalNotice.upsert({

@@ -151,5 +151,13 @@ export function validateLeaveTransition(
     };
   }
 
+  if (isRequester) {
+    return {
+      allowed: false,
+      reason: "You cannot approve or reject your own leave request.",
+      ...baseSideEffects,
+    };
+  }
+
   return { allowed: true, ...baseSideEffects };
 }

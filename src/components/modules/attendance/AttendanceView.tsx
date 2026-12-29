@@ -13,6 +13,7 @@ import {
 import { TimetableMatrixGrid } from "./TimetableMatrixGrid";
 import { FacultyWorkloadPanel } from "./FacultyWorkloadPanel";
 import { LeaveManagementPanel } from "./LeaveManagementPanel";
+import { listLeaveRequestsAction } from "@/lib/actions/leave";
 import {
   TimetableCardItem,
   extractGroundedRoomSuggestions,
@@ -163,12 +164,25 @@ interface SessionAuditDetails {
 }
 
 interface AttendanceViewProps {
-  initialTab?: "mark" | "ledger" | "timetable" | "analytics";
+  initialTab?: "mark" | "ledger" | "timetable" | "analytics" | "leave";
 }
 
 export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "mark" }) => {
   const { selectedYearCode, selectedYear } = useAcademicYear();
-  const [activeTab, setActiveTab] = useState<"mark" | "ledger" | "timetable" | "analytics">(initialTab);
+  const [activeTab, setActiveTab] = useState<"mark" | "ledger" | "timetable" | "analytics" | "leave">(initialTab);
+  const [pendingLeaveCount, setPendingLeaveCount] = useState<number>(0);
+
+  const refreshPendingLeaveCount = () => {
+    listLeaveRequestsAction({ status: "PENDING" })
+      .then((res) => {
+        if (res.success) setPendingLeaveCount(res.data.length);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    refreshPendingLeaveCount();
+  }, []);
   const [isPending, startTransition] = useTransition();
   const [rosterSearch, setRosterSearch] = useState("");
   const [rosterStatusFilter, setRosterStatusFilter] = useState<"ALL" | "PRESENT" | "LATE" | "ABSENT" | "EXCUSED">("ALL");
@@ -772,6 +786,19 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
         >
           <Icon name="chart-bar" className="h-4 w-4" />
           <span>Calculations &amp; Summaries</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("leave")}
+          className={`flex items-center space-x-2 px-4 py-2 rounded-xl whitespace-nowrap transition-all cursor-pointer ${
+            activeTab === "leave"
+              ? "bg-[#0B1528] text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+          }`}
+        >
+          <Icon name="calendar" className="h-4 w-4" />
+          <span>Leave Requests ({pendingLeaveCount})</span>
         </button>
       </div>
 
@@ -2108,8 +2135,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
         </div>
       )}
 
-      {/* Persistent Student & Faculty Leave Management */}
-      <LeaveManagementPanel />
+      {/* TAB 5: PERSISTENT STUDENT & FACULTY LEAVE MANAGEMENT */}
+      {activeTab === "leave" && (
+        <LeaveManagementPanel onChanged={refreshPendingLeaveCount} />
+      )}
     </div>
   );
 };

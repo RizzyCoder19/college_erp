@@ -32,7 +32,11 @@ const STATUS_COLORS: Record<string, string> = {
   CANCELLED: "border-slate-300 bg-slate-100 text-slate-700",
 };
 
-export const LeaveManagementPanel: React.FC = () => {
+interface LeaveManagementPanelProps {
+  onChanged?: () => void;
+}
+
+export const LeaveManagementPanel: React.FC<LeaveManagementPanelProps> = ({ onChanged }) => {
   const identity = useWorkspaceIdentity();
   const role = identity?.role ?? "";
   const isAdmin = role === "SYSTEM_ADMIN" || role === "ACADEMIC_ADMIN";
@@ -47,7 +51,9 @@ export const LeaveManagementPanel: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [showSubmit, setShowSubmit] = useState<boolean>(false);
-  const [applicantType, setApplicantType] = useState<LeaveApplicantType>("STUDENT");
+  const [applicantType, setApplicantType] = useState<LeaveApplicantType>(
+    isAdmin || isFaculty ? "FACULTY" : "STUDENT"
+  );
   const effectiveApplicantType: LeaveApplicantType = isAdmin
     ? applicantType
     : isFaculty
@@ -123,6 +129,7 @@ export const LeaveManagementPanel: React.FC = () => {
       setShowSubmit(false);
       setNotice(`Leave request ${res.data.requestNumber} submitted (${res.data.totalDays} day(s)).`);
       await loadRequests();
+      onChanged?.();
     } finally {
       setBusy(false);
     }
@@ -143,6 +150,7 @@ export const LeaveManagementPanel: React.FC = () => {
       }
       setNotice(`Leave request updated to ${decision}. Finalized attendance/exam/payroll records remain untouched.`);
       await loadRequests();
+      onChanged?.();
     } finally {
       setBusy(false);
     }
@@ -300,12 +308,11 @@ export const LeaveManagementPanel: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {requests.map((r) => {
-                const canReview =
-                  r.status === "PENDING" &&
-                  (isAdmin || (isFaculty && r.applicantType === "STUDENT"));
+                const isOwnRequest = r.requesterUserId === identity?.id;
+                const canReview = r.status === "PENDING" && !isOwnRequest && isAdmin;
                 const canCancel =
                   (r.status === "PENDING" || r.status === "APPROVED") &&
-                  (isAdmin || r.requesterUserId === identity?.id);
+                  (isAdmin || isOwnRequest);
                 return (
                   <tr key={r.id} className="hover:bg-slate-50/70">
                     <td className="py-3 px-3 font-mono font-semibold text-[#0F2447]">
