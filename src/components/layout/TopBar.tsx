@@ -4,12 +4,13 @@ import React, { useState, useEffect, useRef } from "react";
 import { Icon } from "@/components/common/Icon";
 import { IdentityPhoto } from "@/components/common/IdentityPhoto";
 import { formatDisplayName, formatRoleLabel } from "@/lib/utils/displayIdentity";
-import { NotificationPopover } from "@/components/common/NotificationPopover";
+import { NotificationPopover, PendingLeaveNotification } from "@/components/common/NotificationPopover";
 import { ProfileModal } from "@/components/common/ProfileModal";
 import { GlobalSearchModal } from "@/components/common/GlobalSearchModal";
 import { AnimatedSearchBar } from "@/components/layout/AnimatedSearchBar";
 import { useWorkspaceIdentity, useWorkspaceIdentityLoading } from "@/components/layout/WorkspaceIdentityContext";
 import { getRecipientNoticesAction } from "@/lib/actions/notices";
+import { getApprovablePendingLeaveAction } from "@/lib/actions/leave";
 import { NoticeDTO } from "@/lib/dal/noticesRepository";
 import { useAcademicYear } from "@/components/layout/AcademicYearContext";
 
@@ -35,6 +36,36 @@ export const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar, theme = "
   const currentUser = useWorkspaceIdentity();
   const isIdentityLoading = useWorkspaceIdentityLoading();
   const [notices, setNotices] = useState<NoticeDTO[]>([]);
+  const [pendingLeaves, setPendingLeaves] = useState<PendingLeaveNotification[]>([]);
+
+  const fetchPendingLeaves = React.useCallback(() => {
+    if (currentUser?.role !== "SYSTEM_ADMIN" && currentUser?.role !== "ACADEMIC_ADMIN") {
+      setPendingLeaves([]);
+      return;
+    }
+    getApprovablePendingLeaveAction()
+      .then((res) => {
+        if (res.success && res.data) {
+          setPendingLeaves(
+            res.data.map((lv) => ({
+              id: lv.id,
+              requestNumber: lv.requestNumber,
+              requesterName: lv.requesterName,
+              applicantType: lv.applicantType,
+              totalDays: lv.totalDays,
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+  }, [currentUser?.role]);
+
+  useEffect(() => {
+    fetchPendingLeaves();
+    const onLeaveChange = () => fetchPendingLeaves();
+    window.addEventListener("campusos:leave-state-changed", onLeaveChange);
+    return () => window.removeEventListener("campusos:leave-state-changed", onLeaveChange);
+  }, [fetchPendingLeaves]);
 
   const fetchNotices = React.useCallback(() => {
     getRecipientNoticesAction()
@@ -173,14 +204,14 @@ export const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar, theme = "
                 ? "text-slate-300 hover:bg-white/10 hover:text-white"
                 : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 }`}
-              aria-label={`Notifications (${notices.filter((n) => !n.isRead).length} unread)`}
+              aria-label={`Notifications (${notices.filter((n) => !n.isRead).length + pendingLeaves.length} unread)`}
             >
               <Icon name="bell" className="h-5 w-5" />
-              {notices.filter((n) => !n.isRead).length > 0 ? (
+              {notices.filter((n) => !n.isRead).length + pendingLeaves.length > 0 ? (
                 <span className="absolute -top-1 -right-1 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-[#D92534] rounded-full border border-white shadow-xs">
-                  {notices.filter((n) => !n.isRead).length > 99
+                  {notices.filter((n) => !n.isRead).length + pendingLeaves.length > 99
                     ? "99+"
-                    : notices.filter((n) => !n.isRead).length}
+                    : notices.filter((n) => !n.isRead).length + pendingLeaves.length}
                 </span>
               ) : notices.filter((n) => n.requiresAcknowledgement && !n.isAcknowledged).length > 0 ? (
                 <span className="absolute top-1.5 right-1.5 flex h-2 w-2">
@@ -194,6 +225,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar, theme = "
               isOpen={isNotifOpen}
               onClose={() => setIsNotifOpen(false)}
               notices={notices}
+              pendingLeaves={pendingLeaves}
               userRole={currentUser?.role}
             />
           </div>

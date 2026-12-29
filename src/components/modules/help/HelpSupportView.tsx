@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/common/Icon";
 import { PageHeader, StatusPill, ModuleSearchInput } from "@/components/common/ui";
+import { useWorkspaceIdentity } from "@/components/layout/WorkspaceIdentityContext";
 import { SupportTicketingPanel } from "./SupportTicketingPanel";
 
 type RoleFilter = "ALL" | "ADMIN" | "FACULTY" | "STUDENT";
@@ -260,8 +261,18 @@ const ROLE_OPTIONS: Array<{ value: RoleFilter; label: string }> = [
 ];
 
 export const HelpSupportView: React.FC = () => {
+  const identity = useWorkspaceIdentity();
+  const defaultRoleFilter: RoleFilter =
+    identity?.role === "SYSTEM_ADMIN" || identity?.role === "ACADEMIC_ADMIN"
+      ? "ADMIN"
+      : identity?.role === "FACULTY_MEMBER"
+        ? "FACULTY"
+        : identity?.role === "STUDENT_VIEWER"
+          ? "STUDENT"
+          : "ALL";
   const [query, setQuery] = useState("");
-  const [roleFilter, setRoleFilter] = useState<RoleFilter>("ALL");
+  const [overrideRoleFilter, setRoleFilter] = useState<RoleFilter | null>(null);
+  const roleFilter = overrideRoleFilter ?? defaultRoleFilter;
   const [openFaqId, setOpenFaqId] = useState<string | null>(FAQ_ITEMS[0].id);
 
   const q = query.trim().toLowerCase();

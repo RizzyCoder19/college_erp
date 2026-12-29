@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
+import { LeaveDecisionPopup } from "@/components/layout/LeaveDecisionPopup";
 import { Icon } from "@/components/common/Icon";
 import { WorkspaceIdentityProvider } from "@/components/layout/WorkspaceIdentityContext";
 import {
@@ -69,6 +70,7 @@ const AppShellInner: React.FC<AppShellProps> = ({ children }) => {
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64 w-full overflow-x-hidden">
         {/* Institutional Top Bar */}
         <TopBar onToggleMobileSidebar={() => setMobileMenuOpen(true)} />
+        <LeaveDecisionPopup />
 
         {/* Historical Viewing-Year Notice Banner */}
         {isViewingHistorical && selectedYear && currentYear && (

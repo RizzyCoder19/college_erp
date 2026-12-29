@@ -14,10 +14,19 @@ export interface CampusNotification {
   read: boolean;
 }
 
+export interface PendingLeaveNotification {
+  id: string;
+  requestNumber: string;
+  requesterName: string;
+  applicantType: string;
+  totalDays: number;
+}
+
 interface NotificationPopoverProps {
   isOpen: boolean;
   onClose: () => void;
   notices?: NoticeDTO[];
+  pendingLeaves?: PendingLeaveNotification[];
   userRole?: string;
 }
 
@@ -25,6 +34,7 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
   isOpen,
   onClose,
   notices = [],
+  pendingLeaves = [],
   userRole = "STUDENT_VIEWER",
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -108,6 +118,45 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
             )}
           </div>
         </div>
+
+        {pendingLeaves.length > 0 && (
+          <div className="border-b border-amber-200 bg-amber-50/70 p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
+                Pending Leave Approvals ({pendingLeaves.length})
+              </span>
+              <Link
+                href="/modules/attendance?tab=leave"
+                onClick={onClose}
+                className="text-[11px] font-semibold text-[#1657D9] hover:underline"
+              >
+                Review All →
+              </Link>
+            </div>
+            <div className="space-y-1.5">
+              {pendingLeaves.slice(0, 3).map((lv) => (
+                <Link
+                  key={lv.id}
+                  href="/modules/attendance?tab=leave"
+                  onClick={onClose}
+                  className="flex items-center justify-between rounded-lg border border-amber-200/80 bg-white px-2.5 py-1.5 hover:border-[#0F2447]/40 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 truncate">
+                      {lv.requesterName} ({lv.applicantType})
+                    </div>
+                    <div className="text-[10px] text-slate-500 font-mono">
+                      {lv.requestNumber} • {lv.totalDays} day(s)
+                    </div>
+                  </div>
+                  <span className="ml-2 shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    PENDING
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
 
         {notices.length === 0 ? (
           <div className="p-8 text-center space-y-2">

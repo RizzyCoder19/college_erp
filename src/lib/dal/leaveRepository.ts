@@ -398,4 +398,78 @@ export const LeaveRepository = {
       facultyPending: items.filter((i) => i.applicantType === "FACULTY" && i.status === "PENDING").length,
     };
   },
+
+  async listApprovablePendingLeave(actor: LeaveActor) {
+    if (actor.role !== "SYSTEM_ADMIN" && actor.role !== "ACADEMIC_ADMIN") {
+      return { success: true as const, data: [] };
+    }
+    const res = await this.listLeaveRequests(actor, { status: "PENDING" });
+    return {
+      success: true as const,
+      data: res.data.filter((r) => r.requesterUserId !== actor.id),
+    };
+  },
+
+  async listUnacknowledgedLeaveDecisions(actor: LeaveActor) {
+    const rows = await prisma.leaveRequest.findMany({
+      where: {
+        requesterUserId: actor.id,
+        status: { in: ["APPROVED", "REJECTED"] },
+        requesterAcknowledgedAt: null,
+      },
+      orderBy: [{ reviewedAt: "desc" }, { updatedAt: "desc" }],
+      take: 20,
+    });
+    const reviewerIds = Array.from(
+      new Set(rows.map((r) => r.reviewedByUserId).filter((v): v is string => Boolean(v)))
+    );
+    const reviewers =
+      reviewerIds.length > 0
+        ? await prisma.userAccount.findMany({
+            where: { id: { in: reviewerIds } },
+            select: { id: true, fullName: true },
+          })
+        : [];
+    const reviewerMap = new Map(reviewers.map((u) => [u.id, u.fullName]));
+    return {
+      success: true as const,
+      data: rows.map((r) => ({
+        ...r,
+        reviewerName: r.reviewedByUserId ? (reviewerMap.get(r.reviewedByUserId) ?? "Reviewer") : null,
+      })),
+    };
+  },
+
+  async acknowledgeLeaveDecision(actor: LeaveActor, leaveRequestId: string) {
+    const existing = await prisma.leaveRequest.findUnique({
+      where: { id: leaveRequestId },
+      select: { id: true, requesterUserId: true, status: true, requesterAcknowledgedAt: true },
+    });
+    if (!existing) {
+      return { success: false as const, error: "Leave request not found.", code: "NOT_FOUND" };
+    }
+    if (existing.requesterUserId !== actor.id) {
+      return {
+        success: false as const,
+        error: "You can only dismiss your own leave decision notification.",
+        code: "FORBIDDEN",
+      };
+    }
+    if (existing.status !== "APPROVED" && existing.status !== "REJECTED") {
+      return {
+        success: false as const,
+        error: "Only approved or rejected leave decisions can be dismissed.",
+        code: "VALIDATION_ERROR",
+      };
+    }
+    if (existing.requesterAcknowledgedAt) {
+      return { success: true as const, data: { id: existing.id, requesterAcknowledgedAt: existing.requesterAcknowledgedAt } };
+    }
+    const updated = await prisma.leaveRequest.update({
+      where: { id: existing.id },
+      data: { requesterAcknowledgedAt: new Date() },
+      select: { id: true, requesterAcknowledgedAt: true },
+    });
+    return { success: true as const, data: updated };
+  },
 };

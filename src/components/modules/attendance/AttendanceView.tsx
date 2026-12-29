@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useTransition } from "react";
+import { useSearchParams } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
 import { IdentityPhoto } from "@/components/common/IdentityPhoto";
 import { TactileButton } from "@/components/ui/tactile";
@@ -168,8 +169,18 @@ interface AttendanceViewProps {
 }
 
 export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "mark" }) => {
+  const searchParams = useSearchParams();
+  const requestedTab = searchParams?.get("tab");
+  const resolvedInitialTab =
+    requestedTab === "leave" ||
+    requestedTab === "ledger" ||
+    requestedTab === "timetable" ||
+    requestedTab === "analytics" ||
+    requestedTab === "mark"
+      ? requestedTab
+      : initialTab;
   const { selectedYearCode, selectedYear } = useAcademicYear();
-  const [activeTab, setActiveTab] = useState<"mark" | "ledger" | "timetable" | "analytics" | "leave">(initialTab);
+  const [activeTab, setActiveTab] = useState<"mark" | "ledger" | "timetable" | "analytics" | "leave">(resolvedInitialTab);
   const [pendingLeaveCount, setPendingLeaveCount] = useState<number>(0);
 
   const refreshPendingLeaveCount = () => {

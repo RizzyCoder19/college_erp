@@ -1606,6 +1606,7 @@ model LeaveRequest {
   reviewedByUserId String?
   reviewedAt       DateTime?
   reviewRemarks    String?
+  requesterAcknowledgedAt DateTime?
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
 

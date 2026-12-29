@@ -103,3 +103,50 @@ export async function reviewOrCancelLeaveAction(input: {
     throw err;
   }
 }
+
+export async function getApprovablePendingLeaveAction() {
+  const auth = await requireAuth();
+  if (!auth.success || !auth.data) {
+    return { success: false as const, error: "Authentication required.", code: "UNAUTHORIZED" };
+  }
+  return LeaveRepository.listApprovablePendingLeave({
+    id: auth.data.id,
+    role: auth.data.role as Role,
+    name: auth.data.fullName,
+    studentId: auth.data.studentId,
+    staffId: auth.data.staffId,
+  });
+}
+
+export async function getUnacknowledgedLeaveDecisionsAction() {
+  const auth = await requireAuth();
+  if (!auth.success || !auth.data) {
+    return { success: false as const, error: "Authentication required.", code: "UNAUTHORIZED" };
+  }
+  return LeaveRepository.listUnacknowledgedLeaveDecisions({
+    id: auth.data.id,
+    role: auth.data.role as Role,
+    name: auth.data.fullName,
+    studentId: auth.data.studentId,
+    staffId: auth.data.staffId,
+  });
+}
+
+export async function acknowledgeLeaveDecisionAction(leaveRequestId: string) {
+  const auth = await requireAuth();
+  if (!auth.success || !auth.data) {
+    return { success: false as const, error: "Authentication required.", code: "UNAUTHORIZED" };
+  }
+  const res = await LeaveRepository.acknowledgeLeaveDecision(
+    {
+      id: auth.data.id,
+      role: auth.data.role as Role,
+      name: auth.data.fullName,
+      studentId: auth.data.studentId,
+      staffId: auth.data.staffId,
+    },
+    leaveRequestId
+  );
+  if (res.success) safeRevalidateLeave();
+  return res;
+}

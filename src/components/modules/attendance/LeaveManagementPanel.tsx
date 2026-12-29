@@ -130,6 +130,7 @@ export const LeaveManagementPanel: React.FC<LeaveManagementPanelProps> = ({ onCh
       setNotice(`Leave request ${res.data.requestNumber} submitted (${res.data.totalDays} day(s)).`);
       await loadRequests();
       onChanged?.();
+      window.dispatchEvent(new Event("campusos:leave-state-changed"));
     } finally {
       setBusy(false);
     }
@@ -151,6 +152,7 @@ export const LeaveManagementPanel: React.FC<LeaveManagementPanelProps> = ({ onCh
       setNotice(`Leave request updated to ${decision}. Finalized attendance/exam/payroll records remain untouched.`);
       await loadRequests();
       onChanged?.();
+      window.dispatchEvent(new Event("campusos:leave-state-changed"));
     } finally {
       setBusy(false);
     }
