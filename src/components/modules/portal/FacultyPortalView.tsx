@@ -306,10 +306,13 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
     setRecordTopic("");
     setRecordModalError(null);
     setRecordModalSuccess(null);
+    setRecordStudents([]);
+    if (aid) {
+      setIsLoadingRecordRoster(true);
+    }
     setIsRecordModalOpen(true);
 
     if (aid) {
-      setIsLoadingRecordRoster(true);
       try {
         const res = await getFacultyClassRoster(aid);
         if (res.success && res.data) {
@@ -2310,7 +2313,7 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={isSubmittingAttendance}
+                  disabled={isSubmittingAttendance || isLoadingRecordRoster || recordStudents.length === 0}
                   onClick={() => handleSubmitAttendance("DRAFT")}
                   className="px-4 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                 >
@@ -2318,11 +2321,11 @@ export const FacultyPortalView: React.FC<FacultyPortalViewProps> = ({ initialPro
                 </button>
                 <button
                   type="button"
-                  disabled={isSubmittingAttendance}
+                  disabled={isSubmittingAttendance || isLoadingRecordRoster || recordStudents.length === 0}
                   onClick={() => handleSubmitAttendance("FINALIZED")}
                   className="px-4 py-2 rounded-lg bg-[#1657D9] text-white hover:bg-blue-700 text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
                 >
-                  {isSubmittingAttendance ? "Saving..." : "Finalize & Submit Session"}
+                  {isSubmittingAttendance ? "Saving..." : isLoadingRecordRoster ? "Loading Roster..." : "Finalize & Submit Session"}
                 </button>
               </div>
             </div>

@@ -109,7 +109,7 @@ async function main() {
     await harness.navigate("/portal/faculty?tab=attendance");
     await harness.waitFor(`document.body.innerText.includes("Record Attendance")`, "Record Attendance button");
     await harness.clickButtonByText("Record Attendance");
-    await harness.waitFor(`document.body.innerText.includes("Finalize & Submit Session")`, "Record Attendance modal");
+    await harness.waitFor(`document.body.innerText.includes("Finalize & Submit Session") && document.body.innerText.includes("Journey Two Student")`, "Record Attendance modal & roster");
 
     await harness.evaluate(`(() => {
       window.confirm = () => true;
