@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useTransition } from "react";
+import React, { useState, useEffect, useMemo, useRef, useTransition } from "react";
 import { useSearchParams } from "next/navigation";
 import { Icon } from "@/components/common/Icon";
 import { IdentityPhoto } from "@/components/common/IdentityPhoto";
@@ -216,7 +216,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
   const [roomLocation, setRoomLocation] = useState<string>("Basic Training Kitchen 1");
   const [topicCovered, setTopicCovered] = useState<string>("");
   const [cohortStudents, setCohortStudents] = useState<CohortStudentItem[]>([]);
+  const [isLoadingCohort, setIsLoadingCohort] = useState<boolean>(false);
   const [attendanceSheet, setAttendanceSheet] = useState<Record<string, { status: "PRESENT" | "ABSENT" | "LATE" | "EXCUSED"; remarks?: string }>>({});
+  const programmeReqRef = useRef(0);
+  const cohortReqRef = useRef(0);
   const [actionMessage, setActionMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Tab 2: Ledger State
@@ -277,8 +280,19 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
 
   // When Programme changes
   async function handleProgrammeChange(progId: string) {
+    const reqId = ++programmeReqRef.current;
     setSelectedProgrammeId(progId);
+    setSemesters([]);
+    setSelectedSemesterId("");
+    setDivisions([]);
+    setSelectedDivisionId("");
+    setSubjects([]);
+    setSelectedSubjectId("");
+    setCohortStudents([]);
+    setAttendanceSheet({});
+    setIsLoadingCohort(true);
     const detailsRes = await getProgrammeDetailsAction(progId);
+    if (reqId !== programmeReqRef.current) return;
     if (detailsRes.success && detailsRes.data) {
       const progDetails = detailsRes.data as unknown as { semesters?: SemesterOption[] };
       const sems = progDetails.semesters || [];
@@ -286,16 +300,20 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
       if (sems.length > 0) {
         handleSemesterChange(sems[0].id, sems);
       } else {
-        setSelectedSemesterId("");
-        setDivisions([]);
-        setSelectedDivisionId("");
+        setIsLoadingCohort(false);
       }
+    } else {
+      setIsLoadingCohort(false);
     }
   }
 
   // When Semester changes
   function handleSemesterChange(semId: string, currentSemesters = semesters) {
     setSelectedSemesterId(semId);
+    setSubjects([]);
+    setSelectedSubjectId("");
+    setCohortStudents([]);
+    setAttendanceSheet({});
     const sem = currentSemesters.find((s) => s.id === semId);
     if (sem) {
       const divs = sem.divisions || [];
@@ -310,17 +328,35 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
 
   // Load Subjects and Cohort when Semester/Division changes
   useEffect(() => {
-    if (selectedSemesterId) {
-      loadSubjectsForSemester(selectedSemesterId);
-      loadCohort(selectedSemesterId, selectedDivisionId);
-      loadTimetable(selectedSemesterId, selectedDivisionId);
-      loadLedgerSessions(selectedSemesterId, selectedDivisionId);
-      loadSummary(selectedSemesterId, selectedDivisionId);
-    }
+    if (!selectedSemesterId) return;
+    const reqId = ++cohortReqRef.current;
+    setCohortStudents([]);
+    setAttendanceSheet({});
+    setSubjects([]);
+    setSelectedSubjectId("");
+    setIsLoadingCohort(true);
+
+    let active = true;
+    Promise.all([
+      loadSubjectsForSemester(selectedSemesterId, () => active && reqId === cohortReqRef.current),
+      loadCohort(selectedSemesterId, selectedDivisionId, () => active && reqId === cohortReqRef.current),
+      loadTimetable(selectedSemesterId, selectedDivisionId, () => active && reqId === cohortReqRef.current),
+      loadLedgerSessions(selectedSemesterId, selectedDivisionId, () => active && reqId === cohortReqRef.current),
+      loadSummary(selectedSemesterId, selectedDivisionId, () => active && reqId === cohortReqRef.current),
+    ]).finally(() => {
+      if (active && reqId === cohortReqRef.current) {
+        setIsLoadingCohort(false);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
   }, [selectedSemesterId, selectedDivisionId, selectedYear?.id]);
 
-  async function loadSubjectsForSemester(semId: string) {
+  async function loadSubjectsForSemester(semId: string, isCurrent: () => boolean = () => true) {
     const res = await getSubjectsAction(semId);
+    if (!isCurrent()) return;
     if (res.success && res.data) {
       const subs = res.data as SubjectOption[];
       setSubjects(subs);
@@ -333,8 +369,9 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
     }
   }
 
-  async function loadCohort(semId: string, divId?: string) {
+  async function loadCohort(semId: string, divId?: string, isCurrent: () => boolean = () => true) {
     const res = await getCohortForSessionAction(semId, divId || null, selectedYear?.id || null);
+    if (!isCurrent()) return;
     if (res.success && res.data) {
       const cohort = res.data as CohortStudentItem[];
       setCohortStudents(cohort);
@@ -346,22 +383,25 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
     }
   }
 
-  async function loadTimetable(semId: string, divId?: string) {
+  async function loadTimetable(semId: string, divId?: string, isCurrent: () => boolean = () => true) {
     const res = await getTimetableAction({ academicYearId: selectedYear?.id, semesterId: semId, divisionId: divId || undefined });
+    if (!isCurrent()) return;
     if (res.success && res.data) {
       setTimetableEntries(res.data as TimetableCardItem[]);
     }
   }
 
-  async function loadLedgerSessions(semId: string, divId?: string) {
+  async function loadLedgerSessions(semId: string, divId?: string, isCurrent: () => boolean = () => true) {
     const res = await getAttendanceSessionsAction({ academicYearId: selectedYear?.id, semesterId: semId, divisionId: divId || undefined });
+    if (!isCurrent()) return;
     if (res.success && res.data) {
       setSessionsList(res.data as AttendanceSessionItem[]);
     }
   }
 
-  async function loadSummary(semId: string, divId?: string) {
+  async function loadSummary(semId: string, divId?: string, isCurrent: () => boolean = () => true) {
     const res = await getAttendanceSummaryAction({ academicYearId: selectedYear?.id, semesterId: semId, divisionId: divId || undefined });
+    if (!isCurrent()) return;
     if (res.success && res.data) {
       setSummaryData(res.data as AttendanceSummaryItem);
     }
@@ -1040,7 +1080,11 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
               </div>
             </div>
 
-            {cohortStudents.length === 0 ? (
+            {isLoadingCohort ? (
+              <div className="py-12 text-center text-slate-500 text-[14px]">
+                Loading cohort roster...
+              </div>
+            ) : cohortStudents.length === 0 ? (
               <div className="py-12 text-center text-slate-500 text-[14px]">
                 No active students enrolled in the selected semester / division cohort.
               </div>
@@ -1237,7 +1281,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
                 <TactileButton
                   variant="secondary"
                   size="md"
-                  disabled={isPending || cohortStudents.length === 0}
+                  disabled={isPending || isLoadingCohort || cohortStudents.length === 0 || !selectedSubjectId}
                   onClick={() => handleSaveAttendance("DRAFT")}
                 >
                   Save as Draft
@@ -1245,7 +1289,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialTab = "ma
                 <TactileButton
                   variant="primary"
                   size="md"
-                  disabled={isPending || cohortStudents.length === 0}
+                  disabled={isPending || isLoadingCohort || cohortStudents.length === 0 || !selectedSubjectId}
                   onClick={() => handleSaveAttendance("FINALIZED")}
                 >
                   {isPending ? "Recording..." : "Finalize Attendance Ledger"}

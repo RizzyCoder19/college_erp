@@ -128,6 +128,28 @@ export class AttendanceRepository {
       }
       const resolvedAcademicYearId = ayGuard.data.id;
 
+      // Validate that subject and division actually belong to dto.semesterId (prevents stale/mismatched submissions)
+      const [subjectCheck, divisionCheck] = await Promise.all([
+        prisma.subject.findUnique({ where: { id: dto.subjectId }, select: { semesterId: true } }),
+        dto.divisionId
+          ? prisma.division.findUnique({ where: { id: dto.divisionId }, select: { semesterId: true } })
+          : Promise.resolve(null),
+      ]);
+      if (!subjectCheck || subjectCheck.semesterId !== dto.semesterId) {
+        return {
+          success: false,
+          error: "Selected subject does not belong to the selected semester.",
+          code: "SUBJECT_SEMESTER_MISMATCH",
+        };
+      }
+      if (dto.divisionId && (!divisionCheck || divisionCheck.semesterId !== dto.semesterId)) {
+        return {
+          success: false,
+          error: "Selected division does not belong to the selected semester.",
+          code: "DIVISION_SEMESTER_MISMATCH",
+        };
+      }
+
       if (dto.timetableEntryId) {
         const slot = await prisma.timetableEntry.findUnique({
           where: { id: dto.timetableEntryId },
