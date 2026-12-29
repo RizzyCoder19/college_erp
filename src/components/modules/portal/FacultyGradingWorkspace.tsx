@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Icon } from "@/components/common/Icon";
 import {
   getFacultyAssessmentAssignmentsAction,
@@ -25,6 +25,7 @@ export const FacultyGradingWorkspace: React.FC = () => {
   const [submissionDetails, setSubmissionDetails] = useState<DivisionSubmissionDetails | null>(null);
   const [isLoadingRoster, setIsLoadingRoster] = useState<boolean>(false);
   const [rosterError, setRosterError] = useState<string | null>(null);
+  const rosterReqRef = useRef(0);
 
   // In-memory edits
   const [marksMap, setMarksMap] = useState<Record<string, { marks: number | null; status: string; remarks: string }>>({});
@@ -86,7 +87,11 @@ export const FacultyGradingWorkspace: React.FC = () => {
       if (!confirmLeave) return;
     }
 
+    const reqId = ++rosterReqRef.current;
     setSelectedCard(card);
+    setRoster(null);
+    setSubmissionDetails(null);
+    setMarksMap({});
     setIsLoadingRoster(true);
     setRosterError(null);
     setActionSuccessMessage(null);
@@ -95,6 +100,7 @@ export const FacultyGradingWorkspace: React.FC = () => {
 
     try {
       const res = await getDivisionRosterAction(card.componentId, card.divisionId);
+      if (reqId !== rosterReqRef.current) return;
       if (res.success && res.data) {
         setRoster(res.data.roster);
         setSubmissionDetails(res.data.submission);
@@ -113,9 +119,12 @@ export const FacultyGradingWorkspace: React.FC = () => {
         setRosterError(res.error || "Failed to load division roster.");
       }
     } catch (err) {
+      if (reqId !== rosterReqRef.current) return;
       setRosterError(err instanceof Error ? err.message : "Network error");
     } finally {
-      setIsLoadingRoster(false);
+      if (reqId === rosterReqRef.current) {
+        setIsLoadingRoster(false);
+      }
     }
   };
 
@@ -124,9 +133,12 @@ export const FacultyGradingWorkspace: React.FC = () => {
       const confirmLeave = window.confirm("You have unsaved changes. Leave without saving?");
       if (!confirmLeave) return;
     }
+    ++rosterReqRef.current;
     setSelectedCard(null);
     setRoster(null);
     setSubmissionDetails(null);
+    setMarksMap({});
+    setIsLoadingRoster(false);
     setHasUnsavedChanges(false);
     loadCards();
   };
@@ -801,8 +813,8 @@ export const FacultyGradingWorkspace: React.FC = () => {
           <div className="flex items-center space-x-2.5 w-full sm:w-auto justify-end">
             <button
               onClick={handleSaveDraft}
-              disabled={isSavingDraft || isSubmitting}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-white/10 transition-all cursor-pointer flex items-center space-x-1.5"
+              disabled={isSavingDraft || isSubmitting || isLoadingRoster || !roster}
+              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-200 text-xs font-semibold rounded-lg border border-white/10 transition-all cursor-pointer flex items-center space-x-1.5"
             >
               <Icon name="arrow-path" className={`h-4 w-4 ${isSavingDraft ? "animate-spin" : ""}`} />
               <span>{isSavingDraft ? "Saving..." : "Save Draft"}</span>
@@ -810,8 +822,8 @@ export const FacultyGradingWorkspace: React.FC = () => {
 
             <button
               onClick={handleInitiateSubmit}
-              disabled={isSavingDraft || isSubmitting}
-              className="px-4 py-2 bg-[#1657D9] hover:bg-blue-600 text-white text-xs font-bold rounded-lg shadow-sm transition-all cursor-pointer flex items-center space-x-1.5"
+              disabled={isSavingDraft || isSubmitting || isLoadingRoster || !roster}
+              className="px-4 py-2 bg-[#1657D9] hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold rounded-lg shadow-sm transition-all cursor-pointer flex items-center space-x-1.5"
             >
               <Icon name="check" className={`h-4 w-4 ${isSubmitting ? "animate-spin" : ""}`} />
               <span>Submit Division Marks</span>
