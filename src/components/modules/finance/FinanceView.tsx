@@ -89,6 +89,9 @@ export function FinanceView() {
 
   // Ledger & POS Collection State
   const [activeStudentLedger, setActiveStudentLedger] = useState<StudentFeeLedgerSummary | null>(null);
+  const [isLoadingLedger, setIsLoadingLedger] = useState(false);
+  const ledgerReqRef = useRef(0);
+  const searchReqRef = useRef(0);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
   const [paymentAmount, setPaymentAmount] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<"UPI" | "NEFT_RTGS" | "CHEQUE" | "CASH" | "CARD" | "DEMAND_DRAFT">("UPI");
@@ -209,9 +212,12 @@ export function FinanceView() {
       return;
     }
 
+    let active = true;
+    const reqId = ++searchReqRef.current;
     const timer = setTimeout(async () => {
       setIsSearching(true);
       const res = await searchFeeStudentsAction(trimmed);
+      if (!active || reqId !== searchReqRef.current) return;
       if (res.success && res.data) {
         setSearchResults(res.data);
       } else {
@@ -220,7 +226,10 @@ export function FinanceView() {
       setIsSearching(false);
     }, 250);
 
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [searchQuery]);
 
   // Click outside listener for search suggestions dropdown
@@ -267,20 +276,23 @@ export function FinanceView() {
     }
   };
 
-  // Direct manual submit of search box (ID, PRN, or roll number)
-  const handleSearchSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const query = searchQuery.trim();
-    if (!query) return;
-
-    startTransition(async () => {
+  const loadStudentLedgerByKey = async (query: string, fallbackSearchOnMiss: boolean) => {
+    const reqId = ++ledgerReqRef.current;
+    setActiveStudentLedger(null);
+    setSelectedInvoiceId("");
+    setPaymentAmount(0);
+    setLastReceipt(null);
+    setShowSearchDropdown(false);
+    setIsLoadingLedger(true);
+    try {
       const res = await getStudentFeeLedgerAction(query);
+      if (reqId !== ledgerReqRef.current) return;
       if (res.success && res.data) {
         selectStudentLedger(res.data);
         setMessage(null);
-      } else {
-        // Fallback: search directory
+      } else if (fallbackSearchOnMiss) {
         const searchRes = await searchFeeStudentsAction(query);
+        if (reqId !== ledgerReqRef.current) return;
         if (searchRes.success && searchRes.data && searchRes.data.length > 0) {
           setSearchResults(searchRes.data);
           setShowSearchDropdown(true);
@@ -289,7 +301,20 @@ export function FinanceView() {
           setMessage({ type: "error", text: `No student record found matching "${query}". Please verify PRN or name.` });
         }
       }
-    });
+    } finally {
+      if (reqId === ledgerReqRef.current) {
+        setIsLoadingLedger(false);
+      }
+    }
+  };
+
+  // Direct manual submit of search box (ID, PRN, or roll number)
+  const handleSearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const query = searchQuery.trim();
+    if (!query) return;
+
+    await loadStudentLedgerByKey(query, true);
   };
 
   // Issue invoice for an individual student
@@ -774,12 +799,7 @@ export function FinanceView() {
                         <div
                           key={std.id}
                           onClick={() => {
-                            startTransition(async () => {
-                              const res = await getStudentFeeLedgerAction(std.id);
-                              if (res.success && res.data) {
-                                selectStudentLedger(res.data);
-                              }
-                            });
+                            void loadStudentLedgerByKey(std.id, false);
                           }}
                           className="p-3 hover:bg-blue-50/70 cursor-pointer transition-colors space-y-1"
                         >
@@ -816,10 +836,10 @@ export function FinanceView() {
 
                 <button
                   type="submit"
-                  disabled={isPending}
-                  className="w-full py-2 bg-slate-900 text-white text-sm font-semibold rounded-lg hover:bg-slate-800 transition cursor-pointer"
+                  disabled={isPending || isLoadingLedger}
+                  className="w-full py-2 bg-slate-900 text-white text-sm font-semibold rounded-lg hover:bg-slate-800 disabled:opacity-60 disabled:cursor-not-allowed transition cursor-pointer"
                 >
-                  {isPending ? "Searching..." : "Retrieve Financial Ledger"}
+                  {isPending || isLoadingLedger ? "Searching..." : "Retrieve Financial Ledger"}
                 </button>
               </form>
             </div>
