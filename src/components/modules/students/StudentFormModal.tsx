@@ -59,7 +59,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   useEffect(() => {
     let active = true;
     async function loadDivisions() {
-      if (!programmeId) return;
+      if (!programmeId) {
+        setAvailableDivisions([]);
+        return;
+      }
+      setAvailableDivisions([]);
       setIsLoadingDivisions(true);
       try {
         const res = await getProgrammeDetailsAction(programmeId);
@@ -198,7 +202,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 
   const handleSubmit = async (e?: React.FormEvent | React.MouseEvent) => {
     if (e) e.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || isLoadingDivisions) return;
     if (!validate()) return;
 
     if (placementMode !== "IDENTITY_ONLY" && !isLoadingDivisions && availableDivisions.length === 0) {
@@ -412,12 +416,14 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                   </select>
 
                   <select
-                    value={division}
-                    disabled={isSubmitting || availableDivisions.length === 0}
+                    value={isLoadingDivisions ? "" : division}
+                    disabled={isSubmitting || isLoadingDivisions || availableDivisions.length === 0}
                     onChange={(e) => setDivision(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#1657D9] text-xs cursor-pointer font-medium disabled:opacity-60"
                   >
-                    {availableDivisions.length > 0 ? (
+                    {isLoadingDivisions ? (
+                      <option value="">Loading divisions...</option>
+                    ) : availableDivisions.length > 0 ? (
                       availableDivisions.map((d) => (
                         <option key={d.id} value={d.name}>
                           {d.name} (Cap: {d.maxCapacity})
@@ -691,7 +697,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
               type="submit"
               form="student-form"
               onClick={handleSubmit}
-              disabled={isSubmitting}
+              disabled={isSubmitting || isLoadingDivisions}
               className="px-5 py-2 text-xs font-semibold text-white bg-[#1657D9] hover:bg-[#1248B8] disabled:opacity-60 disabled:cursor-not-allowed rounded-xl transition-all shadow-xs flex items-center space-x-2 cursor-pointer"
             >
               {isSubmitting && (
