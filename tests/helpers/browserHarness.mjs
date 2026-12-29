@@ -163,7 +163,7 @@ export async function startProductionBrowserHarness(dbInfo) {
       }
       await sleep(500);
     }
-    const text = await evaluate(`document.body?.innerText?.slice(0, 600) || ""`).catch(() => "");
+    const text = await evaluate(`(document.querySelector("main")?.innerText || document.body?.innerText || "").slice(0, 800)`).catch(() => "");
     throw new Error(`Timed out waiting for ${label}. Page text:\n${text}`);
   }
 
@@ -231,8 +231,12 @@ export async function startProductionBrowserHarness(dbInfo) {
         server.kill("SIGTERM");
       }
     } catch {}
-    await sleep(300);
-    fs.rmSync(dbInfo.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await sleep(500);
+    try {
+      fs.rmSync(dbInfo.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+    } catch {
+      // Ignore Windows Chrome lock file cleanup race
+    }
   }
 
   return { baseUrl, evaluate, waitFor, navigate, login, fillBySelector, clickButtonByText, close };

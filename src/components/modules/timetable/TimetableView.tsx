@@ -73,6 +73,29 @@ const SESSION_TYPE_LABELS: Record<string, string> = {
   TUTORIAL: "Tutorial",
 };
 
+type ProgrammeDetailsPayload = {
+  semesters?: Array<{
+    id: string;
+    semesterNumber: number;
+    termType: string;
+    divisions?: Array<{ id: string; name: string; maxCapacity?: number; capacity?: number }>;
+  }>;
+  divisions?: DivisionOption[];
+};
+
+function extractSemesterDivisions(pd: ProgrammeDetailsPayload, semesterId?: string): DivisionOption[] {
+  const sems = pd.semesters || [];
+  const targetSem = semesterId ? sems.find((s) => s.id === semesterId) : sems[0];
+  if (targetSem?.divisions?.length) {
+    return targetSem.divisions.map((d) => ({
+      id: d.id,
+      name: d.name,
+      capacity: d.capacity ?? d.maxCapacity ?? 0,
+    }));
+  }
+  return pd.divisions || [];
+}
+
 export const TimetableView: React.FC = () => {
   const { selectedYear, selectedYearCode } = useAcademicYear();
   const [isPending, startTransition] = useTransition();
@@ -142,13 +165,10 @@ export const TimetableView: React.FC = () => {
           const detRes = await getProgrammeDetailsAction(first.id);
           if (!active) return;
           if (detRes.success && detRes.data) {
-            const pd = detRes.data as {
-              semesters?: Array<{ id: string; semesterNumber: number; termType: string }>;
-              divisions?: DivisionOption[];
-            };
+            const pd = detRes.data as ProgrammeDetailsPayload;
             const sems = pd.semesters || [];
             setSemesters(sems);
-            setDivisions(pd.divisions || []);
+            setDivisions(extractSemesterDivisions(pd, sems[0]?.id));
             if (sems.length > 0) {
               setSelectedSemesterId(sems[0].id);
             }
@@ -177,8 +197,8 @@ export const TimetableView: React.FC = () => {
       if (!active) return;
 
       if (progRes.success && progRes.data) {
-        const pd = progRes.data as { divisions?: DivisionOption[] };
-        setDivisions(pd.divisions || []);
+        const pd = progRes.data as ProgrammeDetailsPayload;
+        setDivisions(extractSemesterDivisions(pd, selectedSemesterId));
       }
 
       if (subRes.success && Array.isArray(subRes.data)) {
@@ -378,13 +398,10 @@ export const TimetableView: React.FC = () => {
     setSelectedEntry(null);
     const detRes = await getProgrammeDetailsAction(progId);
     if (detRes.success && detRes.data) {
-      const pd = detRes.data as {
-        semesters?: Array<{ id: string; semesterNumber: number; termType: string }>;
-        divisions?: DivisionOption[];
-      };
+      const pd = detRes.data as ProgrammeDetailsPayload;
       const sems = pd.semesters || [];
       setSemesters(sems);
-      setDivisions(pd.divisions || []);
+      setDivisions(extractSemesterDivisions(pd, sems[0]?.id));
       setSelectedSemesterId(sems[0]?.id || "");
     } else {
       setSemesters([]);
