@@ -237,6 +237,17 @@ async function main() {
     await harness.waitFor(`!document.body.innerText.includes("Confirm & Publish Results")`, "Publish modal closed");
     await sleep(500);
 
+    // DB checks for published results & grades
+    const [dbRes1, dbRes2] = await Promise.all([
+      prisma.examResultSummary.findFirst({ where: { studentId: stu1Id, examSessionId: sessId } }),
+      prisma.examResultSummary.findFirst({ where: { studentId: stu2Id, examSessionId: sessId } }),
+    ]);
+    assert.equal(dbRes1?.isPublished, true, "Student 1 result must be published in DB");
+    assert.equal(dbRes1?.approvalStatus, "APPROVED", "Student 1 result must be APPROVED in DB");
+    assert.equal(dbRes1?.overallGrade, "O", "Student 1 (82%) must have grade O in DB");
+    assert.equal(dbRes2?.isPublished, true, "Student 2 result must be published in DB");
+    assert.equal(dbRes2?.overallGrade, "P", "Student 2 (42%) must have provisional grade P in DB");
+
     // 4. Student 1 logs in and sees their OWN published result (82 / O), not Student 2 (42 / P)
     await harness.login(stu1Email, pass);
     await harness.navigate("/portal/student?tab=examinations");
@@ -244,6 +255,10 @@ async function main() {
     const stu1Text = String(await harness.evaluate(`document.body.innerText`));
     assert.ok(!stu1Text.includes("Journey Three Student 2"), "Student 1 must not see Student 2");
     assert.ok(!stu1Text.includes("42"), "Student 1 must not see Student 2's score");
+
+    // Negative check: Student 1 cannot access /modules/examinations directly
+    await harness.navigate("/modules/examinations");
+    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student")`, "Student blocked from /modules/examinations");
 
     await sleep(300);
     console.log("JOURNEY_3_BROWSER=PASS (grading-rules=PROVISIONAL)");

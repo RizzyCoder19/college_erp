@@ -136,6 +136,10 @@ async function main() {
     assert.ok(portalText.includes("WF1-CREATED-01"), "Portal must show newly created student PRN");
     assert.ok(!portalText.includes("Portal Identity Student"), "Portal must not show another student");
 
+    // Negative check: Student cannot access /modules/students directly
+    await harness.navigate("/modules/students");
+    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student")`, "Student blocked from /modules/students");
+
     // Step 4: Admin resets password and deactivates login, verifying old password & deactivated account fail
     await harness.login(adminEmail, adminPass);
     await harness.navigate(`/modules/students/${dbCreated.id}`);
@@ -147,6 +151,11 @@ async function main() {
 
     await harness.evaluate(`document.querySelector("#student-login-toggle-btn").click()`);
     await harness.waitFor(`/DEACTIVATED/i.test(document.body.innerText)`, "Deactivated status badge");
+
+    const deactivatedAcct = await prisma.userAccount.findUnique({ where: { studentId: dbCreated.id } });
+    assert.equal(deactivatedAcct?.isActive, false, "Deactivated UserAccount must have isActive=false in DB");
+    const activeSessions = await prisma.session.count({ where: { userId: deactivatedAcct!.id } });
+    assert.equal(activeSessions, 0, "Deactivation must revoke active sessions in DB");
 
     // Verify deactivated login cannot sign in
     await harness.navigate("/login");

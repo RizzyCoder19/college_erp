@@ -124,11 +124,19 @@ async function main() {
     await harness.clickButtonByText("Finalize & Submit Session");
     await harness.waitFor(`!document.body.innerText.includes("Finalize & Submit Session") && document.body.innerText.includes("1 / 1 Present")`, "Finalized session in faculty ledger");
     assert.equal(await prisma.attendanceSession.count({ where: { status: "FINALIZED" } }), 1);
+    const attRecord = await prisma.attendanceRecord.findFirst({ where: { studentId: stuId } });
+    assert.equal(attRecord?.status, "PRESENT", "AttendanceRecord must be persisted as PRESENT in DB");
 
     // 3. Student logs in and sees the finalized attendance in /portal/student?tab=attendance
     await harness.login(stuEmail, pass);
     await harness.navigate("/portal/student?tab=attendance");
     await harness.waitFor(`document.body.innerText.includes("WF2-101") && document.body.innerText.includes("PRESENT")`, "Student attendance ledger shows WF2-101 PRESENT");
+
+    // Negative check: Student cannot access /modules/timetable or /portal/faculty
+    await harness.navigate("/modules/timetable");
+    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student")`, "Student blocked from /modules/timetable");
+    await harness.navigate("/portal/faculty");
+    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student")`, "Student blocked from /portal/faculty");
 
     await sleep(300);
     console.log("JOURNEY_2_BROWSER=PASS");

@@ -142,6 +142,11 @@ async function main() {
     await harness.clickButtonByText("Close & View in Register");
     await sleep(400);
 
+    // DB check for published scoped notice
+    const dbNotice = await prisma.institutionalNotice.findFirst({ where: { title: noticeTitle } });
+    assert.equal(dbNotice?.status, "PUBLISHED", "Notice must be PUBLISHED in DB");
+    assert.equal(dbNotice?.targetProgrammeId, progItId, "Notice must be scoped to WF4IT programme in DB");
+
     // 2. Intended recipient (WF4IT student) sees the notice in TopBar bell and notices tab
     await harness.login(stu1Email, pass);
     await harness.navigate("/portal/student");
@@ -164,6 +169,10 @@ async function main() {
     await sleep(500);
     const stu2BellText = await harness.evaluate(`document.body.innerText`);
     assert.ok(!stu2BellText.includes(noticeTitle), "Out-of-scope student must NOT see WF4IT notice in TopBar bell");
+
+    // Negative check: Student 2 cannot access /modules/notices directly
+    await harness.navigate("/modules/notices");
+    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student")`, "Student blocked from /modules/notices");
 
     console.log("JOURNEY_4_BROWSER=PASS");
   } finally {
