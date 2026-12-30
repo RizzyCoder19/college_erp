@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useState, useEffect } from "react";
 import { Icon } from "@/components/common/Icon";
@@ -51,7 +51,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 
   const [semester, setSemester] = useState<number>(initialData?.semester || 1);
   const [yearGroup, setYearGroup] = useState<"FY" | "SY" | "TY">(initialData?.yearGroup || "FY");
-  const [division, setDivision] = useState<string>(initialData?.division || "Div A");
+  const [division, setDivision] = useState<string>(initialData?.division || "");
   const [availableDivisions, setAvailableDivisions] = useState<Array<{ id: string; name: string; maxCapacity: number }>>([]);
   const [isLoadingDivisions, setIsLoadingDivisions] = useState(false);
 
@@ -129,7 +129,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       );
       setSemester(initialData?.semester || 1);
       setYearGroup(initialData?.yearGroup || "FY");
-      setDivision(initialData?.division || "Div A");
+      setDivision(initialData?.division || "");
       setEmail(initialData?.email || "");
       setPhone(initialData?.phone || "+91 ");
       setEnrollmentStatus(initialData?.enrollmentStatus || "Active");
@@ -235,7 +235,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
         department: deptName,
         semester: Number(semester),
         yearGroup,
-        division: division as "Div A" | "Div B" | "Div C",
+        division: division.trim(),
         admissionDate: initialData?.admissionDate || "24 Jul 2026",
         enrollmentStatus,
         feeStatus: "Not configured" as FeeStatus,

@@ -109,13 +109,13 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
           .then((pRes) => {
             if (pRes.success && pRes.data) setPhotoState(pRes.data);
           })
-          .catch(() => {});
+          .catch(() => { });
         if (userRes.success && userRes.data && (userRes.data.role === "SYSTEM_ADMIN" || userRes.data.role === "ACADEMIC_ADMIN")) {
           getStudentLoginStatusAction(dossierRes.data.student.id)
             .then((lRes) => {
               if (lRes.success && lRes.data) setLoginStatus(lRes.data);
             })
-            .catch(() => {});
+            .catch(() => { });
         } else {
           setLoginStatus(null);
         }
@@ -192,23 +192,23 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
   // Convert dossier student into StudentRecord for the edit form modal
   const formStudentRecord: StudentRecord | null = dossier
     ? {
-        id: dossier.student.id,
-        prn: dossier.student.prn,
-        rollNumber: dossier.student.rollNumber,
-        fullName: dossier.student.fullName,
-        email: dossier.student.email,
-        phone: dossier.student.phone,
-        programmeId: dossier.activePlacement?.programmeId || "",
-        programmeName: dossier.activePlacement?.programmeName || "Not assigned",
-        department: "Academics",
-        semester: dossier.activePlacement?.semesterNumber || dossier.student.currentSemester || 1,
-        yearGroup:
-          (dossier.activePlacement?.semesterNumber || 1) <= 2
-            ? "FY"
-            : (dossier.activePlacement?.semesterNumber || 1) <= 4
+      id: dossier.student.id,
+      prn: dossier.student.prn,
+      rollNumber: dossier.student.rollNumber,
+      fullName: dossier.student.fullName,
+      email: dossier.student.email,
+      phone: dossier.student.phone,
+      programmeId: dossier.activePlacement?.programmeId || "",
+      programmeName: dossier.activePlacement?.programmeName || "Not assigned",
+      department: "Academics",
+      semester: dossier.activePlacement?.semesterNumber || dossier.student.currentSemester || 1,
+      yearGroup:
+        (dossier.activePlacement?.semesterNumber || 1) <= 2
+          ? "FY"
+          : (dossier.activePlacement?.semesterNumber || 1) <= 4
             ? "SY"
             : "TY",
-        division: (dossier.activePlacement?.divisionName as "Div A" | "Div B" | "Div C") || "Div A",
+        division: dossier.activePlacement?.divisionName || "",
         admissionDate: dossier.student.createdAt
           ? new Date(dossier.student.createdAt).toISOString().split("T")[0]
           : "",
@@ -218,27 +218,27 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
             : dossier.student.status === "ON_LEAVE"
             ? "On Leave"
             : dossier.student.status === "GRADUATED"
-            ? "Graduated"
-            : "Pending Verification",
-        feeStatus:
-          dossier.finance.summary.status === "CLEARED"
-            ? "Paid"
-            : dossier.finance.summary.status === "PARTIAL"
+              ? "Graduated"
+              : "Pending Verification",
+      feeStatus:
+        dossier.finance.summary.status === "CLEARED"
+          ? "Paid"
+          : dossier.finance.summary.status === "PARTIAL"
             ? "Partial"
             : dossier.finance.summary.status === "PENDING"
-            ? "Pending"
-            : "Not configured",
-        attendanceRate: dossier.attendance.summary.ratePercentage ?? 0,
-        mentorFaculty: dossier.student.mentorFaculty || "",
-        guardianName: dossier.student.guardianName || "",
-        guardianRelationship: dossier.student.guardianRelationship || "",
-        guardianPhone: dossier.student.guardianPhone || "",
-        dateOfBirth: dossier.student.dob
-          ? new Date(dossier.student.dob).toISOString().split("T")[0]
-          : "",
-        bloodGroup: dossier.student.bloodGroup || "",
-        isFictionalSample: false,
-      }
+              ? "Pending"
+              : "Not configured",
+      attendanceRate: dossier.attendance.summary.ratePercentage ?? 0,
+      mentorFaculty: dossier.student.mentorFaculty || "",
+      guardianName: dossier.student.guardianName || "",
+      guardianRelationship: dossier.student.guardianRelationship || "",
+      guardianPhone: dossier.student.guardianPhone || "",
+      dateOfBirth: dossier.student.dob
+        ? new Date(dossier.student.dob).toISOString().split("T")[0]
+        : "",
+      bloodGroup: dossier.student.bloodGroup || "",
+      isFictionalSample: false,
+    }
     : null;
 
   const handleSaveStudent = async (updated: StudentRecord) => {
@@ -474,13 +474,12 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                   </span>
                 )}
                 <span
-                  className={`text-[12px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${
-                    student.status === "ACTIVE"
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : student.status === "ON_LEAVE"
+                  className={`text-[12px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${student.status === "ACTIVE"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : student.status === "ON_LEAVE"
                       ? "bg-amber-50 text-amber-700 border-amber-200"
                       : "bg-slate-100 text-slate-700 border-slate-200"
-                  }`}
+                    }`}
                 >
                   {student.status}
                 </span>
@@ -581,11 +580,10 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
           <div className="mt-4 pt-4 border-t border-slate-100 space-y-2">
             {photoMessage && (
               <div
-                className={`rounded-xl border px-3 py-2 text-xs font-medium ${
-                  photoMessage.type === "success"
-                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                    : "bg-rose-50 border-rose-200 text-rose-800"
-                }`}
+                className={`rounded-xl border px-3 py-2 text-xs font-medium ${photoMessage.type === "success"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  : "bg-rose-50 border-rose-200 text-rose-800"
+                  }`}
               >
                 {photoMessage.text}
               </div>
@@ -657,11 +655,10 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
           <button
             type="button"
             onClick={() => setActiveTab("overview")}
-            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === "overview"
-                ? "bg-[#1657D9] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
+            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${activeTab === "overview"
+              ? "bg-[#1657D9] text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+              }`}
           >
             <Icon name="users" className="h-4 w-4" />
             <span>Overview</span>
@@ -670,18 +667,16 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
           <button
             type="button"
             onClick={() => setActiveTab("academics")}
-            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === "academics"
-                ? "bg-[#1657D9] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
+            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${activeTab === "academics"
+              ? "bg-[#1657D9] text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+              }`}
           >
             <Icon name="book-open" className="h-4 w-4" />
             <span>Academic History</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                activeTab === "academics" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
-              }`}
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${activeTab === "academics" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
+                }`}
             >
               {enrolments.length}
             </span>
@@ -690,23 +685,21 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
           <button
             type="button"
             onClick={() => setActiveTab("attendance")}
-            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === "attendance"
-                ? "bg-[#1657D9] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
+            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${activeTab === "attendance"
+              ? "bg-[#1657D9] text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+              }`}
           >
             <Icon name="calendar" className="h-4 w-4" />
             <span>Attendance</span>
             {attendance.summary.ratePercentage !== null && (
               <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                  activeTab === "attendance"
-                    ? "bg-white/20 text-white"
-                    : attendance.summary.isShortage
+                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${activeTab === "attendance"
+                  ? "bg-white/20 text-white"
+                  : attendance.summary.isShortage
                     ? "bg-rose-100 text-[#D92534]"
                     : "bg-emerald-100 text-emerald-800"
-                }`}
+                  }`}
               >
                 {attendance.summary.ratePercentage}%
               </span>
@@ -716,19 +709,17 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
           <button
             type="button"
             onClick={() => setActiveTab("fees")}
-            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === "fees"
-                ? "bg-[#1657D9] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
+            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${activeTab === "fees"
+              ? "bg-[#1657D9] text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+              }`}
           >
             <Icon name="currency-rupee" className="h-4 w-4" />
             <span>Fees & Ledger</span>
             {finance.summary.outstandingBalance > 0 && (
               <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                  activeTab === "fees" ? "bg-white/20 text-white" : "bg-rose-100 text-[#D92534]"
-                }`}
+                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${activeTab === "fees" ? "bg-white/20 text-white" : "bg-rose-100 text-[#D92534]"
+                  }`}
               >
                 Due
               </span>
@@ -738,18 +729,16 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
           <button
             type="button"
             onClick={() => setActiveTab("examinations")}
-            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === "examinations"
-                ? "bg-[#1657D9] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
+            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${activeTab === "examinations"
+              ? "bg-[#1657D9] text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+              }`}
           >
             <Icon name="academic-cap" className="h-4 w-4" />
             <span>Examinations</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                activeTab === "examinations" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
-              }`}
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${activeTab === "examinations" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
+                }`}
             >
               {examinations.summaries.length}
             </span>
@@ -759,22 +748,20 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
             id="tab-documents"
             type="button"
             onClick={() => setActiveTab("documents")}
-            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === "documents"
-                ? "bg-[#1657D9] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
+            className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${activeTab === "documents"
+              ? "bg-[#1657D9] text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+              }`}
           >
             <Icon name="folder" className="h-4 w-4" />
             <span>Documents & Verification</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                activeTab === "documents"
-                  ? "bg-white/20 text-white"
-                  : (documentsSummary?.pendingCount || 0) > 0
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${activeTab === "documents"
+                ? "bg-white/20 text-white"
+                : (documentsSummary?.pendingCount || 0) > 0
                   ? "bg-amber-100 text-amber-800"
                   : "bg-slate-200 text-slate-700"
-              }`}
+                }`}
             >
               {documentsSummary?.totalCount ?? 0}
             </span>
@@ -820,10 +807,10 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                   {finance.summary.status === "CLEARED"
                     ? "Dues Cleared"
                     : finance.summary.status === "PARTIAL"
-                    ? "Partially Paid"
-                    : finance.summary.status === "PENDING"
-                    ? "Payment Due"
-                    : "Not Invoiced"}
+                      ? "Partially Paid"
+                      : finance.summary.status === "PENDING"
+                        ? "Payment Due"
+                        : "Not Invoiced"}
                 </div>
                 <div className="text-xs text-slate-500 mt-0.5">
                   {finance.summary.outstandingBalance > 0
@@ -867,10 +854,10 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                     <dd className="font-semibold text-slate-800 mt-0.5">
                       {student.dob
                         ? new Date(student.dob).toLocaleDateString("en-IN", {
-                            day: "2-digit",
-                            month: "short",
-                            year: "numeric",
-                          })
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                        })
                         : "Not specified"}
                     </dd>
                   </div>
@@ -992,13 +979,12 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                     <span>Student Portal Login</span>
                   </div>
                   <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                      !loginStatus?.hasAccount
-                        ? "bg-slate-200 text-slate-700"
-                        : loginStatus.isActive
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-rose-100 text-rose-800"
-                    }`}
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${!loginStatus?.hasAccount
+                      ? "bg-slate-200 text-slate-700"
+                      : loginStatus.isActive
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-rose-100 text-rose-800"
+                      }`}
                   >
                     {!loginStatus?.hasAccount
                       ? "Not Provisioned"
@@ -1196,15 +1182,14 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                         </td>
                         <td className="py-3 px-4">
                           <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                              enr.status === "ENROLLED"
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                : enr.status === "COMPLETED"
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${enr.status === "ENROLLED"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : enr.status === "COMPLETED"
                                 ? "bg-blue-50 text-[#1657D9] border-blue-200"
                                 : enr.status === "PROMOTED"
-                                ? "bg-purple-50 text-purple-700 border-purple-200"
-                                : "bg-slate-100 text-slate-700 border-slate-200"
-                            }`}
+                                  ? "bg-purple-50 text-purple-700 border-purple-200"
+                                  : "bg-slate-100 text-slate-700 border-slate-200"
+                              }`}
                           >
                             {enr.status}
                           </span>
@@ -1277,13 +1262,12 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 text-center">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Attendance Rate</div>
                 <div
-                  className={`text-xl font-bold mt-1 ${
-                    attendance.summary.ratePercentage === null
-                      ? "text-slate-400"
-                      : attendance.summary.isShortage
+                  className={`text-xl font-bold mt-1 ${attendance.summary.ratePercentage === null
+                    ? "text-slate-400"
+                    : attendance.summary.isShortage
                       ? "text-[#D92534]"
                       : "text-emerald-700"
-                  }`}
+                    }`}
                 >
                   {attendance.summary.ratePercentage !== null ? `${attendance.summary.ratePercentage}%` : "N/A"}
                 </div>
@@ -1346,15 +1330,14 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                           </td>
                           <td className="py-3 px-4 text-right">
                             <span
-                              className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                                rec.status === "PRESENT"
-                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                  : rec.status === "LATE"
+                              className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${rec.status === "PRESENT"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : rec.status === "LATE"
                                   ? "bg-amber-50 text-amber-700 border-amber-200"
                                   : rec.status === "ABSENT"
-                                  ? "bg-rose-50 text-[#D92534] border-rose-200"
-                                  : "bg-purple-50 text-purple-700 border-purple-200"
-                              }`}
+                                    ? "bg-rose-50 text-[#D92534] border-rose-200"
+                                    : "bg-purple-50 text-purple-700 border-purple-200"
+                                }`}
                             >
                               {rec.status}
                             </span>
@@ -1401,9 +1384,8 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Outstanding Balance</div>
                 <div
-                  className={`text-xl font-bold mt-1 ${
-                    finance.summary.outstandingBalance > 0 ? "text-[#D92534]" : "text-slate-900"
-                  }`}
+                  className={`text-xl font-bold mt-1 ${finance.summary.outstandingBalance > 0 ? "text-[#D92534]" : "text-slate-900"
+                    }`}
                 >
                   ₹{finance.summary.outstandingBalance.toLocaleString("en-IN")}
                 </div>
@@ -1484,13 +1466,12 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                           </td>
                           <td className="py-3 px-4">
                             <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                                inv.status === "PAID"
-                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                  : inv.status === "PARTIALLY_PAID"
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${inv.status === "PAID"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : inv.status === "PARTIALLY_PAID"
                                   ? "bg-amber-50 text-amber-700 border-amber-200"
                                   : "bg-rose-50 text-[#D92534] border-rose-200"
-                              }`}
+                                }`}
                             >
                               {inv.status}
                             </span>
@@ -1631,23 +1612,21 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
 
                       <div className="flex items-center space-x-2">
                         <span
-                          className={`text-xs font-bold px-2.5 py-1 rounded-full border ${
-                            summary.resultStatus === "PASSED"
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              : summary.resultStatus === "ATKT"
+                          className={`text-xs font-bold px-2.5 py-1 rounded-full border ${summary.resultStatus === "PASSED"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : summary.resultStatus === "ATKT"
                               ? "bg-amber-50 text-amber-700 border-amber-200"
                               : "bg-rose-50 text-[#D92534] border-rose-200"
-                          }`}
+                            }`}
                         >
                           {summary.resultStatus}
                         </span>
 
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                            summary.approvalStatus === "PUBLISHED"
-                              ? "bg-blue-50 text-[#1657D9] border-blue-200"
-                              : "bg-slate-100 text-slate-600 border-slate-200"
-                          }`}
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${summary.approvalStatus === "PUBLISHED"
+                            ? "bg-blue-50 text-[#1657D9] border-blue-200"
+                            : "bg-slate-100 text-slate-600 border-slate-200"
+                            }`}
                         >
                           {summary.approvalStatus === "DRAFT" ? "Draft Gazette" : summary.approvalStatus}
                         </span>
@@ -1729,11 +1708,10 @@ export const StudentDossierView: React.FC<StudentDossierViewProps> = ({ studentI
                                   <td className="py-2.5 px-3 font-bold">{sr.letterGrade || "—"}</td>
                                   <td className="py-2.5 px-3 text-right">
                                     <span
-                                      className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
-                                        sr.status === "PASS"
-                                          ? "bg-emerald-50 text-emerald-700"
-                                          : "bg-rose-50 text-[#D92534]"
-                                      }`}
+                                      className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${sr.status === "PASS"
+                                        ? "bg-emerald-50 text-emerald-700"
+                                        : "bg-rose-50 text-[#D92534]"
+                                        }`}
                                     >
                                       {sr.status}
                                     </span>

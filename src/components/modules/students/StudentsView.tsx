@@ -72,6 +72,9 @@ export const StudentsView: React.FC = () => {
   const [selectedProgramme, setSelectedProgramme] = useState("all");
   const [selectedSemester, setSelectedSemester] = useState("all");
   const [selectedDivision, setSelectedDivision] = useState("all");
+  const [programmeSemesters, setProgrammeSemesters] = useState<
+    Array<{ id: string; semesterNumber: number; divisions: Array<{ id: string; name: string }> }>
+  >([]);
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [selectedFee, setSelectedFee] = useState("all");
   const [detailStudent, setDetailStudent] = useState<StudentRecord | null>(null);
@@ -360,7 +363,7 @@ export const StudentsView: React.FC = () => {
         selectedSemester === "all" || String(std.semester) === selectedSemester;
 
       const matchesDivision =
-        selectedDivision === "all" || std.division === selectedDivision;
+        selectedDivision === "all" || std.divisionId === selectedDivision;
 
       const matchesStatus =
         selectedStatus === "all" || std.enrollmentStatus === selectedStatus;
@@ -391,6 +394,64 @@ export const StudentsView: React.FC = () => {
     selectedStatus,
     selectedFee,
   ]);
+
+  // Reset division filter when programme or semester changes, and load real divisions for selected programme
+  useEffect(() => {
+    setSelectedDivision("all");
+  }, [selectedProgramme, selectedSemester]);
+
+  useEffect(() => {
+    if (selectedProgramme === "all") {
+      setProgrammeSemesters([]);
+      return;
+    }
+    let active = true;
+    getProgrammeDetailsAction(selectedProgramme)
+      .then((res) => {
+        if (!active) return;
+        if (res.success && res.data) {
+          setProgrammeSemesters(res.data.semesters || []);
+        } else {
+          setProgrammeSemesters([]);
+        }
+      })
+      .catch(() => {
+        if (active) setProgrammeSemesters([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedProgramme]);
+
+  const divisionFilterOptions = useMemo(() => {
+    if (selectedProgramme !== "all") {
+      const matchingSems =
+        selectedSemester === "all"
+          ? programmeSemesters
+          : programmeSemesters.filter((s) => String(s.semesterNumber) === selectedSemester);
+      const seen = new Map<string, string>();
+      for (const sem of matchingSems) {
+        for (const div of sem.divisions || []) {
+          if (!seen.has(div.id)) {
+            const label =
+              selectedSemester === "all" ? `Sem ${sem.semesterNumber} • ${div.name}` : div.name;
+            seen.set(div.id, label);
+          }
+        }
+      }
+      return Array.from(seen.entries()).map(([id, label]) => ({ id, label }));
+    }
+
+    const seen = new Map<string, string>();
+    for (const std of students) {
+      if (!std.divisionId || !std.division) continue;
+      if (selectedSemester !== "all" && String(std.semester) !== selectedSemester) continue;
+      if (!seen.has(std.divisionId)) {
+        seen.set(std.divisionId, std.division);
+      }
+    }
+    return Array.from(seen.entries()).map(([id, label]) => ({ id, label }));
+  }, [selectedProgramme, selectedSemester, programmeSemesters, students]);
 
   // Statistics
   const stats = useMemo(() => {
@@ -1016,9 +1077,11 @@ export const StudentsView: React.FC = () => {
                 className="w-full px-3 py-2 min-h-[38px] text-[13px] rounded-xl bg-white border border-slate-200 text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] cursor-pointer"
               >
                 <option value="all">All Divisions</option>
-                <option value="Div A">Div A</option>
-                <option value="Div B">Div B</option>
-                <option value="Div C">Div C</option>
+                {divisionFilterOptions.map((div) => (
+                  <option key={div.id} value={div.id}>
+                    {div.label}
+                  </option>
+                ))}
               </select>
             </div>
 

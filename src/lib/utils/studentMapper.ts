@@ -10,7 +10,7 @@ export function mapStudentDbToRecord(dbStudent: StudentWithEnrolment): StudentRe
   const latestEnrolment = sortedEnrolments.length > 0 ? sortedEnrolments[0] : null;
   const semNum = latestEnrolment?.semester?.semesterNumber || dbStudent.currentSemester || 1;
   const yearGroup: "FY" | "SY" | "TY" = semNum <= 2 ? "FY" : semNum <= 4 ? "SY" : "TY";
-  const divName = (latestEnrolment?.division?.name as "Div A" | "Div B" | "Div C") || "Div A";
+  const divName = latestEnrolment?.division?.name || "";
 
   let enrollmentStatus: StudentStatus = "Active";
   const stUpper = (dbStudent.status || "ACTIVE").toUpperCase();
@@ -84,8 +84,10 @@ export function mapStudentDbToRecord(dbStudent: StudentWithEnrolment): StudentRe
     programmeName: latestEnrolment?.programme?.name || "Undergraduate Programme",
     department,
     semester: semNum,
+    semesterId: latestEnrolment?.semesterId || undefined,
     yearGroup,
     division: divName,
+    divisionId: latestEnrolment?.divisionId || undefined,
     admissionDate: formattedAdmissionDate,
     enrollmentStatus,
     feeStatus: (() => {

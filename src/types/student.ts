@@ -28,8 +28,10 @@ export interface StudentRecord {
   programmeName: string;
   department: string;
   semester: number;
+  semesterId?: string;
   yearGroup: "FY" | "SY" | "TY";
-  division: "Div A" | "Div B" | "Div C";
+  division: string;
+  divisionId?: string;
   admissionDate: string;
   enrollmentStatus: StudentStatus;
   feeStatus: FeeStatus;
