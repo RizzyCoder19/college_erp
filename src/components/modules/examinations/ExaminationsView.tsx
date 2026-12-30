@@ -944,14 +944,16 @@ export const ExaminationsView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <GlassSurface className="hidden sm:inline-flex items-center gap-3 px-3.5 py-2 rounded-xl border border-slate-200/80 text-[12px] rpihm-tabular">
-              <span className="text-slate-600">
-                Sessions: <strong className="text-[#0B1528]">{examSessions.length}</strong>
-              </span>
-              <span className="h-3.5 w-px bg-slate-200" />
-              <span className="text-slate-600">
-                Pending HOD: <strong className="text-[#D92534]">{(adminStats?.submittedCount ?? 0) + (adminStats?.moderatedCount ?? 0)}</strong>
-              </span>
+            <GlassSurface className="hidden sm:block px-3.5 py-2 rounded-xl border border-slate-200/80 text-[12px] rpihm-tabular">
+              <div className="inline-flex items-center gap-3">
+                <span className="text-slate-600">
+                  Sessions: <strong className="text-[#0B1528]">{examSessions.length}</strong>
+                </span>
+                <span className="h-3.5 w-px bg-slate-200" />
+                <span className="text-slate-600">
+                  Pending HOD: <strong className="text-[#D92534]">{(adminStats?.submittedCount ?? 0) + (adminStats?.moderatedCount ?? 0)}</strong>
+                </span>
+              </div>
             </GlassSurface>
 
             <TactileButton
@@ -2007,12 +2009,16 @@ export const ExaminationsView: React.FC = () => {
                 disabled={
                   isPending ||
                   !officialPolicyStatus.hasOfficialPolicy ||
+                  !moderationSemesterId ||
+                  !studentSummaries.some((s) => s.approvalStatus === "APPROVED" && !s.isPublished) ||
                   (officialPolicyStatus.publicationAuthorityRole === "SYSTEM_ADMIN" && userRole !== "SYSTEM_ADMIN")
                 }
                 title={
                   officialPolicyStatus.publicationAuthorityRole === "SYSTEM_ADMIN" && userRole !== "SYSTEM_ADMIN"
                     ? "Publication is restricted to Principal (SYSTEM_ADMIN) by active policy."
-                    : "Authorize and publish approved semester results."
+                    : !moderationSemesterId || !studentSummaries.some((s) => s.approvalStatus === "APPROVED" && !s.isPublished)
+                      ? "Compile and approve semester results before publishing."
+                      : "Authorize and publish approved semester results."
                 }
                 className="px-4 py-2 text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 rounded-xl transition-all shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-1.5"
               >
@@ -2153,9 +2159,9 @@ export const ExaminationsView: React.FC = () => {
               <ModuleSearchInput
                 value={gradeCardSearch}
                 onChange={setGradeCardSearch}
-                placeholder="Search PRN, roll, or student name..."
+                placeholder="Search PRN, roll, or name..."
                 ariaLabel="Search examination grade cards"
-                className="w-full sm:w-72"
+                className="w-full sm:w-80 min-w-0"
               />
             </div>
 
