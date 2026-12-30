@@ -3,7 +3,6 @@
 import React, { useState, useEffect } from "react";
 import { Icon } from "@/components/common/Icon";
 import { StudentRecord, StudentStatus, FeeStatus } from "@/types/student";
-import { ACADEMIC_PROGRAMMES } from "@/data/mockData";
 import { getProgrammeDetailsAction } from "@/lib/actions/academics";
 
 interface StudentFormModalProps {
@@ -35,9 +34,9 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 }) => {
   const [fullName, setFullName] = useState(initialData?.fullName || "");
   const [prn, setPrn] = useState(initialData?.prn || "");
-  const effectiveProgrammes = programmes && programmes.length > 0 ? programmes : ACADEMIC_PROGRAMMES;
+  const effectiveProgrammes = programmes ?? [];
   const [programmeId, setProgrammeId] = useState(
-    initialData?.programmeId || (effectiveProgrammes.length > 0 ? effectiveProgrammes[0].id : "prog-ds")
+    initialData?.programmeId || (effectiveProgrammes.length > 0 ? effectiveProgrammes[0].id : "")
   );
 
   // Compute maximum semesters supported by the selected programme
@@ -125,7 +124,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setFullName(initialData?.fullName || "");
       setPrn(initialData?.prn || "");
       setProgrammeId(
-        initialData?.programmeId || (effectiveProgrammes.length > 0 ? effectiveProgrammes[0].id : "prog-ds")
+        initialData?.programmeId || (effectiveProgrammes.length > 0 ? effectiveProgrammes[0].id : "")
       );
       setSemester(initialData?.semester || 1);
       setYearGroup(initialData?.yearGroup || "FY");
@@ -381,15 +380,19 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                 <label className="block text-slate-600 font-semibold mb-1">Academic Programme</label>
                 <select
                   value={programmeId}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || effectiveProgrammes.length === 0}
                   onChange={(e) => setProgrammeId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#1657D9] text-xs cursor-pointer font-medium disabled:opacity-60"
                 >
-                  {effectiveProgrammes.map((prog) => (
-                    <option key={prog.id} value={prog.id}>
-                      {prog.name} ({prog.code})
-                    </option>
-                  ))}
+                  {effectiveProgrammes.length > 0 ? (
+                    effectiveProgrammes.map((prog) => (
+                      <option key={prog.id} value={prog.id}>
+                        {prog.name} ({prog.code})
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">No programmes provisioned</option>
+                  )}
                 </select>
               </div>
 
@@ -697,7 +700,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
               type="submit"
               form="student-form"
               onClick={handleSubmit}
-              disabled={isSubmitting || isLoadingDivisions}
+              disabled={isSubmitting || isLoadingDivisions || effectiveProgrammes.length === 0}
               className="px-5 py-2 text-xs font-semibold text-white bg-[#1657D9] hover:bg-[#1248B8] disabled:opacity-60 disabled:cursor-not-allowed rounded-xl transition-all shadow-xs flex items-center space-x-2 cursor-pointer"
             >
               {isSubmitting && (

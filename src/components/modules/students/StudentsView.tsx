@@ -26,7 +26,6 @@ import { GlassSurface } from "@/components/ui/glass";
 import { buildCsvDocument } from "@/lib/utils/csv";
 import { AnimatedReveal } from "@/components/common/AnimatedReveal";
 import { StudentRecord, StudentStatus, FeeStatus } from "@/types/student";
-import { ACADEMIC_PROGRAMMES } from "@/data/mockData";
 import { StudentDetailModal } from "./StudentDetailModal";
 import { StudentFormModal } from "./StudentFormModal";
 import { DeleteConfirmModal } from "./DeleteConfirmModal";
@@ -1032,17 +1031,11 @@ export const StudentsView: React.FC = () => {
                 className="w-full px-3 py-2 min-h-[38px] text-[13px] rounded-xl bg-white border border-slate-200 text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#1657D9]/25 focus:border-[#1657D9] cursor-pointer"
               >
                 <option value="all">All Programmes</option>
-                {programmes && programmes.length > 0
-                  ? programmes.map((prog) => (
-                    <option key={prog.id} value={prog.id}>
-                      {prog.code} ({prog.name.length > 24 ? `${prog.name.slice(0, 24)}...` : prog.name})
-                    </option>
-                  ))
-                  : ACADEMIC_PROGRAMMES.map((prog) => (
-                    <option key={prog.id} value={prog.id}>
-                      {prog.code} ({prog.name.length > 24 ? `${prog.name.slice(0, 24)}...` : prog.name})
-                    </option>
-                  ))}
+                {programmes.map((prog) => (
+                  <option key={prog.id} value={prog.id}>
+                    {prog.code} ({prog.name.length > 24 ? `${prog.name.slice(0, 24)}...` : prog.name})
+                  </option>
+                ))}
               </select>
             </div>
 
