@@ -155,7 +155,7 @@ async function main() {
 
     const deactivatedAcct = await prisma.userAccount.findUnique({ where: { studentId: dbCreated.id } });
     assert.equal(deactivatedAcct?.isActive, false, "Deactivated UserAccount must have isActive=false in DB");
-    const activeSessions = await prisma.session.count({ where: { userId: deactivatedAcct!.id } });
+    const activeSessions = await prisma.session.count({ where: { userId: deactivatedAcct!.id, revokedAt: null } });
     assert.equal(activeSessions, 0, "Deactivation must revoke active sessions in DB");
 
     // Verify deactivated login cannot sign in
