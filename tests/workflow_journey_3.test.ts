@@ -239,14 +239,14 @@ async function main() {
 
     // DB checks for published results & grades
     const [dbRes1, dbRes2] = await Promise.all([
-      prisma.examResultSummary.findFirst({ where: { studentId: stu1Id, examSessionId: sessId } }),
-      prisma.examResultSummary.findFirst({ where: { studentId: stu2Id, examSessionId: sessId } }),
+      prisma.examResultSummary.findFirst({ where: { studentId: stu1Id, examSessionId: sessionId } }),
+      prisma.examResultSummary.findFirst({ where: { studentId: stu2Id, examSessionId: sessionId } }),
     ]);
-    assert.equal(dbRes1?.isPublished, true, "Student 1 result must be published in DB");
-    assert.equal(dbRes1?.approvalStatus, "APPROVED", "Student 1 result must be APPROVED in DB");
-    assert.equal(dbRes1?.overallGrade, "O", "Student 1 (82%) must have grade O in DB");
-    assert.equal(dbRes2?.isPublished, true, "Student 2 result must be published in DB");
-    assert.equal(dbRes2?.overallGrade, "P", "Student 2 (42%) must have provisional grade P in DB");
+    assert.ok(dbRes1?.publishedAt, "Student 1 result must have publishedAt in DB");
+    assert.equal(dbRes1?.approvalStatus, "PUBLISHED", "Student 1 result must be PUBLISHED in DB");
+    assert.equal(dbRes1?.letterGrade, "O", "Student 1 (82%) must have grade O in DB");
+    assert.ok(dbRes2?.publishedAt, "Student 2 result must have publishedAt in DB");
+    assert.equal(dbRes2?.letterGrade, "P", "Student 2 (42%) must have provisional grade P in DB");
 
     // 4. Student 1 logs in and sees their OWN published result (82 / O), not Student 2 (42 / P)
     await harness.login(stu1Email, pass);

@@ -145,7 +145,7 @@ async function main() {
     // DB check for published scoped notice
     const dbNotice = await prisma.institutionalNotice.findFirst({ where: { title: noticeTitle } });
     assert.equal(dbNotice?.status, "PUBLISHED", "Notice must be PUBLISHED in DB");
-    assert.equal(dbNotice?.targetProgrammeId, progItId, "Notice must be scoped to WF4IT programme in DB");
+    assert.equal(dbNotice?.programmeId, progItId, "Notice must be scoped to WF4IT programme in DB");
 
     // 2. Intended recipient (WF4IT student) sees the notice in TopBar bell and notices tab
     await harness.login(stu1Email, pass);
