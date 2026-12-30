@@ -285,6 +285,15 @@ export const ExaminationsView: React.FC = () => {
     policyCode?: string;
     policyVersion?: number;
     publicationAuthorityRole?: string;
+    policyConfig?: ResultCompilationPolicy;
+    components?: Array<{
+      id: string;
+      name: string;
+      componentType: string;
+      maxMarks: number;
+      minPassingMarks: number | null;
+      subject: { code: string; title: string };
+    }>;
   }>({ hasOfficialPolicy: false });
   const [userRole, setUserRole] = useState<string>("");
   const [showApproveResultsConfirm, setShowApproveResultsConfirm] = useState<boolean>(false);
@@ -406,6 +415,19 @@ export const ExaminationsView: React.FC = () => {
       }
     }
   };
+
+  useEffect(() => {
+    if (!selectedSessionId) return;
+    let active = true;
+    getActiveOfficialExamPolicyAction(selectedSessionId).then((res) => {
+      if (active && res.success && res.data) {
+        setOfficialPolicyStatus(res.data);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectedSessionId]);
 
   // Fetch administrative overview
   const loadAdministrativeOverview = async () => {
@@ -2744,188 +2766,171 @@ export const ExaminationsView: React.FC = () => {
           </div>
         </div>
       )}
-      {/* Modal: Institutional Policy Configuration Drawer */}
+      {/* Modal: Read-Only Institutional Policy Inspection */}
       {showPolicyModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-xl border border-slate-200">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 shadow-xl border border-slate-200">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center space-x-2 text-amber-700">
-                <Icon name="cog" className="w-5 h-5" />
-                <h3 className="text-base font-bold text-slate-900">Prototype Calculation Policy (Academic Council Ratification Pending)</h3>
+              <div className="flex items-center space-x-2 text-slate-900">
+                <Icon name="cog" className="w-5 h-5 text-indigo-600" />
+                <h3 className="text-base font-bold text-slate-900">
+                  {officialPolicyStatus.hasOfficialPolicy
+                    ? `Active Examination Policy: ${officialPolicyStatus.policyCode || "OFFICIAL"} (v${officialPolicyStatus.policyVersion ?? 1})`
+                    : "Examination Compilation Policy"}
+                </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setShowPolicyModal(false)}
                 className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Close policy drawer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
-              <div className="font-bold flex items-center space-x-1.5">
-                <Icon name="exclamation-circle" className="w-4 h-4 text-amber-600" />
-                <span>UNRATIFIED PROTOTYPE POLICY TEMPLATE</span>
-              </div>
-              <p className="text-[11px] text-amber-800 leading-relaxed">
-                The six institutional policy dimensions (Passing Heads, Component Weights, ATKT Threshold, Publication Authority, CGPA, Grace Marks) have not been ratified by the Academic Council. Caller-configured values can only be utilized for <strong>Provisional Simulation (Draft Only)</strong>. Official result compilation remains strictly blocked (POLICY_UNCONFIGURED) until formal statutory ratification.
-              </p>
-              <div className="pt-1">
-                <Link
-                  href="/modules/settings"
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1657D9] hover:underline"
-                >
-                  Open Academic Council &amp; Policy Registry in Settings →
-                </Link>
-              </div>
-            </div>
-
-            <div className="space-y-3.5 max-h-[60vh] overflow-y-auto pr-1">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                <label className="flex items-center space-x-2 text-xs font-bold text-slate-900 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={compilationPolicy.separatePassingHeads}
-                    onChange={(e) =>
-                      setCompilationPolicy({ ...compilationPolicy, separatePassingHeads: e.target.checked })
-                    }
-                    className="rounded text-indigo-600"
-                  />
-                  <span>Policy 1: Separate Passing Heads</span>
-                </label>
-                <p className="text-[11px] text-slate-500 pl-6">
-                  If enabled: Student must secure minimum passing marks (40%) on each assessment component (e.g. Theory and Internal separately) to pass the subject.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                <label className="flex items-center space-x-2 text-xs font-bold text-slate-900 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={compilationPolicy.componentWeightsEnabled}
-                    onChange={(e) =>
-                      setCompilationPolicy({ ...compilationPolicy, componentWeightsEnabled: e.target.checked })
-                    }
-                    className="rounded text-indigo-600"
-                  />
-                  <span>Policy 2: Programme-Specific Component Weights</span>
-                </label>
-                <p className="text-[11px] text-slate-500 pl-6">
-                  If enabled: Applies component weightage percentages rather than raw maximum marks.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-900">
-                    Policy 3: ATKT Threshold (Max Failed Subjects)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={10}
-                    value={compilationPolicy.atktMaxFailedSubjects}
-                    onChange={(e) =>
-                      setCompilationPolicy({
-                        ...compilationPolicy,
-                        atktMaxFailedSubjects: parseInt(e.target.value) || 0,
-                      })
-                    }
-                    className="w-20 px-2 py-1 text-xs rounded-lg border border-slate-200 bg-white font-mono text-center font-bold"
-                  />
+            {!officialPolicyStatus.hasOfficialPolicy || !officialPolicyStatus.policyConfig ? (
+              <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-2">
+                <div className="font-bold flex items-center space-x-1.5">
+                  <Icon name="exclamation-circle" className="w-4 h-4 text-amber-600" />
+                  <span>No approved policy</span>
                 </div>
-                <p className="text-[11px] text-slate-500">
-                  Maximum failed subjects allowed for ATKT promotion (default: 2). Failing more subjects results in FAILED status.
+                <p className="text-[11px] text-amber-800 leading-relaxed">
+                  No approved examination compilation policy is ratified for this academic year. Official compilation and result publication remain blocked until an institutional policy is approved in Settings.
                 </p>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-900">
-                    Policy 4: Final Publication Authority Role
-                  </label>
-                  <select
-                    value={compilationPolicy.publicationAuthorityRole}
-                    onChange={(e) =>
-                      setCompilationPolicy({ ...compilationPolicy, publicationAuthorityRole: e.target.value })
-                    }
-                    className="px-2 py-1 text-xs rounded-lg border border-slate-200 bg-white font-medium"
+                <div className="pt-1">
+                  <Link
+                    href="/modules/settings"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1657D9] hover:underline"
                   >
-                    <option value="ALL_AUTHORIZED">All Authorized Roles (SYSTEM_ADMIN & ACADEMIC_ADMIN)</option>
-                    <option value="SYSTEM_ADMIN">SYSTEM_ADMIN Only (Principal / CoE)</option>
-                    <option value="ACADEMIC_ADMIN">ACADEMIC_ADMIN Only</option>
-                  </select>
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  Role authorized to ratify results for public student portal viewing.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                <label className="flex items-center space-x-2 text-xs font-bold text-slate-900 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={compilationPolicy.cumulativeCgpaEnabled}
-                    onChange={(e) =>
-                      setCompilationPolicy({ ...compilationPolicy, cumulativeCgpaEnabled: e.target.checked })
-                    }
-                    className="rounded text-indigo-600"
-                  />
-                  <span>Policy 5: Cumulative CGPA Computation</span>
-                </label>
-                <p className="text-[11px] text-slate-500 pl-6">
-                  Dynamically compute cumulative CGPA across past published semesters for enrolled students.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-900">
-                    Policy 6: Grace Marks & Condonation Rule
-                  </label>
-                  <select
-                    value={compilationPolicy.graceMarksRule}
-                    onChange={(e) =>
-                      setCompilationPolicy({
-                        ...compilationPolicy,
-                        graceMarksRule: e.target.value as "NONE" | "ORDINANCE_5042" | "POLICY_MANUAL",
-                      })
-                    }
-                    className="px-2 py-1 text-xs rounded-lg border border-slate-200 bg-white font-medium"
-                  >
-                    <option value="NONE">NONE (Strict Anti-Fabrication)</option>
-                    <option value="ORDINANCE_5042">ORDINANCE_5042 (Condonation)</option>
-                    <option value="POLICY_MANUAL">POLICY_MANUAL</option>
-                  </select>
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  Grace marks must never be automatically granted without explicit statutory mandate.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-900">
-                    Policy Version Identifier
-                  </label>
-                  <input
-                    type="text"
-                    value={compilationPolicy.policyVersion}
-                    onChange={(e) =>
-                      setCompilationPolicy({ ...compilationPolicy, policyVersion: e.target.value })
-                    }
-                    className="w-44 px-2 py-1 text-xs rounded-lg border border-slate-200 bg-white font-mono"
-                  />
+                    Open Academic Council &amp; Policy Registry in Settings →
+                  </Link>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-4 max-h-[65vh] overflow-y-auto pr-1 text-xs">
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-emerald-900">{officialPolicyStatus.policyTitle}</div>
+                    <div className="text-[11px] text-emerald-800 font-mono">
+                      Code: {officialPolicyStatus.policyCode} • Ratified Version: v{officialPolicyStatus.policyVersion ?? 1}
+                      {officialPolicyStatus.policyConfig.policyVersion ? ` (${officialPolicyStatus.policyConfig.policyVersion})` : ""}
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold uppercase">
+                    Approved • Read-Only
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[11px] text-slate-500 font-semibold">Separate Passing Heads</div>
+                    <div className="font-bold text-slate-900 mt-0.5">
+                      {officialPolicyStatus.policyConfig.separatePassingHeads ? "Enabled (Required per component)" : "Disabled (Aggregate passing)"}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[11px] text-slate-500 font-semibold">Component Weights</div>
+                    <div className="font-bold text-slate-900 mt-0.5">
+                      {officialPolicyStatus.policyConfig.componentWeightsEnabled ? "Enabled" : "Disabled (Raw component marks)"}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[11px] text-slate-500 font-semibold">ATKT Threshold (Max Failed Subjects)</div>
+                    <div className="font-bold text-slate-900 mt-0.5">
+                      {officialPolicyStatus.policyConfig.atktMaxFailedSubjects}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[11px] text-slate-500 font-semibold">Publication Authority</div>
+                    <div className="font-bold text-slate-900 mt-0.5 font-mono">
+                      {officialPolicyStatus.policyConfig.publicationAuthorityRole}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[11px] text-slate-500 font-semibold">Cumulative CGPA</div>
+                    <div className="font-bold text-slate-900 mt-0.5">
+                      {officialPolicyStatus.policyConfig.cumulativeCgpaEnabled ? "Enabled" : "Disabled (Semester SGPA only)"}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[11px] text-slate-500 font-semibold">Grace Marks Rule</div>
+                    <div className="font-bold text-slate-900 mt-0.5 font-mono">
+                      {officialPolicyStatus.policyConfig.graceMarksRule}
+                      {officialPolicyStatus.policyConfig.graceMarksParam ? ` (max ${officialPolicyStatus.policyConfig.graceMarksParam})` : ""}
+                    </div>
+                  </div>
+                </div>
+
+                {officialPolicyStatus.components && officialPolicyStatus.components.length > 0 && (
+                  <div className="rounded-xl border border-slate-200 overflow-hidden">
+                    <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 font-bold text-slate-700 text-[11px] uppercase tracking-wider">
+                      Session Assessment Components
+                    </div>
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50/70 text-[10px] uppercase text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="py-2 px-3">Subject</th>
+                          <th className="py-2 px-3">Component</th>
+                          <th className="py-2 px-3">Type</th>
+                          <th className="py-2 px-3 text-right">Max</th>
+                          <th className="py-2 px-3 text-right">Min Pass</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {officialPolicyStatus.components.map((c) => (
+                          <tr key={c.id}>
+                            <td className="py-2 px-3 font-medium text-slate-900">{c.subject.code}</td>
+                            <td className="py-2 px-3 text-slate-700">{c.name}</td>
+                            <td className="py-2 px-3 font-mono text-[11px] text-slate-500">{c.componentType}</td>
+                            <td className="py-2 px-3 text-right font-mono font-semibold">{c.maxMarks}</td>
+                            <td className="py-2 px-3 text-right font-mono">{c.minPassingMarks ?? "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {officialPolicyStatus.policyConfig.gradeScale && officialPolicyStatus.policyConfig.gradeScale.length > 0 && (
+                  <div className="rounded-xl border border-slate-200 overflow-hidden">
+                    <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 font-bold text-slate-700 text-[11px] uppercase tracking-wider">
+                      Grade Scale
+                    </div>
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50/70 text-[10px] uppercase text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="py-2 px-3">Grade</th>
+                          <th className="py-2 px-3">Percentage Range</th>
+                          <th className="py-2 px-3 text-right">Grade Points</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {[...officialPolicyStatus.policyConfig.gradeScale]
+                          .sort((a, b) => b.minPercentage - a.minPercentage)
+                          .map((band) => (
+                            <tr key={`${band.letterGrade}-${band.minPercentage}`}>
+                              <td className="py-1.5 px-3 font-bold text-slate-900">{band.letterGrade}</td>
+                              <td className="py-1.5 px-3 font-mono text-slate-700">
+                                {band.minPercentage}% – {band.maxPercentage}%
+                              </td>
+                              <td className="py-1.5 px-3 text-right font-mono font-semibold">{band.gradePoint}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="flex justify-end pt-3 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => setShowPolicyModal(false)}
-                className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
               >
-                Apply Policy Configuration
+                Close
               </button>
             </div>
           </div>

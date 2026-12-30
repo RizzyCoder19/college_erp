@@ -194,23 +194,26 @@ export interface CBCSGrade {
  * 40% - 44.99% -> D (4)
  * < 40% -> F (0)
  */
+export const DEFAULT_CBCS_GRADE_SCALE: GradeScaleBand[] = [
+  { letterGrade: "O", gradePoint: 10, minPercentage: 80, maxPercentage: 100 },
+  { letterGrade: "A+", gradePoint: 9, minPercentage: 70, maxPercentage: 80 },
+  { letterGrade: "A", gradePoint: 8, minPercentage: 60, maxPercentage: 70 },
+  { letterGrade: "B+", gradePoint: 7, minPercentage: 55, maxPercentage: 60 },
+  { letterGrade: "B", gradePoint: 6, minPercentage: 50, maxPercentage: 55 },
+  { letterGrade: "C", gradePoint: 5, minPercentage: 45, maxPercentage: 50 },
+  { letterGrade: "D", gradePoint: 4, minPercentage: 40, maxPercentage: 45 },
+  { letterGrade: "F", gradePoint: 0, minPercentage: 0, maxPercentage: 40 },
+];
+
 export function computeCBCSGrade(percentage: number, gradeScale?: GradeScaleBand[]): CBCSGrade {
-  if (gradeScale && gradeScale.length > 0) {
-    const clamped = Math.max(0, Math.min(100, percentage));
-    const sorted = [...gradeScale].sort((a, b) => b.minPercentage - a.minPercentage);
-    for (const band of sorted) {
-      if (clamped >= band.minPercentage && (clamped < band.maxPercentage || (band.maxPercentage === 100 && clamped <= 100))) {
-        return { gradePoint: band.gradePoint, letterGrade: band.letterGrade };
-      }
+  const bands = gradeScale && gradeScale.length > 0 ? gradeScale : DEFAULT_CBCS_GRADE_SCALE;
+  const clamped = Math.max(0, Math.min(100, percentage));
+  const sorted = [...bands].sort((a, b) => b.minPercentage - a.minPercentage);
+  for (const band of sorted) {
+    if (clamped >= band.minPercentage && (clamped < band.maxPercentage || (band.maxPercentage === 100 && clamped <= 100))) {
+      return { gradePoint: band.gradePoint, letterGrade: band.letterGrade };
     }
   }
-  if (percentage >= 80.0) return { gradePoint: 10, letterGrade: "O" };
-  if (percentage >= 70.0) return { gradePoint: 9, letterGrade: "A+" };
-  if (percentage >= 60.0) return { gradePoint: 8, letterGrade: "A" };
-  if (percentage >= 55.0) return { gradePoint: 7, letterGrade: "B+" };
-  if (percentage >= 50.0) return { gradePoint: 6, letterGrade: "B" };
-  if (percentage >= 45.0) return { gradePoint: 5, letterGrade: "C" };
-  if (percentage >= 40.0) return { gradePoint: 4, letterGrade: "D" };
   return { gradePoint: 0, letterGrade: "F" };
 }
 

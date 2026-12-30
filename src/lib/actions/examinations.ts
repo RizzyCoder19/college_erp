@@ -7,6 +7,7 @@ import {
   MarkEntryDTO,
 } from "@/lib/dal/examRepository";
 import {
+  DEFAULT_CBCS_GRADE_SCALE,
   ResultCompilationService,
   ResultCompilationPolicy,
   SessionCompilationReadinessDTO,
@@ -425,6 +426,15 @@ export async function getActiveOfficialExamPolicyAction(examSessionId: string): 
     policyCode?: string;
     policyVersion?: number;
     publicationAuthorityRole?: string;
+    policyConfig?: ResultCompilationPolicy;
+    components?: Array<{
+      id: string;
+      name: string;
+      componentType: string;
+      maxMarks: number;
+      minPassingMarks: number | null;
+      subject: { code: string; title: string };
+    }>;
   }>
 > {
   const guard = await requirePermission("MANAGE_EXAMS");
@@ -436,12 +446,26 @@ export async function getActiveOfficialExamPolicyAction(examSessionId: string): 
   if (!session) {
     return { success: false, error: "Exam session not found.", code: "NOT_FOUND" };
   }
-  const ratified = await PolicyRepository.getActiveOfficialPolicy(
-    "EXAMINATION_COMPILATION",
-    session.academicYearId
-  );
+  const [ratified, components] = await Promise.all([
+    PolicyRepository.getActiveOfficialPolicy(
+      "EXAMINATION_COMPILATION",
+      session.academicYearId
+    ),
+    prisma.assessmentComponent.findMany({
+      where: { examSessionId },
+      select: {
+        id: true,
+        name: true,
+        componentType: true,
+        maxMarks: true,
+        minPassingMarks: true,
+        subject: { select: { code: true, title: true } },
+      },
+      orderBy: [{ subject: { code: "asc" } }, { componentType: "asc" }],
+    }),
+  ]);
   if (!ratified) {
-    return { success: true, data: { hasOfficialPolicy: false } };
+    return { success: true, data: { hasOfficialPolicy: false, components } };
   }
   return {
     success: true,
@@ -451,6 +475,14 @@ export async function getActiveOfficialExamPolicyAction(examSessionId: string): 
       policyCode: ratified.code,
       policyVersion: ratified.version,
       publicationAuthorityRole: ratified.config.publicationAuthorityRole,
+      policyConfig: {
+        ...ratified.config,
+        gradeScale:
+          ratified.config.gradeScale && ratified.config.gradeScale.length > 0
+            ? ratified.config.gradeScale
+            : DEFAULT_CBCS_GRADE_SCALE,
+      },
+      components,
     },
   };
 }
