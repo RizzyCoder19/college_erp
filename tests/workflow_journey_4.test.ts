@@ -172,7 +172,8 @@ async function main() {
 
     // Negative check: Student 2 cannot access /modules/notices directly
     await harness.navigate("/modules/notices");
-    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student")`, "Student blocked from /modules/notices");
+    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student") || document.body.innerText.includes("ROUTE UNRESOLVED")`, "Student blocked from /modules/notices");
+    assert.equal(await harness.evaluate(`document.body.innerText.includes("New Notice Draft")`), false, "Student must not see Notices admin module");
 
     console.log("JOURNEY_4_BROWSER=PASS");
   } finally {

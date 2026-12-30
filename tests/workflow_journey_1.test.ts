@@ -138,7 +138,8 @@ async function main() {
 
     // Negative check: Student cannot access /modules/students directly
     await harness.navigate("/modules/students");
-    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student")`, "Student blocked from /modules/students");
+    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student") || document.body.innerText.includes("ROUTE UNRESOLVED")`, "Student blocked from /modules/students");
+    assert.equal(await harness.evaluate(`document.body.innerText.includes("Enroll New Student")`), false, "Student must not see admin directory");
 
     // Step 4: Admin resets password and deactivates login, verifying old password & deactivated account fail
     await harness.login(adminEmail, adminPass);

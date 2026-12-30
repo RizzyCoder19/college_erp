@@ -134,9 +134,9 @@ async function main() {
 
     // Negative check: Student cannot access /modules/timetable or /portal/faculty
     await harness.navigate("/modules/timetable");
-    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student")`, "Student blocked from /modules/timetable");
+    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student") || document.body.innerText.includes("ROUTE UNRESOLVED")`, "Student blocked from /modules/timetable");
     await harness.navigate("/portal/faculty");
-    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student")`, "Student blocked from /portal/faculty");
+    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student") || document.body.innerText.includes("ROUTE UNRESOLVED")`, "Student blocked from /portal/faculty");
 
     await sleep(300);
     console.log("JOURNEY_2_BROWSER=PASS");

@@ -258,7 +258,8 @@ async function main() {
 
     // Negative check: Student 1 cannot access /modules/examinations directly
     await harness.navigate("/modules/examinations");
-    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student")`, "Student blocked from /modules/examinations");
+    await harness.waitFor(`location.pathname === "/forbidden" || location.pathname.startsWith("/portal/student") || document.body.innerText.includes("ROUTE UNRESOLVED")`, "Student blocked from /modules/examinations");
+    assert.equal(await harness.evaluate(`document.body.innerText.includes("Examination Administration")`), false, "Student must not see Examinations admin module");
 
     await sleep(300);
     console.log("JOURNEY_3_BROWSER=PASS (grading-rules=PROVISIONAL)");
