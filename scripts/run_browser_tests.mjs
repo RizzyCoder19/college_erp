@@ -4,6 +4,10 @@ const ROOT = process.cwd();
 const NPX = process.platform === "win32" ? "npx.cmd" : "npx";
 
 const BROWSER_TESTS = [
+  "tests/loading_stale_attendance.test.ts",
+  "tests/loading_stale_marks.test.ts",
+  "tests/loading_stale_enrolment.test.ts",
+  "tests/loading_stale_finance.test.ts",
   "tests/students_division_filter.test.ts",
   "tests/examinations_policy_drawer.test.ts",
   "tests/workflow_journey_1.test.ts",
