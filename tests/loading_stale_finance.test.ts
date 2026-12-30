@@ -76,6 +76,8 @@ async function main() {
     await harness.navigate("/modules/finance?tab=ledgers");
     await harness.waitFor(`!!document.querySelector('input[aria-label="Find student account"]')`, "Finance search input loaded");
 
+    await harness.waitFor(`!!Array.from(document.querySelectorAll("button")).find((b) => !b.disabled && b.innerText.includes("Retrieve Financial Ledger"))`, "Retrieve Financial Ledger button enabled");
+
     // Load Student One first
     await harness.fillBySelector('input[aria-label="Find student account"]', "PRN-FIN-001");
     await harness.clickButtonByText("Retrieve Financial Ledger");
